@@ -29,10 +29,39 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: "22"
-          cache: pnpm
+
+      - name: Check for pnpm-lock.yaml
+        id: lockfile
+        run: |
+          if [ -f pnpm-lock.yaml ]; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Get pnpm store directory
+        if: steps.lockfile.outputs.exists == 'true'
+        id: pnpm-store
+        run: echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore pnpm store cache
+        if: steps.lockfile.outputs.exists == 'true'
+        uses: actions/cache@v4
+        with:
+          path: ${{ steps.pnpm-store.outputs.path }}
+          key: ${{ runner.os }}-pnpm-store-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: |
+            ${{ runner.os }}-pnpm-store-
 
       - name: Install dependencies (frozen lockfile)
+        if: steps.lockfile.outputs.exists == 'true'
         run: pnpm install --frozen-lockfile
+
+      - name: Install dependencies (bootstrap without lockfile)
+        if: steps.lockfile.outputs.exists == 'false'
+        run: |
+          echo "::warning::pnpm-lock.yaml is missing; running non-frozen install for initial CI verification. Commit pnpm-lock.yaml to enforce --frozen-lockfile."
+          pnpm install --no-frozen-lockfile
 
       - name: Typecheck
         run: pnpm typecheck
