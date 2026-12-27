@@ -105,3 +105,15 @@ export const OkResponseSchema = z.object({
   ok: z.literal(true),
 });
 export type OkResponse = z.infer<typeof OkResponseSchema>;
+
+export const UpdateProfileRequestSchema = z
+  .object({
+    defaultCurrency: CurrencyCodeSchema.optional(),
+    payCycleNextDate: IsoDateSchema.nullable().optional(),
+  })
+  .refine(
+    (data) =>
+      data.defaultCurrency !== undefined || data.payCycleNextDate !== undefined,
+    "Provide at least one setting to update.",
+  );
+export type UpdateProfileRequest = z.infer<typeof UpdateProfileRequestSchema>;

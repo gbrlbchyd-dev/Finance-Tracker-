@@ -124,6 +124,14 @@ function createMemoryAuthRepo(): AuthRepository {
       }
       recoveryCodes.delete(userId);
     },
+    async updateUserProfile({ userId, defaultCurrency, payCycleNextDate }) {
+      const user = users.get(userId);
+      if (!user) return null;
+      if (defaultCurrency !== undefined) user.defaultCurrency = defaultCurrency;
+      if (payCycleNextDate !== undefined) user.payCycleNextDate = payCycleNextDate;
+      user.updatedAt = new Date().toISOString();
+      return user;
+    },
   };
 }
 
@@ -341,5 +349,86 @@ describe("auth & optional TOTP 2FA routes", () => {
       }),
     });
     expect(disableRes.status).toBe(200);
+  });
+
+  it("updates payCycleNextDate and defaultCurrency via PATCH /api/me", async () => {
+    const authRepo = createMemoryAuthRepo();
+    const app = createApp({
+      checkDatabase: async () => ({ status: "connected", latencyMs: 5 }),
+      logger: createTestLogger(),
+      auth: {
+        authRepo,
+        frontendOrigin: ORIGIN,
+        cookieSecure: false,
+        sessionTtlHours: 168,
+        totpEncryptionKey: KEY,
+      },
+    });
+
+    // Unauthenticated rejected
+    const unauthRes = await app.request("/api/me", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", Origin: ORIGIN },
+      body: JSON.stringify({ payCycleNextDate: "2027-01-15" }),
+    });
+    expect(unauthRes.status).toBe(401);
+
+    const regRes = await app.request("/api/auth/register", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: ORIGIN },
+      body: JSON.stringify({
+        email: "prefs@example.com",
+        password: "strong-passphrase-123",
+      }),
+    });
+    expect(regRes.status).toBe(201);
+    const cookie = extractCookieHeader(regRes);
+
+    // Empty payload rejected
+    const emptyRes = await app.request("/api/me", {
+      method: "PATCH",
+      headers: {
+        "Content-Type": "application/json",
+        Origin: ORIGIN,
+        Cookie: cookie,
+      },
+      body: JSON.stringify({}),
+    });
+    expect(emptyRes.status).toBe(400);
+
+    // Valid update
+    const patchRes = await app.request("/api/me", {
+      method: "PATCH",
+      headers: {
+        "Content-Type": "application/json",
+        Origin: ORIGIN,
+        Cookie: cookie,
+      },
+      body: JSON.stringify({
+        defaultCurrency: "USD",
+        payCycleNextDate: "2027-01-31",
+      }),
+    });
+    expect(patchRes.status).toBe(200);
+    const updated = MeResponseSchema.parse(await patchRes.json());
+    expect(updated.user.defaultCurrency).toBe("USD");
+    expect(updated.user.payCycleNextDate).toBe("2027-01-31");
+
+    // Clearing payday to null succeeds and persists on GET /api/me
+    const clearRes = await app.request("/api/me", {
+      method: "PATCH",
+      headers: {
+        "Content-Type": "application/json",
+        Origin: ORIGIN,
+        Cookie: cookie,
+      },
+      body: JSON.stringify({ payCycleNextDate: null }),
+    });
+    expect(clearRes.status).toBe(200);
+    const meRes = await app.request("/api/me", { headers: { Cookie: cookie } });
+    expect(meRes.status).toBe(200);
+    const me = MeResponseSchema.parse(await meRes.json());
+    expect(me.user.payCycleNextDate).toBeNull();
+    expect(me.user.defaultCurrency).toBe("USD");
   });
 });

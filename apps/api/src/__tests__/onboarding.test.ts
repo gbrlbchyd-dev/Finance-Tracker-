@@ -76,6 +76,9 @@ function createHarness() {
       return false;
     },
     async disableTotp() {},
+    async updateUserProfile() {
+      return null;
+    },
   };
 
   const onboardingRepo: OnboardingRepository = {

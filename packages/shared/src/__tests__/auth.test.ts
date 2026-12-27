@@ -6,6 +6,7 @@ import {
   RecoveryCodeSchema,
   TotpCodeSchema,
   TotpDisableRequestSchema,
+  UpdateProfileRequestSchema,
 } from "../auth.js";
 
 describe("auth schemas", () => {
@@ -44,5 +45,22 @@ describe("auth schemas", () => {
         totpCode: "123456",
       }).success,
     ).toBe(true);
+  });
+
+  it("validates profile preference updates and rejects empty payloads", () => {
+    expect(UpdateProfileRequestSchema.safeParse({}).success).toBe(false);
+    expect(
+      UpdateProfileRequestSchema.parse({ payCycleNextDate: "2027-01-15" }),
+    ).toEqual({ payCycleNextDate: "2027-01-15" });
+    expect(
+      UpdateProfileRequestSchema.parse({ payCycleNextDate: null }),
+    ).toEqual({ payCycleNextDate: null });
+    expect(
+      UpdateProfileRequestSchema.parse({ defaultCurrency: "usd" }),
+    ).toEqual({ defaultCurrency: "USD" });
+    expect(
+      UpdateProfileRequestSchema.safeParse({ payCycleNextDate: "2027-02-30" })
+        .success,
+    ).toBe(false);
   });
 });

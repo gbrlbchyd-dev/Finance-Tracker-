@@ -146,6 +146,9 @@ function createHarness() {
       return false;
     },
     async disableTotp() {},
+    async updateUserProfile() {
+      return null;
+    },
   };
 
   const dashboardRepo: DashboardRepository = {
@@ -252,6 +255,14 @@ function createHarness() {
             statusCode: 404,
             code: "ACCOUNT_NOT_FOUND",
             message: "The selected account was not found.",
+          });
+        }
+        const owner = users.get(input.userId);
+        if (owner && acc.currency !== owner.defaultCurrency) {
+          throw new AppError({
+            statusCode: 400,
+            code: "CURRENCY_MISMATCH",
+            message: `Choose a ${owner.defaultCurrency} account to pay this bill, or turn off recording a transaction.`,
           });
         }
         const nowIso = new Date(FIXED_NOW_MS).toISOString();
@@ -861,5 +872,50 @@ describe("Recurring bills & dashboard summary routes", () => {
     expect(summary.cashflow.incomeMinor).toBe(1_000_000);
     expect(summary.cashflow.expenseMinor).toBe(300_000);
     expect(summary.cashflow.netCashflowMinor).toBe(700_000);
+  });
+
+  it("rejects recording a bill payment from an account with a mismatched currency", async () => {
+    const { app, registerAndGetCookie, seedAccount, transactions } =
+      createHarness();
+    const alice = await registerAndGetCookie("fx-bill@example.com");
+    const usdAcc = seedAccount(alice.userId, {
+      name: "Wise USD",
+      currency: "USD",
+      openingBalanceMinor: 50_000,
+    });
+
+    const createRes = await app.request("/api/recurring-bills", {
+      method: "POST",
+      headers: {
+        Origin: ORIGIN,
+        Cookie: alice.cookie,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        name: "Internet",
+        amountMinor: 169_900,
+        nextDueDate: "2027-01-05",
+      }),
+    });
+    const billId = RecurringBillResponseSchema.parse(await createRes.json()).bill
+      .id;
+
+    const payRes = await app.request(`/api/recurring-bills/${billId}/pay`, {
+      method: "POST",
+      headers: {
+        Origin: ORIGIN,
+        Cookie: alice.cookie,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        accountId: usdAcc.id,
+        recordTransaction: true,
+      }),
+    });
+    expect(payRes.status).toBe(400);
+    expect(ApiErrorResponseSchema.parse(await payRes.json()).error.code).toBe(
+      "CURRENCY_MISMATCH",
+    );
+    expect(transactions.size).toBe(0);
   });
 });

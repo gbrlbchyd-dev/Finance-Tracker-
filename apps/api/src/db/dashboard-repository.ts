@@ -208,23 +208,25 @@ export function createPgDashboardRepository(
     queryable: Pick<DatabasePool, "query">,
     userId: string,
     accountId: string,
-  ): Promise<void> {
-    const res = await queryable.query<{ id: string }>(
+  ): Promise<string> {
+    const res = await queryable.query<{ id: string; currency: string }>(
       `
-      SELECT id
+      SELECT id, currency
       FROM accounts
       WHERE user_id = $1 AND id = $2
       LIMIT 1
       `,
       [userId, accountId],
     );
-    if ((res.rowCount ?? 0) === 0) {
+    const row = res.rows[0];
+    if (!row) {
       throw new AppError({
         statusCode: 404,
         code: "ACCOUNT_NOT_FOUND",
         message: "The selected account was not found.",
       });
     }
+    return row.currency.trim().toUpperCase();
   }
 
   return {
@@ -419,7 +421,27 @@ export function createPgDashboardRepository(
             });
           }
 
-          await verifyAccountOwnership(client, input.userId, resolvedAccountId);
+          const accountCurrency = await verifyAccountOwnership(
+            client,
+            input.userId,
+            resolvedAccountId,
+          );
+          const userCurrencyRes = await client.query<{
+            default_currency: string;
+          }>(
+            "SELECT default_currency FROM users WHERE id = $1 LIMIT 1 FOR SHARE",
+            [input.userId],
+          );
+          const defaultCurrency = userCurrencyRes.rows[0]?.default_currency
+            ?.trim()
+            .toUpperCase();
+          if (defaultCurrency && accountCurrency !== defaultCurrency) {
+            throw new AppError({
+              statusCode: 400,
+              code: "CURRENCY_MISMATCH",
+              message: `Choose a ${defaultCurrency} account to pay this bill, or turn off recording a transaction.`,
+            });
+          }
 
           const note = `Bill payment: ${existing.name}`.slice(0, 500);
           const txInsertRes = await client.query<{ id: string }>(

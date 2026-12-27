@@ -46,6 +46,11 @@ export interface AuthRepository {
   listUnusedRecoveryCodes(userId: string): Promise<RecoveryCodeRecord[]>;
   markRecoveryCodeUsed(userId: string, codeId: string): Promise<boolean>;
   disableTotp(userId: string): Promise<void>;
+  updateUserProfile(input: {
+    userId: string;
+    defaultCurrency?: string;
+    payCycleNextDate?: string | null;
+  }): Promise<UserRecord | null>;
 }
 
 export function toAuthenticatedUser(record: UserRecord): AuthenticatedUser {

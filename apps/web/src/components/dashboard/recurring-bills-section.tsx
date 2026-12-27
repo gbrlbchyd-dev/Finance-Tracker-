@@ -1,12 +1,13 @@
 import {
   formatMinor,
   getCurrencyMinorUnits,
+  minorToPlainDecimal,
   parseToMinor,
   type Account,
   type DashboardUpcomingBill,
   type RecurringBill,
 } from "@finance-tracker/shared";
-import { Check, Pause, Play, Plus, Trash2 } from "lucide-react";
+import { Check, Pause, Pencil, Play, Plus, Trash2 } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -17,13 +18,12 @@ import {
   payRecurringBill,
   updateRecurringBill,
 } from "@/lib/api";
+import { getLocalDateIso } from "@/lib/date";
 
 const SELECT_CLASS =
   "motion-crisp min-h-11 w-full rounded-md border border-border bg-surface px-3 py-2 text-base text-foreground";
 
-function getTodayIso(): string {
-  return new Date().toISOString().slice(0, 10);
-}
+const getTodayIso = getLocalDateIso;
 
 function formatDueCountdown(daysUntilDue: number): {
   label: string;
@@ -77,22 +77,114 @@ export function RecurringBillsSection({
   const [payDate, setPayDate] = useState(() => asOfDate || getTodayIso());
   const [recordTx, setRecordTx] = useState(true);
 
+  // Inline edit state
+  const [editingBillId, setEditingBillId] = useState<string | null>(null);
+  const [editName, setEditName] = useState("");
+  const [editAmount, setEditAmount] = useState("");
+  const [editNextDueDate, setEditNextDueDate] = useState("");
+  const [editAccountId, setEditAccountId] = useState("");
+  const [editInstallments, setEditInstallments] = useState("");
+
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
+  const matchingAccounts = accounts.filter((acc) => acc.currency === currency);
+  const hasForeignAccounts = accounts.length > matchingAccounts.length;
   const inactiveBills = allBills.filter((bill) => bill.status !== "active");
 
   const openPayForm = (bill: DashboardUpcomingBill): void => {
     setError(null);
     setNotice(null);
     setConfirmDeleteId(null);
+    setEditingBillId(null);
     setPayingBillId(bill.id);
-    const defaultAccount = bill.accountId ?? accounts[0]?.id ?? "";
+    const linkedMatching = bill.accountId
+      ? matchingAccounts.find((a) => a.id === bill.accountId)?.id
+      : undefined;
+    const defaultAccount = linkedMatching ?? matchingAccounts[0]?.id ?? "";
     setPayAccountId(defaultAccount);
     setPayDate(asOfDate || getTodayIso());
     setRecordTx(Boolean(defaultAccount));
+  };
+
+  const openEditForm = (bill: DashboardUpcomingBill): void => {
+    setError(null);
+    setNotice(null);
+    setConfirmDeleteId(null);
+    setPayingBillId(null);
+    setEditingBillId(bill.id);
+    setEditName(bill.name);
+    setEditAmount(minorToPlainDecimal(bill.amountMinor, currency));
+    setEditNextDueDate(bill.nextDueDate);
+    setEditAccountId(
+      bill.accountId && matchingAccounts.some((a) => a.id === bill.accountId)
+        ? bill.accountId
+        : "",
+    );
+    setEditInstallments(
+      bill.remainingInstallments !== null
+        ? String(bill.remainingInstallments)
+        : "",
+    );
+  };
+
+  const handleSaveEdit = async (bill: DashboardUpcomingBill): Promise<void> => {
+    setError(null);
+    setNotice(null);
+
+    const trimmedName = editName.trim();
+    if (!trimmedName) {
+      setError("Enter a name for this bill or installment.");
+      return;
+    }
+
+    const amountMinor = parseToMinor(editAmount, currency);
+    if (amountMinor === null || amountMinor <= 0) {
+      const decimals = getCurrencyMinorUnits(currency);
+      setError(
+        `Enter a positive amount with up to ${decimals} decimal place${decimals === 1 ? "" : "s"}.`,
+      );
+      return;
+    }
+
+    let remainingInstallments: number | null = null;
+    if (editInstallments.trim().length > 0) {
+      if (!/^\d+$/.test(editInstallments.trim())) {
+        setError("Installments left must be a whole number.");
+        return;
+      }
+      const parsed = Number(editInstallments.trim());
+      if (!Number.isSafeInteger(parsed) || parsed < 0 || parsed > 600) {
+        setError("Installments left must be between 0 and 600.");
+        return;
+      }
+      remainingInstallments = parsed;
+    }
+
+    setBusy(true);
+    try {
+      await updateRecurringBill(bill.id, {
+        name: trimmedName,
+        amountMinor,
+        nextDueDate: editNextDueDate,
+        dueDay: Number(editNextDueDate.slice(8, 10)),
+        accountId: editAccountId || null,
+        remainingInstallments,
+      });
+      setEditingBillId(null);
+      setNotice(`Updated "${trimmedName}".`);
+      await onRefresh();
+    } catch (err) {
+      setError(
+        err instanceof ApiClientError
+          ? err.message
+          : "Could not update recurring bill.",
+      );
+    } finally {
+      setBusy(false);
+    }
   };
 
   const handleCreateBill = async (
@@ -363,12 +455,17 @@ export function RecurringBillsSection({
                 className={SELECT_CLASS}
               >
                 <option value="">Choose when paying</option>
-                {accounts.map((acc) => (
+                {matchingAccounts.map((acc) => (
                   <option key={acc.id} value={acc.id}>
                     {acc.name} ({acc.currency})
                   </option>
                 ))}
               </select>
+              {hasForeignAccounts && (
+                <p className="text-xs text-muted-foreground">
+                  Only {currency} accounts are shown for bill payments.
+                </p>
+              )}
             </div>
 
             <div className="space-y-1.5 sm:col-span-2">
@@ -424,6 +521,7 @@ export function RecurringBillsSection({
           {upcomingBills.map((bill) => {
             const countdown = formatDueCountdown(bill.daysUntilDue);
             const isPaying = payingBillId === bill.id;
+            const isEditing = editingBillId === bill.id;
             const isConfirmingDelete = confirmDeleteId === bill.id;
 
             return (
@@ -468,7 +566,7 @@ export function RecurringBillsSection({
                   </div>
                 </div>
 
-                {!isPaying ? (
+                {!isPaying && !isEditing ? (
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <Button
                       type="button"
@@ -513,6 +611,15 @@ export function RecurringBillsSection({
                             <button
                               type="button"
                               disabled={busy}
+                              onClick={() => openEditForm(bill)}
+                              className="motion-crisp inline-flex min-h-11 w-full items-center gap-2 rounded-md px-3 text-left text-xs font-medium text-foreground hover:bg-muted"
+                            >
+                              <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                              Edit bill
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busy}
                               onClick={() => handleTogglePause(bill)}
                               className="motion-crisp inline-flex min-h-11 w-full items-center gap-2 rounded-md px-3 text-left text-xs font-medium text-foreground hover:bg-muted"
                             >
@@ -531,6 +638,115 @@ export function RecurringBillsSection({
                           </div>
                         </details>
                       )}
+                    </div>
+                  </div>
+                ) : isEditing ? (
+                  <div className="space-y-3 border-l-2 border-primary bg-surface p-3">
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <div className="space-y-1">
+                        <label
+                          htmlFor={`edit-bill-name-${bill.id}`}
+                          className="block text-xs font-medium text-foreground"
+                        >
+                          Bill name
+                        </label>
+                        <Input
+                          id={`edit-bill-name-${bill.id}`}
+                          type="text"
+                          maxLength={80}
+                          value={editName}
+                          onChange={(e) => setEditName(e.target.value)}
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label
+                          htmlFor={`edit-bill-amount-${bill.id}`}
+                          className="block text-xs font-medium text-foreground"
+                        >
+                          Amount ({currency})
+                        </label>
+                        <Input
+                          id={`edit-bill-amount-${bill.id}`}
+                          type="text"
+                          inputMode="decimal"
+                          className="tabular-mono"
+                          value={editAmount}
+                          onChange={(e) => setEditAmount(e.target.value)}
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label
+                          htmlFor={`edit-bill-due-${bill.id}`}
+                          className="block text-xs font-medium text-foreground"
+                        >
+                          Next due date
+                        </label>
+                        <Input
+                          id={`edit-bill-due-${bill.id}`}
+                          type="date"
+                          className="tabular-mono"
+                          value={editNextDueDate}
+                          onChange={(e) => setEditNextDueDate(e.target.value)}
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label
+                          htmlFor={`edit-bill-account-${bill.id}`}
+                          className="block text-xs font-medium text-foreground"
+                        >
+                          Default wallet ({currency})
+                        </label>
+                        <select
+                          id={`edit-bill-account-${bill.id}`}
+                          value={editAccountId}
+                          onChange={(e) => setEditAccountId(e.target.value)}
+                          className={SELECT_CLASS}
+                        >
+                          <option value="">Choose when paying</option>
+                          {matchingAccounts.map((acc) => (
+                            <option key={acc.id} value={acc.id}>
+                              {acc.name} ({acc.currency})
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div className="space-y-1 sm:col-span-2">
+                        <label
+                          htmlFor={`edit-bill-installments-${bill.id}`}
+                          className="block text-xs font-medium text-foreground"
+                        >
+                          Installments remaining (optional)
+                        </label>
+                        <Input
+                          id={`edit-bill-installments-${bill.id}`}
+                          type="text"
+                          inputMode="numeric"
+                          placeholder="Leave blank for ongoing monthly bill"
+                          className="tabular-mono"
+                          value={editInstallments}
+                          onChange={(e) => setEditInstallments(e.target.value)}
+                        />
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap justify-end gap-2">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={busy}
+                        onClick={() => setEditingBillId(null)}
+                      >
+                        Cancel
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        disabled={busy}
+                        onClick={() => handleSaveEdit(bill)}
+                      >
+                        {busy ? "Saving…" : "Save changes"}
+                      </Button>
                     </div>
                   </div>
                 ) : (
@@ -557,19 +773,19 @@ export function RecurringBillsSection({
                           htmlFor={`pay-account-${bill.id}`}
                           className="block text-xs font-medium text-foreground"
                         >
-                          Paid from account
+                          Paid from account ({currency})
                         </label>
                         <select
                           id={`pay-account-${bill.id}`}
                           value={payAccountId}
-                          disabled={!recordTx || accounts.length === 0}
+                          disabled={!recordTx || matchingAccounts.length === 0}
                           onChange={(e) => setPayAccountId(e.target.value)}
                           className={SELECT_CLASS}
                         >
-                          {accounts.length === 0 ? (
-                            <option value="">No accounts yet</option>
+                          {matchingAccounts.length === 0 ? (
+                            <option value="">No {currency} accounts yet</option>
                           ) : (
-                            accounts.map((acc) => (
+                            matchingAccounts.map((acc) => (
                               <option key={acc.id} value={acc.id}>
                                 {acc.name} ({formatMinor(acc.currentBalanceMinor, acc.currency)})
                               </option>
@@ -579,11 +795,17 @@ export function RecurringBillsSection({
                       </div>
                     </div>
 
+                    {hasForeignAccounts && (
+                      <p className="text-xs text-muted-foreground">
+                        Only {currency} accounts can record this bill payment.
+                      </p>
+                    )}
+
                     <label className="flex min-h-11 cursor-pointer items-center gap-2.5 text-xs text-foreground">
                       <input
                         type="checkbox"
                         checked={recordTx}
-                        disabled={accounts.length === 0}
+                        disabled={matchingAccounts.length === 0}
                         onChange={(e) => setRecordTx(e.target.checked)}
                         className="h-4 w-4 accent-primary"
                       />

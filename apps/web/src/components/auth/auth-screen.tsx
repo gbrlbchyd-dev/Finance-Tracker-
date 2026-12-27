@@ -149,13 +149,12 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
       {!mfaRequired && (
         <div
           className="grid grid-cols-2 border-b border-border"
-          role="tablist"
+          role="group"
           aria-label="Authentication mode"
         >
           <button
             type="button"
-            role="tab"
-            aria-selected={mode === "login"}
+            aria-pressed={mode === "login"}
             onClick={() => switchMode("login")}
             className={
               mode === "login"
@@ -167,8 +166,7 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
           </button>
           <button
             type="button"
-            role="tab"
-            aria-selected={mode === "register"}
+            aria-pressed={mode === "register"}
             onClick={() => switchMode("register")}
             className={
               mode === "register"
