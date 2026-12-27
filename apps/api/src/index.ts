@@ -6,6 +6,7 @@ import { createPgDashboardRepository } from "./db/dashboard-repository.js";
 import { createPgLedgerRepository } from "./db/ledger-repository.js";
 import { createPgOnboardingRepository } from "./db/onboarding-repository.js";
 import { checkDatabaseHealth, createDatabasePool } from "./db/pool.js";
+import { createPgSlice5Repository } from "./db/slice5-repository.js";
 import { deriveEncryptionKey } from "./lib/crypto.js";
 import { createLogger } from "./lib/logger.js";
 
@@ -16,6 +17,7 @@ const authRepo = createPgAuthRepository(pool);
 const onboardingRepo = createPgOnboardingRepository(pool);
 const ledgerRepo = createPgLedgerRepository(pool);
 const dashboardRepo = createPgDashboardRepository(pool);
+const slice5Repo = createPgSlice5Repository(pool);
 
 const app = createApp({
   checkDatabase: () => checkDatabaseHealth(pool),
@@ -25,6 +27,7 @@ const app = createApp({
     onboardingRepo,
     ledgerRepo,
     dashboardRepo,
+    slice5Repo,
     frontendOrigin: env.FRONTEND_ORIGIN,
     cookieSecure: env.COOKIE_SECURE,
     sessionTtlHours: env.SESSION_TTL_HOURS,

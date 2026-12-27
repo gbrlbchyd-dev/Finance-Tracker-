@@ -1,5 +1,6 @@
 import type {
   Account,
+  BudgetsListResponse,
   CashflowSummary,
   Category,
   DashboardSummaryResponse,
@@ -12,16 +13,19 @@ import { LogOut, ShieldCheck, X } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { AuthScreen } from "@/components/auth/auth-screen";
 import { TwoFactorPanel } from "@/components/auth/two-factor-panel";
+import { BudgetsSection } from "@/components/budgets/budgets-section";
 import { DashboardView } from "@/components/dashboard/dashboard-view";
 import { AccountsView } from "@/components/ledger/accounts-view";
 import { TransactionsView } from "@/components/ledger/transactions-view";
 import { OnboardingFlow } from "@/components/onboarding/onboarding-flow";
+import { DataExportPanel } from "@/components/security/data-export-panel";
 import { Button } from "@/components/ui/button";
 import {
   ApiClientError,
   fetchDashboardSummary,
   fetchMe,
   listAccounts,
+  listBudgets,
   listCategories,
   listRecurringBills,
   listTransactions,
@@ -103,6 +107,9 @@ export function App() {
   const [dashboardSummary, setDashboardSummary] =
     useState<DashboardSummaryResponse | null>(null);
   const [recurringBills, setRecurringBills] = useState<RecurringBill[]>([]);
+  const [budgetsData, setBudgetsData] = useState<BudgetsListResponse | null>(
+    null,
+  );
   const [month, setMonth] = useState<string>(() => getCurrentMonthIso());
   const [filterAccountId, setFilterAccountId] = useState("");
   const [ledgerLoading, setLedgerLoading] = useState(false);
@@ -114,25 +121,28 @@ export function App() {
       setLedgerError(null);
       try {
         const asOf = getLocalDateIso();
-        const [accRes, catRes, txRes, dashRes, billsRes] = await Promise.all([
-          listAccounts(),
-          listCategories(),
-          listTransactions({
-            month: targetMonth || undefined,
-            accountId: targetAccountId || undefined,
-          }),
-          fetchDashboardSummary({
-            month: targetMonth || undefined,
-            asOf,
-          }),
-          listRecurringBills(),
-        ]);
+        const [accRes, catRes, txRes, dashRes, billsRes, budgetsRes] =
+          await Promise.all([
+            listAccounts(),
+            listCategories(),
+            listTransactions({
+              month: targetMonth || undefined,
+              accountId: targetAccountId || undefined,
+            }),
+            fetchDashboardSummary({
+              month: targetMonth || undefined,
+              asOf,
+            }),
+            listRecurringBills(),
+            listBudgets(targetMonth || getCurrentMonthIso()),
+          ]);
         setAccounts(accRes.accounts);
         setCategories(catRes.categories);
         setTransactions(txRes.transactions);
         setSummary(txRes.summary);
         setDashboardSummary(dashRes);
         setRecurringBills(billsRes.bills);
+        setBudgetsData(budgetsRes);
       } catch (err) {
         setLedgerError(
           err instanceof ApiClientError
@@ -207,6 +217,7 @@ export function App() {
       setSummary(EMPTY_SUMMARY);
       setDashboardSummary(null);
       setRecurringBills([]);
+      setBudgetsData(null);
       setTwoFactorOpen(false);
       setActiveTab("overview");
       setSessionState({ kind: "signed_out" });
@@ -425,14 +436,25 @@ export function App() {
                 )}
 
                 {activeTab === "overview" && (
-                  <DashboardView
-                    summary={dashboardSummary}
-                    allBills={recurringBills}
-                    loading={ledgerLoading}
-                    onRefresh={() => loadLedger(month, filterAccountId)}
-                    onGoToTransactions={() => setActiveTab("transactions")}
-                    onGoToAccounts={() => setActiveTab("accounts")}
-                  />
+                  <div className="space-y-8 pb-24 sm:pb-0">
+                    <DashboardView
+                      summary={dashboardSummary}
+                      allBills={recurringBills}
+                      loading={ledgerLoading}
+                      onRefresh={() => loadLedger(month, filterAccountId)}
+                      onGoToTransactions={() => setActiveTab("transactions")}
+                      onGoToAccounts={() => setActiveTab("accounts")}
+                    />
+                    <BudgetsSection
+                      month={month}
+                      defaultCurrency={sessionState.session.user.defaultCurrency}
+                      categories={categories}
+                      budgetsData={budgetsData}
+                      loading={ledgerLoading}
+                      onRefresh={() => loadLedger(month, filterAccountId)}
+                      onGoToAccounts={() => setActiveTab("accounts")}
+                    />
+                  </div>
                 )}
 
                 {activeTab === "transactions" && (
@@ -480,6 +502,7 @@ export function App() {
                       open={twoFactorOpen}
                       onToggle={setTwoFactorOpen}
                     />
+                    <DataExportPanel />
                   </div>
                 )}
               </div>
@@ -488,7 +511,7 @@ export function App() {
 
         <footer className="border-t pt-4 text-xs text-muted-foreground">
           <p>
-            Safe-to-Spend overview · Recurring bills · Integer minor-unit math
+            Safe-to-Spend · Recurring bills · Budgets · Portable backups
           </p>
         </footer>
       </div>
