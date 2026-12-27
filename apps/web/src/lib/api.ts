@@ -67,10 +67,11 @@ interface SchemaParser<T> {
 }
 
 const SLOW_SERVER_THRESHOLD_MS = 1_500;
-const DEFAULT_TIMEOUT_MS = 35_000;
+const DEFAULT_TIMEOUT_MS = 75_000;
+const WARMUP_RETRY_DELAY_MS = 2_500;
 
 function resolveApiBaseUrl(): string {
-  const configured = import.meta.env.VITE_API_BASE_URL?.trim() ?? "";
+  const configured = import.meta.env?.VITE_API_BASE_URL?.trim() ?? "";
   return configured.replace(/\/+$/, "");
 }
 
@@ -82,12 +83,19 @@ export function buildApiUrl(path: string): string {
 export class ApiClientError extends Error {
   public readonly status: number;
   public readonly code: string;
+  public readonly requestId?: string;
 
-  constructor(status: number, code: string, message: string) {
+  constructor(
+    status: number,
+    code: string,
+    message: string,
+    requestId?: string,
+  ) {
     super(message);
     this.name = "ApiClientError";
     this.status = status;
     this.code = code;
+    this.requestId = requestId;
   }
 }
 
@@ -99,20 +107,44 @@ export interface RequestOptions {
   timeoutMs?: number;
 }
 
+function isJsonContentType(response: Response): boolean {
+  const contentType = response.headers.get("content-type") ?? "";
+  return contentType.toLowerCase().includes("json");
+}
+
+function waitWithSignal(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new DOMException("Aborted", "AbortError"));
+      return;
+    }
+    const timer = globalThis.setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    const onAbort = (): void => {
+      globalThis.clearTimeout(timer);
+      reject(new DOMException("Aborted", "AbortError"));
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
 async function requestJson<T>(
   path: string,
   schema: SchemaParser<T>,
   options: RequestOptions = {},
 ): Promise<T> {
   const slowTimer = options.onSlowServer
-    ? window.setTimeout(options.onSlowServer, SLOW_SERVER_THRESHOLD_MS)
+    ? globalThis.setTimeout(options.onSlowServer, SLOW_SERVER_THRESHOLD_MS)
     : undefined;
 
   const timeoutController = new AbortController();
-  const timeoutTimer = window.setTimeout(
-    () => timeoutController.abort(),
-    options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
-  );
+  let timedOut = false;
+  const timeoutTimer = globalThis.setTimeout(() => {
+    timedOut = true;
+    timeoutController.abort();
+  }, options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
 
   const onExternalAbort = (): void => timeoutController.abort();
   options.signal?.addEventListener("abort", onExternalAbort, { once: true });
@@ -133,7 +165,9 @@ async function requestJson<T>(
       signal: timeoutController.signal,
     });
 
-    const json: unknown = await response.json().catch(() => null);
+    const isJson = isJsonContentType(response);
+    const json: unknown = isJson ? await response.json().catch(() => null) : null;
+
     if (!response.ok) {
       const parsedError = ApiErrorResponseSchema.safeParse(json);
       if (parsedError.success) {
@@ -141,21 +175,75 @@ async function requestJson<T>(
           response.status,
           parsedError.data.error.code,
           parsedError.data.error.message,
+          parsedError.data.error.requestId,
+        );
+      }
+      if (
+        response.status === 502 ||
+        response.status === 503 ||
+        response.status === 504
+      ) {
+        throw new ApiClientError(
+          response.status,
+          "SERVER_WAKING_UP",
+          "The server is still waking up. Please wait a few seconds and try again.",
         );
       }
       throw new ApiClientError(
         response.status,
         "REQUEST_FAILED",
-        "Something went wrong. Please try again.",
+        `Request failed (${response.status}). Please try again.`,
       );
     }
 
-    return schema.parse(json);
+    if (!isJson) {
+      throw new ApiClientError(
+        502,
+        "API_PROXY_MISCONFIGURED",
+        "The app received a web page instead of API data. Verify the /api/* rewrite rule on your hosting service.",
+      );
+    }
+
+    try {
+      return schema.parse(json);
+    } catch {
+      throw new ApiClientError(
+        502,
+        "INVALID_RESPONSE",
+        "The server returned an unexpected response format. Please try again.",
+      );
+    }
+  } catch (error) {
+    if (error instanceof ApiClientError) {
+      throw error;
+    }
+    if (timedOut) {
+      throw new ApiClientError(
+        408,
+        "REQUEST_TIMEOUT",
+        "The server is still waking up (free-tier cold starts can take up to a minute). Please try again.",
+      );
+    }
+    if (options.signal?.aborted) {
+      throw error;
+    }
+    if (error instanceof TypeError) {
+      throw new ApiClientError(
+        0,
+        "NETWORK_ERROR",
+        "Could not connect to the API. Check your internet connection or verify the API origin and /api/* rewrite configuration.",
+      );
+    }
+    throw new ApiClientError(
+      0,
+      "REQUEST_ERROR",
+      "Could not reach the server. Please try again.",
+    );
   } finally {
     if (slowTimer !== undefined) {
-      window.clearTimeout(slowTimer);
+      globalThis.clearTimeout(slowTimer);
     }
-    window.clearTimeout(timeoutTimer);
+    globalThis.clearTimeout(timeoutTimer);
     options.signal?.removeEventListener("abort", onExternalAbort);
   }
 }
@@ -170,6 +258,30 @@ export function fetchHealth(options: SlowOption = {}): Promise<HealthResponse> {
     method: "GET",
     ...options,
   });
+}
+
+/**
+ * Silently wakes a sleeping free-tier API + database connection pool before
+ * the user submits the registration or sign-in form. Retries once on transient
+ * gateway responses (502/503/504).
+ */
+export async function warmUpServer(
+  options: SlowOption = {},
+): Promise<HealthResponse> {
+  try {
+    return await fetchHealth(options);
+  } catch (error) {
+    if (
+      options.signal?.aborted ||
+      !(error instanceof ApiClientError) ||
+      (error.status !== 502 && error.status !== 503 && error.status !== 504) ||
+      error.code === "API_PROXY_MISCONFIGURED"
+    ) {
+      throw error;
+    }
+    await waitWithSignal(WARMUP_RETRY_DELAY_MS, options.signal);
+    return fetchHealth(options);
+  }
 }
 
 export function fetchMe(options: SlowOption = {}): Promise<MeResponse> {
@@ -584,7 +696,7 @@ export async function downloadExportFile(
   document.body.appendChild(link);
   link.click();
   link.remove();
-  window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1_000);
+  globalThis.setTimeout(() => URL.revokeObjectURL(objectUrl), 1_000);
 
   return filename;
 }

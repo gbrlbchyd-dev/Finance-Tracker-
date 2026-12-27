@@ -264,7 +264,13 @@ export function TransactionsView({
   if (accounts.length === 0) {
     return (
       <section className="space-y-4 border-t border-b border-border py-10 text-center">
-        <h1 className="text-xl font-semibold">Add an account first</h1>
+        <h1
+          id="transactions-heading"
+          tabIndex={-1}
+          className="text-xl font-semibold focus:outline-none"
+        >
+          Add an account first
+        </h1>
         <p className="mx-auto max-w-[44ch] text-sm text-muted-foreground">
           Transactions and transfers belong to your wallets or bank accounts.
         </p>
@@ -277,7 +283,13 @@ export function TransactionsView({
     <div className="space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight">Transactions</h1>
+          <h1
+            id="transactions-heading"
+            tabIndex={-1}
+            className="text-2xl font-semibold tracking-tight focus:outline-none"
+          >
+            Transactions
+          </h1>
           <p className="mt-1 text-sm text-muted-foreground">
             Paired transfers move money between wallets without skewing cashflow.
           </p>

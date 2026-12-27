@@ -73,3 +73,66 @@ jobs:
 
       - name: Build
         run: pnpm build
+
+  postgres-integration:
+    name: PostgreSQL Migration & Integration Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: finance_tracker_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d finance_tracker_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/finance_tracker_test
+      DATABASE_SSL: "false"
+      INTEGRATION_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/finance_tracker_test
+      TOTP_ENCRYPTION_KEY: ci-integration-test-key-at-least-32-chars
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          version: "12.21.0"
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Get pnpm store directory
+        id: pnpm-store
+        run: echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore pnpm store cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ steps.pnpm-store.outputs.path }}
+          key: ${{ runner.os }}-pnpm-store-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: |
+            ${{ runner.os }}-pnpm-store-
+
+      - name: Install dependencies (frozen lockfile)
+        run: pnpm install --frozen-lockfile
+
+      - name: Build shared and API packages
+        run: pnpm --filter @finance-tracker/shared build && pnpm --filter @finance-tracker/api build
+
+      - name: Apply SQL migrations (0001_init.sql + 0002_supabase_advisors.sql)
+        run: pnpm db:migrate
+
+      - name: Run PostgreSQL integration tests
+        run: pnpm --filter @finance-tracker/api exec vitest run src/__tests__/pg-integration.test.ts

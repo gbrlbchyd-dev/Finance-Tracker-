@@ -107,7 +107,7 @@ function CashflowChart({
             aria-label={chartSummaryText}
             className="grid grid-cols-6 items-end gap-3 border-b border-border pt-2 pb-2"
           >
-            {history.map((point) => {
+            {history.map((point, index) => {
               const incomePct =
                 point.incomeMinor > 0
                   ? Math.max(4, Math.round((point.incomeMinor / maxVal) * 100))
@@ -117,6 +117,7 @@ function CashflowChart({
                   ? Math.max(4, Math.round((point.expenseMinor / maxVal) * 100))
                   : 0;
               const isCurrent = current?.month === point.month;
+              const delayMs = `${index * 25}ms`;
 
               return (
                 <div
@@ -125,13 +126,13 @@ function CashflowChart({
                 >
                   <div className="flex h-28 w-full max-w-12 items-end justify-center gap-1">
                     <div
-                      className="motion-crisp w-1/2 rounded-t-[2px] bg-primary"
-                      style={{ height: `${incomePct}%` }}
+                      className="motion-crisp bar-rise w-1/2 rounded-t-[2px] bg-primary"
+                      style={{ height: `${incomePct}%`, animationDelay: delayMs }}
                       title={`${point.month} income: ${formatMinor(point.incomeMinor, currency)}`}
                     />
                     <div
-                      className="motion-crisp w-1/2 rounded-t-[2px] bg-muted-foreground/65"
-                      style={{ height: `${expensePct}%` }}
+                      className="motion-crisp bar-rise w-1/2 rounded-t-[2px] bg-muted-foreground/65"
+                      style={{ height: `${expensePct}%`, animationDelay: delayMs }}
                       title={`${point.month} expenses: ${formatMinor(point.expenseMinor, currency)}`}
                     />
                   </div>
@@ -234,7 +235,8 @@ export function DashboardView({
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <h1
               id="safe-to-spend-heading"
-              className="text-sm font-medium text-muted-foreground"
+              tabIndex={-1}
+              className="text-sm font-medium text-muted-foreground focus:outline-none"
             >
               Safe to spend
             </h1>
