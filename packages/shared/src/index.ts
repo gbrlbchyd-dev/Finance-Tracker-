@@ -34,6 +34,7 @@ export {
   TotpSetupResponseSchema,
   TotpVerifyRequestSchema,
   TotpVerifyResponseSchema,
+  UpdateProfileRequestSchema,
   type AuthenticatedUser,
   type LoginRequest,
   type LoginResponse,
@@ -44,6 +45,7 @@ export {
   type TotpSetupResponse,
   type TotpVerifyRequest,
   type TotpVerifyResponse,
+  type UpdateProfileRequest,
 } from "./auth.js";
 
 export {

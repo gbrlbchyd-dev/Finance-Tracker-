@@ -19,6 +19,7 @@ import { AccountsView } from "@/components/ledger/accounts-view";
 import { TransactionsView } from "@/components/ledger/transactions-view";
 import { OnboardingFlow } from "@/components/onboarding/onboarding-flow";
 import { DataExportPanel } from "@/components/security/data-export-panel";
+import { ProfilePreferencesPanel } from "@/components/security/profile-preferences-panel";
 import { Button } from "@/components/ui/button";
 import {
   ApiClientError,
@@ -31,6 +32,7 @@ import {
   listTransactions,
   logoutAccount,
 } from "@/lib/api";
+import { getLocalDateIso, getLocalMonthIso } from "@/lib/date";
 import {
   applyThemePreference,
   getStoredTheme,
@@ -58,15 +60,7 @@ const EMPTY_SUMMARY: CashflowSummary = {
   netCashflowMinor: 0,
 };
 
-function getCurrentMonthIso(): string {
-  const now = new Date();
-  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
-}
-
-function getLocalDateIso(): string {
-  const now = new Date();
-  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
-}
+const getCurrentMonthIso = getLocalMonthIso;
 
 function getBannerStorageKey(userId: string): string {
   return `ft-dismiss-2fa-banner:${userId}`;
@@ -496,6 +490,16 @@ export function App() {
                         {sessionState.session.user.payCycleNextDate ?? "not set"}
                       </p>
                     </div>
+                    <ProfilePreferencesPanel
+                      user={sessionState.session.user}
+                      onSessionUpdated={async (updatedSession) => {
+                        setSessionState({
+                          kind: "signed_in",
+                          session: updatedSession,
+                        });
+                        await loadLedger(month, filterAccountId);
+                      }}
+                    />
                     <TwoFactorPanel
                       user={sessionState.session.user}
                       onUserUpdated={handleTotpUpdated}

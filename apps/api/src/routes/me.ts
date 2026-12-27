@@ -1,9 +1,14 @@
-import { MeResponseSchema } from "@finance-tracker/shared";
+import {
+  MeResponseSchema,
+  UpdateProfileRequestSchema,
+} from "@finance-tracker/shared";
 import { Hono } from "hono";
 import {
   toAuthenticatedUser,
   type AuthRepository,
 } from "../lib/auth-types.js";
+import { AppError } from "../lib/errors.js";
+import { parseJsonBody } from "../lib/validation.js";
 import {
   createSessionAuthMiddleware,
   type AuthVariables,
@@ -28,6 +33,28 @@ export function createMeRoute(options: {
     const payload = MeResponseSchema.parse({
       user: toAuthenticatedUser(user),
       needsOnboarding: !user.onboardingCompletedAt,
+    });
+    return c.json(payload, 200);
+  });
+
+  router.patch("/", async (c) => {
+    const user = c.get("authUser");
+    const body = await parseJsonBody(c, UpdateProfileRequestSchema);
+    const updated = await options.authRepo.updateUserProfile({
+      userId: user.id,
+      defaultCurrency: body.defaultCurrency,
+      payCycleNextDate: body.payCycleNextDate,
+    });
+    if (!updated) {
+      throw new AppError({
+        statusCode: 404,
+        code: "USER_NOT_FOUND",
+        message: "Account profile not found.",
+      });
+    }
+    const payload = MeResponseSchema.parse({
+      user: toAuthenticatedUser(updated),
+      needsOnboarding: !updated.onboardingCompletedAt,
     });
     return c.json(payload, 200);
   });

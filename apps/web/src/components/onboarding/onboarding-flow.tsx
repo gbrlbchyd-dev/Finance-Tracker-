@@ -10,6 +10,7 @@ import { useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ApiClientError, completeOnboarding } from "@/lib/api";
+import { getLocalSuggestedDateIso } from "@/lib/date";
 
 type StepNumber = 1 | 2 | 3;
 
@@ -25,16 +26,7 @@ const ACCOUNT_TYPE_OPTIONS: ReadonlyArray<{ value: AccountType; label: string }>
 const SELECT_CLASS =
   "motion-crisp min-h-11 w-full rounded-md border border-border bg-surface px-3 py-2 text-base text-foreground";
 
-function getSuggestedDate(daysAhead: number): string {
-  const now = new Date();
-  const future = new Date(
-    Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + daysAhead),
-  );
-  const year = future.getUTCFullYear();
-  const month = String(future.getUTCMonth() + 1).padStart(2, "0");
-  const day = String(future.getUTCDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
-}
+const getSuggestedDate = getLocalSuggestedDateIso;
 
 export interface OnboardingFlowProps {
   initialCurrency: string;

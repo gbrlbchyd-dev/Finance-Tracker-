@@ -57,7 +57,9 @@ import {
   type TransferResponse,
   type UpdateAccountRequest,
   type UpdateBudgetRequest,
+  type UpdateProfileRequest,
   type UpdateRecurringBillRequest,
+  type UpdateTransactionRequest,
 } from "@finance-tracker/shared";
 
 interface SchemaParser<T> {
@@ -173,6 +175,17 @@ export function fetchHealth(options: SlowOption = {}): Promise<HealthResponse> {
 export function fetchMe(options: SlowOption = {}): Promise<MeResponse> {
   return requestJson("/api/me", MeResponseSchema, {
     method: "GET",
+    ...options,
+  });
+}
+
+export function updateProfile(
+  input: UpdateProfileRequest,
+  options: SlowOption = {},
+): Promise<MeResponse> {
+  return requestJson("/api/me", MeResponseSchema, {
+    method: "PATCH",
+    body: input,
     ...options,
   });
 }
@@ -365,6 +378,18 @@ export function createTransfer(
 ): Promise<TransferResponse> {
   return requestJson("/api/transactions/transfer", TransferResponseSchema, {
     method: "POST",
+    body: input,
+    ...options,
+  });
+}
+
+export function updateTransaction(
+  id: string,
+  input: UpdateTransactionRequest,
+  options: SlowOption = {},
+): Promise<TransactionResponse> {
+  return requestJson(`/api/transactions/${id}`, TransactionResponseSchema, {
+    method: "PATCH",
     body: input,
     ...options,
   });

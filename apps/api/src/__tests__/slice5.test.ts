@@ -98,6 +98,9 @@ function createHarness() {
       return false;
     },
     async disableTotp() {},
+    async updateUserProfile() {
+      return null;
+    },
   };
 
   const toBudget = (row: {

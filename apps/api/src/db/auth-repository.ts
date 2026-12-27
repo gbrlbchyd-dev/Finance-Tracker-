@@ -242,5 +242,45 @@ export function createPgAuthRepository(pool: DatabasePool): AuthRepository {
         client.release();
       }
     },
+
+    async updateUserProfile(input): Promise<UserRecord | null> {
+      const sets: string[] = [];
+      const params: unknown[] = [input.userId];
+
+      if (input.defaultCurrency !== undefined) {
+        params.push(input.defaultCurrency);
+        sets.push(`default_currency = $${params.length}`);
+      }
+      if (input.payCycleNextDate !== undefined) {
+        params.push(input.payCycleNextDate);
+        sets.push(`pay_cycle_next_date = $${params.length}::date`);
+      }
+
+      if (sets.length === 0) {
+        const current = await pool.query<RawUserRow>(
+          `
+          SELECT ${USER_SELECT_COLUMNS}
+          FROM users
+          WHERE id = $1
+          LIMIT 1
+          `,
+          [input.userId],
+        );
+        const row = current.rows[0];
+        return row ? mapUserRow(row) : null;
+      }
+
+      const result = await pool.query<RawUserRow>(
+        `
+        UPDATE users
+        SET ${sets.join(", ")}
+        WHERE id = $1
+        RETURNING ${USER_SELECT_COLUMNS}
+        `,
+        params,
+      );
+      const row = result.rows[0];
+      return row ? mapUserRow(row) : null;
+    },
   };
 }

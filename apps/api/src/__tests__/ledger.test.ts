@@ -146,6 +146,9 @@ function createHarness() {
       return false;
     },
     async disableTotp() {},
+    async updateUserProfile() {
+      return null;
+    },
   };
 
   const ledgerRepo: LedgerRepository = {
