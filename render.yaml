@@ -33,6 +33,10 @@ services:
         value: "true"
       - key: DATABASE_SSL_REJECT_UNAUTHORIZED
         value: "false"
+      - key: COOKIE_SECURE
+        value: "true"
+      - key: TOTP_ENCRYPTION_KEY
+        generateValue: true
       - key: FRONTEND_ORIGIN
         sync: false
 

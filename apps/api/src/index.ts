@@ -1,16 +1,26 @@
 import { serve } from "@hono/node-server";
 import { createApp } from "./app.js";
 import { loadEnv } from "./config/env.js";
+import { createPgAuthRepository } from "./db/auth-repository.js";
 import { checkDatabaseHealth, createDatabasePool } from "./db/pool.js";
+import { deriveEncryptionKey } from "./lib/crypto.js";
 import { createLogger } from "./lib/logger.js";
 
 const logger = createLogger();
 const env = loadEnv();
 const pool = createDatabasePool(env);
+const authRepo = createPgAuthRepository(pool);
 
 const app = createApp({
   checkDatabase: () => checkDatabaseHealth(pool),
   logger,
+  auth: {
+    authRepo,
+    frontendOrigin: env.FRONTEND_ORIGIN,
+    cookieSecure: env.COOKIE_SECURE,
+    sessionTtlHours: env.SESSION_TTL_HOURS,
+    totpEncryptionKey: deriveEncryptionKey(env.TOTP_ENCRYPTION_KEY),
+  },
 });
 
 const server = serve(
