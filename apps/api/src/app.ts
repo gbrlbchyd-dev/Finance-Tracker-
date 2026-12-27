@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import type { DatabaseHealthResult } from "./db/pool.js";
 import type { AuthRepository } from "./lib/auth-types.js";
 import type { Logger } from "./lib/logger.js";
+import type { OnboardingRepository } from "./lib/onboarding-types.js";
 import {
   createCorsMiddleware,
   createOriginGuardMiddleware,
@@ -18,9 +19,11 @@ import { securityHeadersMiddleware } from "./middleware/security-headers.js";
 import { createAuthRoutes } from "./routes/auth.js";
 import { createHealthRoute } from "./routes/health.js";
 import { createMeRoute } from "./routes/me.js";
+import { createOnboardingRoutes } from "./routes/onboarding.js";
 
 export interface AuthAppConfig {
   authRepo: AuthRepository;
+  onboardingRepo?: OnboardingRepository;
   frontendOrigin: string;
   cookieSecure: boolean;
   sessionTtlHours: number;
@@ -87,6 +90,18 @@ export function createApp(deps: AppDependencies): Hono<{
         now: deps.auth.now,
       }),
     );
+    if (deps.auth.onboardingRepo) {
+      app.route(
+        "/api/onboarding",
+        createOnboardingRoutes({
+          authRepo: deps.auth.authRepo,
+          onboardingRepo: deps.auth.onboardingRepo,
+          cookieSecure: deps.auth.cookieSecure,
+          logger: deps.logger,
+          now: deps.auth.now,
+        }),
+      );
+    }
   }
 
   app.notFound(createNotFoundHandler());

@@ -15,9 +15,16 @@ import {
 export interface TwoFactorPanelProps {
   user: AuthenticatedUser;
   onUserUpdated: (totpEnabled: boolean) => void;
+  open?: boolean;
+  onToggle?: (open: boolean) => void;
 }
 
-export function TwoFactorPanel({ user, onUserUpdated }: TwoFactorPanelProps) {
+export function TwoFactorPanel({
+  user,
+  onUserUpdated,
+  open,
+  onToggle,
+}: TwoFactorPanelProps) {
   const [setupData, setSetupData] = useState<TotpSetupResponse | null>(null);
   const [verifyCode, setVerifyCode] = useState("");
   const [recoveryCodes, setRecoveryCodes] = useState<string[] | null>(null);
@@ -99,7 +106,15 @@ export function TwoFactorPanel({ user, onUserUpdated }: TwoFactorPanelProps) {
   };
 
   return (
-    <details className="border-t border-b border-border py-4">
+    <details
+      className="border-t border-b border-border py-4"
+      open={open}
+      onToggle={(event) => {
+        if (onToggle) {
+          onToggle(event.currentTarget.open);
+        }
+      }}
+    >
       <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-4 text-sm font-medium text-foreground">
         <span>Two-factor authentication (optional)</span>
         <span className="tabular-mono text-xs text-muted-foreground">
