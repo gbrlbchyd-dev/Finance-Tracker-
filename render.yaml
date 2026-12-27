@@ -1,0 +1,89 @@
+services:
+  # ----------------------------------------------------------------------------
+  # Backend API — Node.js 22 + Hono Web Service (Free Plan)
+  # ----------------------------------------------------------------------------
+  - type: web
+    name: finance-tracker-api
+    runtime: node
+    plan: free
+    region: singapore
+    healthCheckPath: /api/health
+    buildCommand: >-
+      corepack enable &&
+      NODE_ENV=development pnpm install --frozen-lockfile &&
+      pnpm --filter @finance-tracker/shared build &&
+      pnpm --filter @finance-tracker/api build
+    startCommand: node apps/api/dist/index.js
+    buildFilter:
+      paths:
+        - package.json
+        - pnpm-lock.yaml
+        - pnpm-workspace.yaml
+        - tsconfig.base.json
+        - packages/shared/**
+        - apps/api/**
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: NODE_ENV
+        value: production
+      - key: DATABASE_URL
+        sync: false
+      - key: DATABASE_SSL
+        value: "true"
+      - key: DATABASE_SSL_REJECT_UNAUTHORIZED
+        value: "false"
+      - key: FRONTEND_ORIGIN
+        sync: false
+
+  # ----------------------------------------------------------------------------
+  # Frontend — React + Vite + Tailwind CSS v4 Static Site
+  # ----------------------------------------------------------------------------
+  - type: web
+    name: finance-tracker-web
+    runtime: static
+    buildCommand: >-
+      corepack enable &&
+      NODE_ENV=development pnpm install --frozen-lockfile &&
+      pnpm --filter @finance-tracker/shared build &&
+      pnpm --filter @finance-tracker/web build
+    staticPublishPath: apps/web/dist
+    buildFilter:
+      paths:
+        - package.json
+        - pnpm-lock.yaml
+        - pnpm-workspace.yaml
+        - tsconfig.base.json
+        - packages/shared/**
+        - apps/web/**
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      # Leave empty when using a same-origin /api/* rewrite rule (recommended for SameSite=Lax cookies).
+      - key: VITE_API_BASE_URL
+        sync: false
+    headers:
+      - path: /*
+        name: X-Content-Type-Options
+        value: nosniff
+      - path: /*
+        name: Referrer-Policy
+        value: strict-origin-when-cross-origin
+      - path: /*
+        name: X-Frame-Options
+        value: DENY
+      - path: /*
+        name: Permissions-Policy
+        value: camera=(), microphone=(), geolocation=()
+    routes:
+      # NOTE for Slice 2+ (HttpOnly; Secure; SameSite=Lax cookies on *.onrender.com):
+      # Because onrender.com is on the Public Suffix List, web.onrender.com and
+      # api.onrender.com are cross-site. Add a proxy rewrite ABOVE the SPA fallback
+      # once Render assigns the API's final hostname (or attach a shared custom domain):
+      #
+      # - type: rewrite
+      #   source: /api/*
+      #   destination: https://<your-api-hostname>.onrender.com/api/*
+      - type: rewrite
+        source: /*
+        destination: /index.html

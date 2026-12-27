@@ -1,0 +1,59 @@
+import { serve } from "@hono/node-server";
+import { createApp } from "./app.js";
+import { loadEnv } from "./config/env.js";
+import { checkDatabaseHealth, createDatabasePool } from "./db/pool.js";
+import { createLogger } from "./lib/logger.js";
+
+const logger = createLogger();
+const env = loadEnv();
+const pool = createDatabasePool(env);
+
+const app = createApp({
+  checkDatabase: () => checkDatabaseHealth(pool),
+  logger,
+});
+
+const server = serve(
+  {
+    fetch: app.fetch,
+    port: env.PORT,
+  },
+  (info) => {
+    logger.info("API server listening", {
+      port: info.port,
+      nodeEnv: env.NODE_ENV,
+      nodeVersion: process.version,
+    });
+  },
+);
+
+let shuttingDown = false;
+
+function shutdown(signal: NodeJS.Signals): void {
+  if (shuttingDown) {
+    return;
+  }
+  shuttingDown = true;
+  logger.info("Graceful shutdown initiated", { signal });
+
+  server.close(() => {
+    pool
+      .end()
+      .then(() => {
+        logger.info("Database pool closed cleanly");
+        process.exit(0);
+      })
+      .catch((error: unknown) => {
+        logger.error("Error closing database pool", { error });
+        process.exit(1);
+      });
+  });
+
+  setTimeout(() => {
+    logger.warn("Forcing shutdown after timeout");
+    process.exit(1);
+  }, 10_000).unref();
+}
+
+process.on("SIGTERM", shutdown);
+process.on("SIGINT", shutdown);
