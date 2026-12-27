@@ -83,4 +83,20 @@ describe("GET /api/health", () => {
     expect(body.error.message).not.toContain("postgresql://");
     expect(logger.error).toHaveBeenCalledTimes(1);
   });
+
+  it("returns 200 service pointer on GET /", async () => {
+    const app = createApp({
+      checkDatabase: async () => ({ status: "connected", latencyMs: 1 }),
+      logger: createTestLogger(),
+    });
+
+    const res = await app.request("/");
+    expect(res.status).toBe(200);
+    expect(res.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(await res.json()).toEqual({
+      service: "finance-tracker-api",
+      status: "ok",
+      health: "/api/health",
+    });
+  });
 });
