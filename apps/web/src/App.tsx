@@ -2,23 +2,28 @@ import type {
   Account,
   CashflowSummary,
   Category,
+  DashboardSummaryResponse,
   MeResponse,
   OnboardingCompleteResponse,
+  RecurringBill,
   Transaction,
 } from "@finance-tracker/shared";
 import { LogOut, ShieldCheck, X } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { AuthScreen } from "@/components/auth/auth-screen";
 import { TwoFactorPanel } from "@/components/auth/two-factor-panel";
+import { DashboardView } from "@/components/dashboard/dashboard-view";
 import { AccountsView } from "@/components/ledger/accounts-view";
 import { TransactionsView } from "@/components/ledger/transactions-view";
 import { OnboardingFlow } from "@/components/onboarding/onboarding-flow";
 import { Button } from "@/components/ui/button";
 import {
   ApiClientError,
+  fetchDashboardSummary,
   fetchMe,
   listAccounts,
   listCategories,
+  listRecurringBills,
   listTransactions,
   logoutAccount,
 } from "@/lib/api";
@@ -34,7 +39,7 @@ type SessionState =
   | { kind: "signed_out" }
   | { kind: "signed_in"; session: MeResponse };
 
-type ActiveTab = "transactions" | "accounts" | "security";
+type ActiveTab = "overview" | "transactions" | "accounts" | "security";
 
 const THEME_OPTIONS: ReadonlyArray<{ value: ThemePreference; label: string }> = [
   { value: "system", label: "System" },
@@ -51,7 +56,12 @@ const EMPTY_SUMMARY: CashflowSummary = {
 
 function getCurrentMonthIso(): string {
   const now = new Date();
-  return `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, "0")}`;
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+}
+
+function getLocalDateIso(): string {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
 }
 
 function getBannerStorageKey(userId: string): string {
@@ -82,14 +92,17 @@ export function App() {
   const [theme, setTheme] = useState<ThemePreference>(() => getStoredTheme());
   const [signingOut, setSigningOut] = useState(false);
   const [bannerDismissed, setBannerDismissed] = useState(false);
-  const [activeTab, setActiveTab] = useState<ActiveTab>("transactions");
+  const [activeTab, setActiveTab] = useState<ActiveTab>("overview");
   const [twoFactorOpen, setTwoFactorOpen] = useState(false);
 
-  // Ledger state
+  // Ledger & dashboard state
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [summary, setSummary] = useState<CashflowSummary>(EMPTY_SUMMARY);
+  const [dashboardSummary, setDashboardSummary] =
+    useState<DashboardSummaryResponse | null>(null);
+  const [recurringBills, setRecurringBills] = useState<RecurringBill[]>([]);
   const [month, setMonth] = useState<string>(() => getCurrentMonthIso());
   const [filterAccountId, setFilterAccountId] = useState("");
   const [ledgerLoading, setLedgerLoading] = useState(false);
@@ -100,23 +113,31 @@ export function App() {
       setLedgerLoading(true);
       setLedgerError(null);
       try {
-        const [accRes, catRes, txRes] = await Promise.all([
+        const asOf = getLocalDateIso();
+        const [accRes, catRes, txRes, dashRes, billsRes] = await Promise.all([
           listAccounts(),
           listCategories(),
           listTransactions({
             month: targetMonth || undefined,
             accountId: targetAccountId || undefined,
           }),
+          fetchDashboardSummary({
+            month: targetMonth || undefined,
+            asOf,
+          }),
+          listRecurringBills(),
         ]);
         setAccounts(accRes.accounts);
         setCategories(catRes.categories);
         setTransactions(txRes.transactions);
         setSummary(txRes.summary);
+        setDashboardSummary(dashRes);
+        setRecurringBills(billsRes.bills);
       } catch (err) {
         setLedgerError(
           err instanceof ApiClientError
             ? err.message
-            : "Could not load your ledger right now.",
+            : "Could not load your finances right now.",
         );
       } finally {
         setLedgerLoading(false);
@@ -184,8 +205,10 @@ export function App() {
       setCategories([]);
       setTransactions([]);
       setSummary(EMPTY_SUMMARY);
+      setDashboardSummary(null);
+      setRecurringBills([]);
       setTwoFactorOpen(false);
-      setActiveTab("transactions");
+      setActiveTab("overview");
       setSessionState({ kind: "signed_out" });
     }
   };
@@ -208,7 +231,7 @@ export function App() {
     result: OnboardingCompleteResponse,
   ): void => {
     setBannerDismissed(isBannerDismissed(result.user.id));
-    setActiveTab("accounts");
+    setActiveTab("overview");
     setSessionState({
       kind: "signed_in",
       session: {
@@ -363,10 +386,11 @@ export function App() {
 
                 <nav
                   aria-label="Primary"
-                  className="grid grid-cols-3 border-b border-border"
+                  className="grid grid-cols-4 border-b border-border"
                 >
                   {(
                     [
+                      { id: "overview", label: "Overview" },
                       { id: "transactions", label: "Transactions" },
                       { id: "accounts", label: "Accounts" },
                       { id: "security", label: "Security" },
@@ -398,6 +422,17 @@ export function App() {
                   >
                     {ledgerError}
                   </p>
+                )}
+
+                {activeTab === "overview" && (
+                  <DashboardView
+                    summary={dashboardSummary}
+                    allBills={recurringBills}
+                    loading={ledgerLoading}
+                    onRefresh={() => loadLedger(month, filterAccountId)}
+                    onGoToTransactions={() => setActiveTab("transactions")}
+                    onGoToAccounts={() => setActiveTab("accounts")}
+                  />
                 )}
 
                 {activeTab === "transactions" && (
@@ -453,7 +488,7 @@ export function App() {
 
         <footer className="border-t pt-4 text-xs text-muted-foreground">
           <p>
-            Slice 3 ledger · Paired transfers · Integer minor-unit math
+            Safe-to-Spend overview · Recurring bills · Integer minor-unit math
           </p>
         </footer>
       </div>

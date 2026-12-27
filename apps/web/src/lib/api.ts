@@ -4,11 +4,15 @@ import {
   ApiErrorResponseSchema,
   CategoriesListResponseSchema,
   CategoryResponseSchema,
+  DashboardSummaryResponseSchema,
   HealthResponseSchema,
   LoginResponseSchema,
   MeResponseSchema,
   OkResponseSchema,
   OnboardingCompleteResponseSchema,
+  PayRecurringBillResponseSchema,
+  RecurringBillResponseSchema,
+  RecurringBillsListResponseSchema,
   TotpSetupResponseSchema,
   TotpVerifyResponseSchema,
   TransactionResponseSchema,
@@ -20,8 +24,11 @@ import {
   type CategoryResponse,
   type CreateAccountRequest,
   type CreateCategoryRequest,
+  type CreateRecurringBillRequest,
   type CreateTransactionRequest,
   type CreateTransferRequest,
+  type DashboardSummaryQuery,
+  type DashboardSummaryResponse,
   type HealthResponse,
   type LoginRequest,
   type LoginResponse,
@@ -29,6 +36,10 @@ import {
   type OkResponse,
   type OnboardingCompleteRequest,
   type OnboardingCompleteResponse,
+  type PayRecurringBillRequest,
+  type PayRecurringBillResponse,
+  type RecurringBillResponse,
+  type RecurringBillsListResponse,
   type RegisterRequest,
   type TotpDisableRequest,
   type TotpSetupResponse,
@@ -39,6 +50,7 @@ import {
   type TransactionsListResponse,
   type TransferResponse,
   type UpdateAccountRequest,
+  type UpdateRecurringBillRequest,
 } from "@finance-tracker/shared";
 
 interface SchemaParser<T> {
@@ -359,4 +371,82 @@ export function deleteTransaction(
     method: "DELETE",
     ...options,
   });
+}
+
+// Recurring Bills & Installments
+export function listRecurringBills(
+  options: SlowOption = {},
+): Promise<RecurringBillsListResponse> {
+  return requestJson("/api/recurring-bills", RecurringBillsListResponseSchema, {
+    method: "GET",
+    ...options,
+  });
+}
+
+export function createRecurringBill(
+  input: CreateRecurringBillRequest,
+  options: SlowOption = {},
+): Promise<RecurringBillResponse> {
+  return requestJson("/api/recurring-bills", RecurringBillResponseSchema, {
+    method: "POST",
+    body: input,
+    ...options,
+  });
+}
+
+export function updateRecurringBill(
+  id: string,
+  input: UpdateRecurringBillRequest,
+  options: SlowOption = {},
+): Promise<RecurringBillResponse> {
+  return requestJson(`/api/recurring-bills/${id}`, RecurringBillResponseSchema, {
+    method: "PATCH",
+    body: input,
+    ...options,
+  });
+}
+
+export function deleteRecurringBill(
+  id: string,
+  options: SlowOption = {},
+): Promise<OkResponse> {
+  return requestJson(`/api/recurring-bills/${id}`, OkResponseSchema, {
+    method: "DELETE",
+    ...options,
+  });
+}
+
+export function payRecurringBill(
+  id: string,
+  input: PayRecurringBillRequest,
+  options: SlowOption = {},
+): Promise<PayRecurringBillResponse> {
+  return requestJson(
+    `/api/recurring-bills/${id}/pay`,
+    PayRecurringBillResponseSchema,
+    {
+      method: "POST",
+      body: input,
+      ...options,
+    },
+  );
+}
+
+// Dashboard Summary
+export function fetchDashboardSummary(
+  query: Partial<DashboardSummaryQuery> = {},
+  options: SlowOption = {},
+): Promise<DashboardSummaryResponse> {
+  const params = new URLSearchParams();
+  if (query.month) params.set("month", query.month);
+  if (query.asOf) params.set("asOf", query.asOf);
+  const qs = params.toString();
+  return requestJson(
+    qs ? `/api/dashboard/summary?${qs}` : "/api/dashboard/summary",
+    DashboardSummaryResponseSchema,
+    {
+      method: "GET",
+      ...options,
+    },
+  );
 }

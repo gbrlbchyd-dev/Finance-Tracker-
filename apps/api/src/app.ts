@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import type { DatabaseHealthResult } from "./db/pool.js";
 import type { AuthRepository } from "./lib/auth-types.js";
+import type { DashboardRepository } from "./lib/dashboard-types.js";
 import type { LedgerRepository } from "./lib/ledger-types.js";
 import type { Logger } from "./lib/logger.js";
 import type { OnboardingRepository } from "./lib/onboarding-types.js";
@@ -20,15 +21,18 @@ import { securityHeadersMiddleware } from "./middleware/security-headers.js";
 import { createAccountsRoutes } from "./routes/accounts.js";
 import { createAuthRoutes } from "./routes/auth.js";
 import { createCategoriesRoutes } from "./routes/categories.js";
+import { createDashboardRoutes } from "./routes/dashboard.js";
 import { createHealthRoute } from "./routes/health.js";
 import { createMeRoute } from "./routes/me.js";
 import { createOnboardingRoutes } from "./routes/onboarding.js";
+import { createRecurringBillsRoutes } from "./routes/recurring-bills.js";
 import { createTransactionsRoutes } from "./routes/transactions.js";
 
 export interface AuthAppConfig {
   authRepo: AuthRepository;
   onboardingRepo?: OnboardingRepository;
   ledgerRepo?: LedgerRepository;
+  dashboardRepo?: DashboardRepository;
   frontendOrigin: string;
   cookieSecure: boolean;
   sessionTtlHours: number;
@@ -131,6 +135,26 @@ export function createApp(deps: AppDependencies): Hono<{
         createTransactionsRoutes({
           authRepo: deps.auth.authRepo,
           ledgerRepo: deps.auth.ledgerRepo,
+          cookieSecure: deps.auth.cookieSecure,
+          now: deps.auth.now,
+        }),
+      );
+    }
+    if (deps.auth.dashboardRepo) {
+      app.route(
+        "/api/recurring-bills",
+        createRecurringBillsRoutes({
+          authRepo: deps.auth.authRepo,
+          dashboardRepo: deps.auth.dashboardRepo,
+          cookieSecure: deps.auth.cookieSecure,
+          now: deps.auth.now,
+        }),
+      );
+      app.route(
+        "/api/dashboard",
+        createDashboardRoutes({
+          authRepo: deps.auth.authRepo,
+          dashboardRepo: deps.auth.dashboardRepo,
           cookieSecure: deps.auth.cookieSecure,
           now: deps.auth.now,
         }),
