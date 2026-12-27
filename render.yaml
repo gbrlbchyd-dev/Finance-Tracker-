@@ -87,10 +87,11 @@ services:
         name: Content-Security-Policy
         value: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests
     routes:
-      # NOTE for Slice 2+ (HttpOnly; Secure; SameSite=Lax cookies on *.onrender.com):
+      # NOTE (HttpOnly; Secure; SameSite=Lax cookies on *.onrender.com):
       # Because onrender.com is on the Public Suffix List, web.onrender.com and
-      # api.onrender.com are cross-site. Add a proxy rewrite ABOVE the SPA fallback
-      # once Render assigns the API's final hostname (or attach a shared custom domain):
+      # api.onrender.com are cross-site. Uncomment below with your real API
+      # hostname (MUST use type: rewrite, NOT redirect, include /* on both
+      # source and destination, and stay ABOVE /* -> /index.html):
       #
       # - type: rewrite
       #   source: /api/*

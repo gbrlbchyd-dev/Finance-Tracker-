@@ -74,8 +74,21 @@ Managed with `pnpm@12.21.0` workspaces on Node.js `22`:
 2. Fill in the `sync: false` environment variables:
    - `finance-tracker-api`: `DATABASE_URL`, `FRONTEND_ORIGIN` (e.g. `https://<your-web>.onrender.com`). `TOTP_ENCRYPTION_KEY` is generated automatically via `generateValue: true`.
    - `finance-tracker-web`: leave `VITE_API_BASE_URL` empty when using the recommended same-origin `/api/*` rewrite.
-3. **Important (`SameSite=Lax` cookies on `*.onrender.com`):** Because `onrender.com` is on the Public Suffix List, `web.onrender.com` and `api.onrender.com` are cross-site. Once Render assigns the API hostname, uncomment the `/api/*` rewrite rule above `/* -> /index.html` in `render.yaml` (or attach a shared custom domain). If deploying cross-origin with `VITE_API_BASE_URL`, append the API origin to `connect-src` in `render.yaml`'s `Content-Security-Policy` header.
+3. **Important (`SameSite=Lax` cookies on `*.onrender.com`):** Because `onrender.com` is on the Public Suffix List, `web.onrender.com` and `api.onrender.com` are cross-site. Configure these **Rewrite** rules in Render Dashboard → `finance-tracker-web` → **Redirects/Rewrites** (and uncomment the matching rule in `render.yaml` with your real API hostname if Blueprint-managed):
+
+   | Order | Source | Destination | Action |
+   | :--- | :--- | :--- | :--- |
+   | 1 (top) | `/api/*` | `https://<your-api-hostname>.onrender.com/api/*` | **Rewrite** |
+   | 2 (bottom) | `/*` | `/index.html` | **Rewrite** |
+
+   If deploying cross-origin with `VITE_API_BASE_URL`, append the API origin to `connect-src` in `render.yaml`'s `Content-Security-Policy` header.
 4. Note: Render free-tier web services sleep after inactivity; the frontend surfaces an honest wake-up indicator on slow initial loads.
+
+### Troubleshooting Live Auth & Proxy Errors
+
+- **`API_PROXY_MISCONFIGURED` ("The app received a web page instead of API data"):** `GET /api/health` on the web origin returned `200 text/html` (`index.html`) instead of JSON. Confirm the `/api/*` rule exists, uses **`Rewrite`** (not `Redirect`), includes `/*` on both `Source` and `Destination` (`/api/*` → `https://<api>.onrender.com/api/*`), and sits **above** `/*` → `/index.html`.
+- **`ORIGIN_MISMATCH` (`403`):** Set `FRONTEND_ORIGIN` on `finance-tracker-api` to the exact web origin `https://<web>.onrender.com` (no trailing slash).
+- **`NETWORK_ERROR`:** Keep `VITE_API_BASE_URL` unset/blank when using the same-origin `/api/*` rewrite, then trigger **Manual Deploy → Clear build cache & deploy** on `finance-tracker-web`.
 
 ---
 
@@ -99,7 +112,8 @@ pnpm build
 
 ### GitHub Actions Workflows
 
-- **CI (`.github/workflows/ci.yml`):** Runs on every push to `main` and every pull request — installs with `pnpm install --frozen-lockfile` (using committed `pnpm-lock.yaml`), then executes `pnpm typecheck`, `pnpm test`, and `pnpm build`.
+- **CI (`.github/workflows/ci.yml`):** Runs on every push to `main` and every pull request — installs with `pnpm install --frozen-lockfile`, runs `pnpm typecheck`, `pnpm test`, and `pnpm build`, plus a `postgres-integration` job (`postgres:15` service container) applying `0001_init.sql` + `0002_supabase_advisors.sql` via `pnpm db:migrate` and running `apps/api/src/__tests__/pg-integration.test.ts`.
+- **Live Canary (`.github/workflows/live-canary.yml`):** Manual `workflow_dispatch` (and daily cron once `LIVE_WEB_URL` is configured) asserting JSON `GET /api/health` (`database.status == "connected"`), web security/CSP headers, and negative `POST /api/auth/login` (`401 INVALID_CREDENTIALS`).
 - **Update pnpm Lockfile (`.github/workflows/update-lockfile.yml`):** Manual `workflow_dispatch` workflow taking a `branch` input to regenerate and commit `pnpm-lock.yaml` after dependency changes.
 
 ---
