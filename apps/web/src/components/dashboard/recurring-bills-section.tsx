@@ -1,0 +1,670 @@
+import {
+  formatMinor,
+  getCurrencyMinorUnits,
+  parseToMinor,
+  type Account,
+  type DashboardUpcomingBill,
+  type RecurringBill,
+} from "@finance-tracker/shared";
+import { Check, Pause, Play, Plus, Trash2 } from "lucide-react";
+import { useState, type FormEvent } from "react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import {
+  ApiClientError,
+  createRecurringBill,
+  deleteRecurringBill,
+  payRecurringBill,
+  updateRecurringBill,
+} from "@/lib/api";
+
+const SELECT_CLASS =
+  "motion-crisp min-h-11 w-full rounded-md border border-border bg-surface px-3 py-2 text-base text-foreground";
+
+function getTodayIso(): string {
+  return new Date().toISOString().slice(0, 10);
+}
+
+function formatDueCountdown(daysUntilDue: number): {
+  label: string;
+  tone: "danger" | "warn" | "muted";
+} {
+  if (daysUntilDue < 0) {
+    const overdue = Math.abs(daysUntilDue);
+    return {
+      label: overdue === 1 ? "1 day overdue" : `${overdue} days overdue`,
+      tone: "danger",
+    };
+  }
+  if (daysUntilDue === 0) {
+    return { label: "Due today", tone: "warn" };
+  }
+  if (daysUntilDue === 1) {
+    return { label: "Due tomorrow", tone: "warn" };
+  }
+  return { label: `Due in ${daysUntilDue} days`, tone: "muted" };
+}
+
+export interface RecurringBillsSectionProps {
+  currency: string;
+  asOfDate: string;
+  accounts: Account[];
+  upcomingBills: DashboardUpcomingBill[];
+  allBills: RecurringBill[];
+  loading: boolean;
+  onRefresh: () => Promise<void>;
+}
+
+export function RecurringBillsSection({
+  currency,
+  asOfDate,
+  accounts,
+  upcomingBills,
+  allBills,
+  loading,
+  onRefresh,
+}: RecurringBillsSectionProps) {
+  const [showAddForm, setShowAddForm] = useState(false);
+  const [name, setName] = useState("");
+  const [amount, setAmount] = useState("");
+  const [nextDueDate, setNextDueDate] = useState(() => asOfDate || getTodayIso());
+  const [accountId, setAccountId] = useState("");
+  const [installments, setInstallments] = useState("");
+
+  // Inline pay confirmation state
+  const [payingBillId, setPayingBillId] = useState<string | null>(null);
+  const [payAccountId, setPayAccountId] = useState("");
+  const [payDate, setPayDate] = useState(() => asOfDate || getTodayIso());
+  const [recordTx, setRecordTx] = useState(true);
+
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const inactiveBills = allBills.filter((bill) => bill.status !== "active");
+
+  const openPayForm = (bill: DashboardUpcomingBill): void => {
+    setError(null);
+    setNotice(null);
+    setConfirmDeleteId(null);
+    setPayingBillId(bill.id);
+    const defaultAccount = bill.accountId ?? accounts[0]?.id ?? "";
+    setPayAccountId(defaultAccount);
+    setPayDate(asOfDate || getTodayIso());
+    setRecordTx(Boolean(defaultAccount));
+  };
+
+  const handleCreateBill = async (
+    event: FormEvent<HTMLFormElement>,
+  ): Promise<void> => {
+    event.preventDefault();
+    setError(null);
+    setNotice(null);
+
+    const trimmedName = name.trim();
+    if (!trimmedName) {
+      setError("Enter a name for this bill or installment.");
+      return;
+    }
+
+    const amountMinor = parseToMinor(amount, currency);
+    if (amountMinor === null || amountMinor <= 0) {
+      const decimals = getCurrencyMinorUnits(currency);
+      setError(
+        `Enter a positive amount with up to ${decimals} decimal place${decimals === 1 ? "" : "s"}.`,
+      );
+      return;
+    }
+
+    let remainingInstallments: number | null = null;
+    if (installments.trim().length > 0) {
+      if (!/^\d+$/.test(installments.trim())) {
+        setError("Installments left must be a whole number.");
+        return;
+      }
+      const parsed = Number(installments.trim());
+      if (!Number.isSafeInteger(parsed) || parsed < 1 || parsed > 600) {
+        setError("Installments left must be between 1 and 600.");
+        return;
+      }
+      remainingInstallments = parsed;
+    }
+
+    setBusy(true);
+    try {
+      await createRecurringBill({
+        name: trimmedName,
+        amountMinor,
+        nextDueDate,
+        accountId: accountId || null,
+        remainingInstallments,
+      });
+      setName("");
+      setAmount("");
+      setInstallments("");
+      setAccountId("");
+      setShowAddForm(false);
+      setNotice(`Added "${trimmedName}".`);
+      await onRefresh();
+    } catch (err) {
+      setError(
+        err instanceof ApiClientError
+          ? err.message
+          : "Could not add recurring bill.",
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleConfirmPay = async (bill: DashboardUpcomingBill): Promise<void> => {
+    setError(null);
+    setNotice(null);
+
+    if (recordTx && !payAccountId) {
+      setError("Choose an account to record this payment, or uncheck recording.");
+      return;
+    }
+
+    setBusy(true);
+    try {
+      const result = await payRecurringBill(bill.id, {
+        accountId: recordTx ? payAccountId : null,
+        paidOn: payDate,
+        recordTransaction: recordTx,
+      });
+      setPayingBillId(null);
+      if (result.bill.status === "completed") {
+        setNotice(`Final installment paid for "${bill.name}". Marked completed.`);
+      } else {
+        setNotice(
+          `Paid "${bill.name}". Next due ${result.bill.nextDueDate}.`,
+        );
+      }
+      await onRefresh();
+    } catch (err) {
+      setError(
+        err instanceof ApiClientError
+          ? err.message
+          : "Could not record bill payment.",
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleTogglePause = async (bill: RecurringBill): Promise<void> => {
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const nextStatus = bill.status === "paused" ? "active" : "paused";
+      await updateRecurringBill(bill.id, { status: nextStatus });
+      setNotice(
+        nextStatus === "paused"
+          ? `Paused "${bill.name}". Excluded from Safe-to-Spend.`
+          : `Resumed "${bill.name}". Included in Safe-to-Spend.`,
+      );
+      await onRefresh();
+    } catch (err) {
+      setError(
+        err instanceof ApiClientError
+          ? err.message
+          : "Could not update bill status.",
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDelete = async (billId: string, billName: string): Promise<void> => {
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      await deleteRecurringBill(billId);
+      setConfirmDeleteId(null);
+      setNotice(`Removed "${billName}".`);
+      await onRefresh();
+    } catch (err) {
+      setError(
+        err instanceof ApiClientError
+          ? err.message
+          : "Could not delete recurring bill.",
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <section
+      id="upcoming-bills"
+      aria-labelledby="upcoming-bills-heading"
+      className="space-y-4 border-t border-border pt-6"
+    >
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div className="space-y-1">
+          <h2
+            id="upcoming-bills-heading"
+            className="text-lg font-semibold tracking-tight text-foreground"
+          >
+            Upcoming bills &amp; installments
+          </h2>
+          <p className="text-xs text-muted-foreground">
+            Active bills due before your next payday are reserved from Safe-to-Spend.
+          </p>
+        </div>
+
+        <Button
+          type="button"
+          variant={showAddForm ? "outline" : "default"}
+          size="sm"
+          onClick={() => {
+            setError(null);
+            setShowAddForm((prev) => !prev);
+          }}
+        >
+          <Plus className="h-4 w-4" aria-hidden="true" />
+          {showAddForm ? "Close" : "Add bill"}
+        </Button>
+      </div>
+
+      {error && (
+        <p
+          role="alert"
+          className="border-l-2 border-destructive pl-3 text-sm text-destructive"
+        >
+          {error}
+        </p>
+      )}
+
+      {notice && (
+        <p
+          role="status"
+          className="border-l-2 border-primary pl-3 text-sm text-foreground"
+        >
+          {notice}
+        </p>
+      )}
+
+      {showAddForm && (
+        <form
+          onSubmit={handleCreateBill}
+          className="space-y-4 border-t border-b border-border bg-surface p-4"
+        >
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div className="space-y-1.5">
+              <label
+                htmlFor="bill-name"
+                className="block text-sm font-medium text-foreground"
+              >
+                Bill or installment name
+              </label>
+              <Input
+                id="bill-name"
+                type="text"
+                maxLength={80}
+                placeholder="Rent, Electric, Phone plan"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                required
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <label
+                htmlFor="bill-amount"
+                className="block text-sm font-medium text-foreground"
+              >
+                Amount ({currency})
+              </label>
+              <Input
+                id="bill-amount"
+                type="text"
+                inputMode="decimal"
+                placeholder={getCurrencyMinorUnits(currency) === 0 ? "5000" : "1699.00"}
+                className="tabular-mono"
+                value={amount}
+                onChange={(e) => setAmount(e.target.value)}
+                required
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <label
+                htmlFor="bill-next-due"
+                className="block text-sm font-medium text-foreground"
+              >
+                Next due date
+              </label>
+              <Input
+                id="bill-next-due"
+                type="date"
+                className="tabular-mono"
+                value={nextDueDate}
+                onChange={(e) => setNextDueDate(e.target.value)}
+                required
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <label
+                htmlFor="bill-account"
+                className="block text-sm font-medium text-foreground"
+              >
+                Default wallet (optional)
+              </label>
+              <select
+                id="bill-account"
+                value={accountId}
+                onChange={(e) => setAccountId(e.target.value)}
+                className={SELECT_CLASS}
+              >
+                <option value="">Choose when paying</option>
+                {accounts.map((acc) => (
+                  <option key={acc.id} value={acc.id}>
+                    {acc.name} ({acc.currency})
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="space-y-1.5 sm:col-span-2">
+              <label
+                htmlFor="bill-installments"
+                className="block text-sm font-medium text-foreground"
+              >
+                Installments remaining (optional)
+              </label>
+              <Input
+                id="bill-installments"
+                type="text"
+                inputMode="numeric"
+                placeholder="Leave blank for ongoing monthly bill"
+                className="tabular-mono"
+                value={installments}
+                onChange={(e) => setInstallments(e.target.value)}
+              />
+            </div>
+          </div>
+
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setShowAddForm(false)}
+              disabled={busy}
+            >
+              Cancel
+            </Button>
+            <Button type="submit" disabled={busy}>
+              {busy ? "Saving…" : "Save bill"}
+            </Button>
+          </div>
+        </form>
+      )}
+
+      {loading && upcomingBills.length === 0 ? (
+        <p className="py-4 text-sm text-muted-foreground" aria-live="polite">
+          Loading upcoming bills…
+        </p>
+      ) : upcomingBills.length === 0 ? (
+        <div className="space-y-2 border-t border-b border-border py-5">
+          <p className="text-sm font-medium text-foreground">
+            No active bills yet
+          </p>
+          <p className="text-xs text-muted-foreground">
+            Add rent, utilities, or loan installments so Safe-to-Spend reserves them automatically.
+          </p>
+        </div>
+      ) : (
+        <ul className="divide-y divide-border border-t border-b border-border">
+          {upcomingBills.map((bill) => {
+            const countdown = formatDueCountdown(bill.daysUntilDue);
+            const isPaying = payingBillId === bill.id;
+            const isConfirmingDelete = confirmDeleteId === bill.id;
+
+            return (
+              <li key={bill.id} className="space-y-3 py-4">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                      <p className="font-medium text-foreground">{bill.name}</p>
+                      {bill.isDueBeforePayday && (
+                        <span className="border-b border-primary text-xs font-medium text-primary-text">
+                          Reserved
+                        </span>
+                      )}
+                      {bill.remainingInstallments !== null && (
+                        <span className="tabular-mono text-xs text-muted-foreground">
+                          {bill.remainingInstallments} left
+                        </span>
+                      )}
+                    </div>
+                    <p className="tabular-mono text-xs text-muted-foreground">
+                      <span
+                        className={
+                          countdown.tone === "danger"
+                            ? "font-medium text-destructive"
+                            : countdown.tone === "warn"
+                              ? "font-medium text-warning"
+                              : undefined
+                        }
+                      >
+                        {countdown.label}
+                      </span>
+                      {" · "}
+                      {bill.nextDueDate}
+                      {bill.accountName ? ` · ${bill.accountName}` : ""}
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <p className="tabular-mono text-base font-medium text-foreground">
+                      {formatMinor(bill.amountMinor, currency)}
+                    </p>
+                  </div>
+                </div>
+
+                {!isPaying ? (
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant={bill.isDueBeforePayday ? "default" : "outline"}
+                      disabled={busy}
+                      onClick={() => openPayForm(bill)}
+                    >
+                      <Check className="h-4 w-4" aria-hidden="true" />
+                      Pay bill
+                    </Button>
+
+                    <div className="flex items-center gap-1">
+                      {isConfirmingDelete ? (
+                        <>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="destructive"
+                            disabled={busy}
+                            onClick={() => handleDelete(bill.id, bill.name)}
+                          >
+                            Confirm delete
+                          </Button>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="ghost"
+                            disabled={busy}
+                            onClick={() => setConfirmDeleteId(null)}
+                          >
+                            Cancel
+                          </Button>
+                        </>
+                      ) : (
+                        <details className="relative">
+                          <summary className="motion-crisp inline-flex min-h-11 cursor-pointer list-none items-center rounded-md px-3 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground">
+                            More
+                          </summary>
+                          <div className="mt-1 flex flex-wrap gap-1 border-t border-border pt-2 sm:absolute sm:right-0 sm:z-10 sm:w-40 sm:flex-col sm:rounded-md sm:border sm:bg-surface sm:p-1">
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => handleTogglePause(bill)}
+                              className="motion-crisp inline-flex min-h-11 w-full items-center gap-2 rounded-md px-3 text-left text-xs font-medium text-foreground hover:bg-muted"
+                            >
+                              <Pause className="h-3.5 w-3.5" aria-hidden="true" />
+                              Pause bill
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => setConfirmDeleteId(bill.id)}
+                              className="motion-crisp inline-flex min-h-11 w-full items-center gap-2 rounded-md px-3 text-left text-xs font-medium text-destructive hover:bg-muted"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                              Delete bill
+                            </button>
+                          </div>
+                        </details>
+                      )}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="space-y-3 border-l-2 border-primary bg-surface p-3">
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <div className="space-y-1">
+                        <label
+                          htmlFor={`pay-date-${bill.id}`}
+                          className="block text-xs font-medium text-foreground"
+                        >
+                          Date paid
+                        </label>
+                        <Input
+                          id={`pay-date-${bill.id}`}
+                          type="date"
+                          className="tabular-mono"
+                          value={payDate}
+                          onChange={(e) => setPayDate(e.target.value)}
+                        />
+                      </div>
+
+                      <div className="space-y-1">
+                        <label
+                          htmlFor={`pay-account-${bill.id}`}
+                          className="block text-xs font-medium text-foreground"
+                        >
+                          Paid from account
+                        </label>
+                        <select
+                          id={`pay-account-${bill.id}`}
+                          value={payAccountId}
+                          disabled={!recordTx || accounts.length === 0}
+                          onChange={(e) => setPayAccountId(e.target.value)}
+                          className={SELECT_CLASS}
+                        >
+                          {accounts.length === 0 ? (
+                            <option value="">No accounts yet</option>
+                          ) : (
+                            accounts.map((acc) => (
+                              <option key={acc.id} value={acc.id}>
+                                {acc.name} ({formatMinor(acc.currentBalanceMinor, acc.currency)})
+                              </option>
+                            ))
+                          )}
+                        </select>
+                      </div>
+                    </div>
+
+                    <label className="flex min-h-11 cursor-pointer items-center gap-2.5 text-xs text-foreground">
+                      <input
+                        type="checkbox"
+                        checked={recordTx}
+                        disabled={accounts.length === 0}
+                        onChange={(e) => setRecordTx(e.target.checked)}
+                        className="h-4 w-4 accent-primary"
+                      />
+                      <span>
+                        Record {formatMinor(bill.amountMinor, currency)} expense in ledger
+                      </span>
+                    </label>
+
+                    <div className="flex flex-wrap justify-end gap-2">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={busy}
+                        onClick={() => setPayingBillId(null)}
+                      >
+                        Cancel
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        disabled={busy}
+                        onClick={() => handleConfirmPay(bill)}
+                      >
+                        {busy ? "Recording…" : "Confirm payment"}
+                      </Button>
+                    </div>
+                  </div>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+
+      {inactiveBills.length > 0 && (
+        <details className="pt-1">
+          <summary className="motion-crisp inline-flex min-h-11 cursor-pointer items-center text-xs font-medium text-muted-foreground hover:text-foreground">
+            Paused &amp; completed bills ({inactiveBills.length})
+          </summary>
+          <ul className="mt-2 divide-y divide-border border-t border-b border-border">
+            {inactiveBills.map((bill) => (
+              <li
+                key={bill.id}
+                className="flex flex-wrap items-center justify-between gap-3 py-3 text-sm"
+              >
+                <div className="space-y-0.5">
+                  <p className="font-medium text-muted-foreground">{bill.name}</p>
+                  <p className="tabular-mono text-xs text-muted-foreground">
+                    {bill.status === "completed" ? "Completed" : "Paused"} ·{" "}
+                    {formatMinor(bill.amountMinor, currency)}
+                  </p>
+                </div>
+                <div className="flex items-center gap-1">
+                  {bill.status === "paused" && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={busy}
+                      onClick={() => handleTogglePause(bill)}
+                    >
+                      <Play className="h-3.5 w-3.5" aria-hidden="true" />
+                      Resume
+                    </Button>
+                  )}
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    disabled={busy}
+                    aria-label={`Delete ${bill.name}`}
+                    onClick={() => handleDelete(bill.id, bill.name)}
+                  >
+                    <Trash2 className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
+                  </Button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </section>
+  );
+}
