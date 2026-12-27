@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import type { DatabaseHealthResult } from "./db/pool.js";
 import type { AuthRepository } from "./lib/auth-types.js";
+import type { LedgerRepository } from "./lib/ledger-types.js";
 import type { Logger } from "./lib/logger.js";
 import type { OnboardingRepository } from "./lib/onboarding-types.js";
 import {
@@ -16,14 +17,18 @@ import {
   type AppVariables,
 } from "./middleware/request-logger.js";
 import { securityHeadersMiddleware } from "./middleware/security-headers.js";
+import { createAccountsRoutes } from "./routes/accounts.js";
 import { createAuthRoutes } from "./routes/auth.js";
+import { createCategoriesRoutes } from "./routes/categories.js";
 import { createHealthRoute } from "./routes/health.js";
 import { createMeRoute } from "./routes/me.js";
 import { createOnboardingRoutes } from "./routes/onboarding.js";
+import { createTransactionsRoutes } from "./routes/transactions.js";
 
 export interface AuthAppConfig {
   authRepo: AuthRepository;
   onboardingRepo?: OnboardingRepository;
+  ledgerRepo?: LedgerRepository;
   frontendOrigin: string;
   cookieSecure: boolean;
   sessionTtlHours: number;
@@ -98,6 +103,35 @@ export function createApp(deps: AppDependencies): Hono<{
           onboardingRepo: deps.auth.onboardingRepo,
           cookieSecure: deps.auth.cookieSecure,
           logger: deps.logger,
+          now: deps.auth.now,
+        }),
+      );
+    }
+    if (deps.auth.ledgerRepo) {
+      app.route(
+        "/api/accounts",
+        createAccountsRoutes({
+          authRepo: deps.auth.authRepo,
+          ledgerRepo: deps.auth.ledgerRepo,
+          cookieSecure: deps.auth.cookieSecure,
+          now: deps.auth.now,
+        }),
+      );
+      app.route(
+        "/api/categories",
+        createCategoriesRoutes({
+          authRepo: deps.auth.authRepo,
+          ledgerRepo: deps.auth.ledgerRepo,
+          cookieSecure: deps.auth.cookieSecure,
+          now: deps.auth.now,
+        }),
+      );
+      app.route(
+        "/api/transactions",
+        createTransactionsRoutes({
+          authRepo: deps.auth.authRepo,
+          ledgerRepo: deps.auth.ledgerRepo,
+          cookieSecure: deps.auth.cookieSecure,
           now: deps.auth.now,
         }),
       );

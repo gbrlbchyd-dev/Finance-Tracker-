@@ -1,5 +1,9 @@
 import {
+  AccountResponseSchema,
+  AccountsListResponseSchema,
   ApiErrorResponseSchema,
+  CategoriesListResponseSchema,
+  CategoryResponseSchema,
   HealthResponseSchema,
   LoginResponseSchema,
   MeResponseSchema,
@@ -7,6 +11,17 @@ import {
   OnboardingCompleteResponseSchema,
   TotpSetupResponseSchema,
   TotpVerifyResponseSchema,
+  TransactionResponseSchema,
+  TransactionsListResponseSchema,
+  TransferResponseSchema,
+  type AccountResponse,
+  type AccountsListResponse,
+  type CategoriesListResponse,
+  type CategoryResponse,
+  type CreateAccountRequest,
+  type CreateCategoryRequest,
+  type CreateTransactionRequest,
+  type CreateTransferRequest,
   type HealthResponse,
   type LoginRequest,
   type LoginResponse,
@@ -19,6 +34,11 @@ import {
   type TotpSetupResponse,
   type TotpVerifyRequest,
   type TotpVerifyResponse,
+  type TransactionListQuery,
+  type TransactionResponse,
+  type TransactionsListResponse,
+  type TransferResponse,
+  type UpdateAccountRequest,
 } from "@finance-tracker/shared";
 
 interface SchemaParser<T> {
@@ -211,4 +231,132 @@ export function completeOnboarding(
       ...options,
     },
   );
+}
+
+// Accounts
+export function listAccounts(
+  options: SlowOption = {},
+): Promise<AccountsListResponse> {
+  return requestJson("/api/accounts", AccountsListResponseSchema, {
+    method: "GET",
+    ...options,
+  });
+}
+
+export function createAccount(
+  input: CreateAccountRequest,
+  options: SlowOption = {},
+): Promise<AccountResponse> {
+  return requestJson("/api/accounts", AccountResponseSchema, {
+    method: "POST",
+    body: input,
+    ...options,
+  });
+}
+
+export function updateAccount(
+  id: string,
+  input: UpdateAccountRequest,
+  options: SlowOption = {},
+): Promise<AccountResponse> {
+  return requestJson(`/api/accounts/${id}`, AccountResponseSchema, {
+    method: "PATCH",
+    body: input,
+    ...options,
+  });
+}
+
+export function deleteAccount(
+  id: string,
+  options: SlowOption = {},
+): Promise<OkResponse> {
+  return requestJson(`/api/accounts/${id}`, OkResponseSchema, {
+    method: "DELETE",
+    ...options,
+  });
+}
+
+// Categories
+export function listCategories(
+  options: SlowOption = {},
+): Promise<CategoriesListResponse> {
+  return requestJson("/api/categories", CategoriesListResponseSchema, {
+    method: "GET",
+    ...options,
+  });
+}
+
+export function createCategory(
+  input: CreateCategoryRequest,
+  options: SlowOption = {},
+): Promise<CategoryResponse> {
+  return requestJson("/api/categories", CategoryResponseSchema, {
+    method: "POST",
+    body: input,
+    ...options,
+  });
+}
+
+export function deleteCategory(
+  id: string,
+  options: SlowOption = {},
+): Promise<OkResponse> {
+  return requestJson(`/api/categories/${id}`, OkResponseSchema, {
+    method: "DELETE",
+    ...options,
+  });
+}
+
+// Transactions & Paired Transfers
+export function listTransactions(
+  query: Partial<TransactionListQuery> = {},
+  options: SlowOption = {},
+): Promise<TransactionsListResponse> {
+  const params = new URLSearchParams();
+  if (query.accountId) params.set("accountId", query.accountId);
+  if (query.month) params.set("month", query.month);
+  if (query.type) params.set("type", query.type);
+  if (query.limit !== undefined) params.set("limit", String(query.limit));
+  if (query.offset !== undefined) params.set("offset", String(query.offset));
+  const qs = params.toString();
+  return requestJson(
+    qs ? `/api/transactions?${qs}` : "/api/transactions",
+    TransactionsListResponseSchema,
+    {
+      method: "GET",
+      ...options,
+    },
+  );
+}
+
+export function createTransaction(
+  input: CreateTransactionRequest,
+  options: SlowOption = {},
+): Promise<TransactionResponse> {
+  return requestJson("/api/transactions", TransactionResponseSchema, {
+    method: "POST",
+    body: input,
+    ...options,
+  });
+}
+
+export function createTransfer(
+  input: CreateTransferRequest,
+  options: SlowOption = {},
+): Promise<TransferResponse> {
+  return requestJson("/api/transactions/transfer", TransferResponseSchema, {
+    method: "POST",
+    body: input,
+    ...options,
+  });
+}
+
+export function deleteTransaction(
+  id: string,
+  options: SlowOption = {},
+): Promise<OkResponse> {
+  return requestJson(`/api/transactions/${id}`, OkResponseSchema, {
+    method: "DELETE",
+    ...options,
+  });
 }
