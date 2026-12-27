@@ -259,7 +259,7 @@ export function RecurringBillsSection({
 
         <Button
           type="button"
-          variant={showAddForm ? "outline" : "default"}
+          variant={showAddForm ? "outline" : "primary"}
           size="sm"
           onClick={() => {
             setError(null);
@@ -473,7 +473,7 @@ export function RecurringBillsSection({
                     <Button
                       type="button"
                       size="sm"
-                      variant={bill.isDueBeforePayday ? "default" : "outline"}
+                      variant={bill.isDueBeforePayday ? "primary" : "outline"}
                       disabled={busy}
                       onClick={() => openPayForm(bill)}
                     >
@@ -487,7 +487,8 @@ export function RecurringBillsSection({
                           <Button
                             type="button"
                             size="sm"
-                            variant="destructive"
+                            variant="outline"
+                            className="border-destructive text-destructive"
                             disabled={busy}
                             onClick={() => handleDelete(bill.id, bill.name)}
                           >
