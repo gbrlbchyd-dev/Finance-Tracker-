@@ -1,14 +1,27 @@
 import type {
+  Account,
+  CashflowSummary,
+  Category,
   MeResponse,
   OnboardingCompleteResponse,
+  Transaction,
 } from "@finance-tracker/shared";
 import { LogOut, ShieldCheck, X } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { AuthScreen } from "@/components/auth/auth-screen";
 import { TwoFactorPanel } from "@/components/auth/two-factor-panel";
+import { AccountsView } from "@/components/ledger/accounts-view";
+import { TransactionsView } from "@/components/ledger/transactions-view";
 import { OnboardingFlow } from "@/components/onboarding/onboarding-flow";
 import { Button } from "@/components/ui/button";
-import { ApiClientError, fetchMe, logoutAccount } from "@/lib/api";
+import {
+  ApiClientError,
+  fetchMe,
+  listAccounts,
+  listCategories,
+  listTransactions,
+  logoutAccount,
+} from "@/lib/api";
 import {
   applyThemePreference,
   getStoredTheme,
@@ -21,11 +34,25 @@ type SessionState =
   | { kind: "signed_out" }
   | { kind: "signed_in"; session: MeResponse };
 
+type ActiveTab = "transactions" | "accounts" | "security";
+
 const THEME_OPTIONS: ReadonlyArray<{ value: ThemePreference; label: string }> = [
   { value: "system", label: "System" },
   { value: "light", label: "Light" },
   { value: "dark", label: "Dark" },
 ];
+
+const EMPTY_SUMMARY: CashflowSummary = {
+  incomeMinor: 0,
+  expenseMinor: 0,
+  adjustmentMinor: 0,
+  netCashflowMinor: 0,
+};
+
+function getCurrentMonthIso(): string {
+  const now = new Date();
+  return `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, "0")}`;
+}
 
 function getBannerStorageKey(userId: string): string {
   return `ft-dismiss-2fa-banner:${userId}`;
@@ -54,10 +81,49 @@ export function App() {
   });
   const [theme, setTheme] = useState<ThemePreference>(() => getStoredTheme());
   const [signingOut, setSigningOut] = useState(false);
-  const [justOnboarded, setJustOnboarded] =
-    useState<OnboardingCompleteResponse | null>(null);
   const [bannerDismissed, setBannerDismissed] = useState(false);
+  const [activeTab, setActiveTab] = useState<ActiveTab>("transactions");
   const [twoFactorOpen, setTwoFactorOpen] = useState(false);
+
+  // Ledger state
+  const [accounts, setAccounts] = useState<Account[]>([]);
+  const [categories, setCategories] = useState<Category[]>([]);
+  const [transactions, setTransactions] = useState<Transaction[]>([]);
+  const [summary, setSummary] = useState<CashflowSummary>(EMPTY_SUMMARY);
+  const [month, setMonth] = useState<string>(() => getCurrentMonthIso());
+  const [filterAccountId, setFilterAccountId] = useState("");
+  const [ledgerLoading, setLedgerLoading] = useState(false);
+  const [ledgerError, setLedgerError] = useState<string | null>(null);
+
+  const loadLedger = useCallback(
+    async (targetMonth: string, targetAccountId: string) => {
+      setLedgerLoading(true);
+      setLedgerError(null);
+      try {
+        const [accRes, catRes, txRes] = await Promise.all([
+          listAccounts(),
+          listCategories(),
+          listTransactions({
+            month: targetMonth || undefined,
+            accountId: targetAccountId || undefined,
+          }),
+        ]);
+        setAccounts(accRes.accounts);
+        setCategories(catRes.categories);
+        setTransactions(txRes.transactions);
+        setSummary(txRes.summary);
+      } catch (err) {
+        setLedgerError(
+          err instanceof ApiClientError
+            ? err.message
+            : "Could not load your ledger right now.",
+        );
+      } finally {
+        setLedgerLoading(false);
+      }
+    },
+    [],
+  );
 
   const checkSession = useCallback((signal?: AbortSignal) => {
     setSessionState({ kind: "loading", isSlow: false });
@@ -75,13 +141,10 @@ export function App() {
           setSessionState({ kind: "signed_in", session });
         }
       })
-      .catch((error: unknown) => {
-        if (signal?.aborted) return;
-        if (error instanceof ApiClientError && error.status === 401) {
+      .catch(() => {
+        if (!signal?.aborted) {
           setSessionState({ kind: "signed_out" });
-          return;
         }
-        setSessionState({ kind: "signed_out" });
       });
   }, []);
 
@@ -95,6 +158,17 @@ export function App() {
     return subscribeToThemeStorage((next) => setTheme(next));
   }, []);
 
+  const onboardedUserId =
+    sessionState.kind === "signed_in" && !sessionState.session.needsOnboarding
+      ? sessionState.session.user.id
+      : null;
+
+  useEffect(() => {
+    if (onboardedUserId) {
+      void loadLedger(month, filterAccountId);
+    }
+  }, [onboardedUserId, month, filterAccountId, loadLedger]);
+
   const handleThemeChange = (next: ThemePreference): void => {
     setTheme(next);
     applyThemePreference(next);
@@ -106,8 +180,12 @@ export function App() {
       await logoutAccount();
     } finally {
       setSigningOut(false);
-      setJustOnboarded(null);
+      setAccounts([]);
+      setCategories([]);
+      setTransactions([]);
+      setSummary(EMPTY_SUMMARY);
       setTwoFactorOpen(false);
+      setActiveTab("transactions");
       setSessionState({ kind: "signed_out" });
     }
   };
@@ -129,8 +207,8 @@ export function App() {
   const handleOnboardingComplete = (
     result: OnboardingCompleteResponse,
   ): void => {
-    setJustOnboarded(result);
     setBannerDismissed(isBannerDismissed(result.user.id));
+    setActiveTab("accounts");
     setSessionState({
       kind: "signed_in",
       session: {
@@ -198,10 +276,10 @@ export function App() {
           </div>
         </header>
 
-        <main className="flex flex-1 flex-col justify-center py-10">
+        <main className="flex flex-1 flex-col py-8">
           {sessionState.kind === "loading" && (
             <div
-              className="mx-auto w-full max-w-md space-y-2 border-t border-b py-6"
+              className="mx-auto my-auto w-full max-w-md space-y-2 border-t border-b py-6"
               aria-live="polite"
             >
               <p className="text-sm font-medium text-foreground">
@@ -216,25 +294,29 @@ export function App() {
           )}
 
           {sessionState.kind === "signed_out" && (
-            <AuthScreen
-              onAuthenticated={(session) => {
-                setBannerDismissed(isBannerDismissed(session.user.id));
-                setSessionState({ kind: "signed_in", session });
-              }}
-            />
+            <div className="my-auto">
+              <AuthScreen
+                onAuthenticated={(session) => {
+                  setBannerDismissed(isBannerDismissed(session.user.id));
+                  setSessionState({ kind: "signed_in", session });
+                }}
+              />
+            </div>
           )}
 
           {sessionState.kind === "signed_in" &&
             sessionState.session.needsOnboarding && (
-              <OnboardingFlow
-                initialCurrency={sessionState.session.user.defaultCurrency}
-                onCompleted={handleOnboardingComplete}
-              />
+              <div className="my-auto">
+                <OnboardingFlow
+                  initialCurrency={sessionState.session.user.defaultCurrency}
+                  onCompleted={handleOnboardingComplete}
+                />
+              </div>
             )}
 
           {sessionState.kind === "signed_in" &&
             !sessionState.session.needsOnboarding && (
-              <div className="space-y-8">
+              <div className="space-y-6">
                 {!sessionState.session.user.totpEnabled && !bannerDismissed && (
                   <aside
                     aria-label="Security recommendation"
@@ -251,13 +333,15 @@ export function App() {
                         </p>
                         <p className="text-xs text-muted-foreground">
                           Turn on an authenticator app whenever you are ready.
-                          You can skip this for now.
                         </p>
                         <div className="pt-1">
                           <Button
                             variant="outline"
                             size="sm"
-                            onClick={() => setTwoFactorOpen(true)}
+                            onClick={() => {
+                              setActiveTab("security");
+                              setTwoFactorOpen(true);
+                            }}
                           >
                             Set up 2FA
                           </Button>
@@ -277,62 +361,99 @@ export function App() {
                   </aside>
                 )}
 
-                <section aria-labelledby="welcome-heading" className="space-y-4">
-                  <p className="tabular-mono text-xs text-muted-foreground">
-                    {sessionState.session.user.email}
-                  </p>
-                  <h1
-                    id="welcome-heading"
-                    className="text-3xl font-semibold tracking-tight"
+                <nav
+                  aria-label="Primary"
+                  className="grid grid-cols-3 border-b border-border"
+                >
+                  {(
+                    [
+                      { id: "transactions", label: "Transactions" },
+                      { id: "accounts", label: "Accounts" },
+                      { id: "security", label: "Security" },
+                    ] as const
+                  ).map((tab) => {
+                    const active = activeTab === tab.id;
+                    return (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        aria-current={active ? "page" : undefined}
+                        onClick={() => setActiveTab(tab.id)}
+                        className={
+                          active
+                            ? "motion-crisp min-h-11 border-b-2 border-primary pb-2 text-sm font-medium text-foreground"
+                            : "motion-crisp min-h-11 border-b-2 border-transparent pb-2 text-sm font-medium text-muted-foreground hover:text-foreground"
+                        }
+                      >
+                        {tab.label}
+                      </button>
+                    );
+                  })}
+                </nav>
+
+                {ledgerError && (
+                  <p
+                    role="alert"
+                    className="border-l-2 border-destructive pl-3 text-sm text-destructive"
                   >
-                    {justOnboarded
-                      ? "You're all set."
-                      : "Welcome back."}
-                  </h1>
-                  <p className="max-w-[60ch] text-sm text-muted-foreground">
-                    {justOnboarded
-                      ? `Saved ${justOnboarded.account.name}${
-                          justOnboarded.recurringBill
-                            ? ` and ${justOnboarded.recurringBill.name}`
-                            : ""
-                        }. Accounts, paired transfers, and your full Safe-to-Spend dashboard arrive next.`
-                      : "Your accounts, paired transfers, and Safe-to-Spend dashboard arrive in upcoming slices."}
+                    {ledgerError}
                   </p>
+                )}
 
-                  <dl className="divide-y divide-border border-t border-b">
-                    <div className="flex items-baseline justify-between gap-4 py-3">
-                      <dt className="text-sm text-muted-foreground">
-                        Base currency
-                      </dt>
-                      <dd className="tabular-mono text-sm font-medium text-foreground">
-                        {sessionState.session.user.defaultCurrency}
-                      </dd>
-                    </div>
-                    <div className="flex items-baseline justify-between gap-4 py-3">
-                      <dt className="text-sm text-muted-foreground">
-                        Next payday
-                      </dt>
-                      <dd className="tabular-mono text-sm font-medium text-foreground">
-                        {sessionState.session.user.payCycleNextDate ?? "Not set"}
-                      </dd>
-                    </div>
-                  </dl>
-                </section>
+                {activeTab === "transactions" && (
+                  <TransactionsView
+                    defaultCurrency={sessionState.session.user.defaultCurrency}
+                    month={month}
+                    filterAccountId={filterAccountId}
+                    accounts={accounts}
+                    categories={categories}
+                    transactions={transactions}
+                    summary={summary}
+                    loading={ledgerLoading}
+                    onMonthChange={setMonth}
+                    onFilterAccountChange={setFilterAccountId}
+                    onGoToAccounts={() => setActiveTab("accounts")}
+                    onRefresh={() => loadLedger(month, filterAccountId)}
+                  />
+                )}
 
-                <TwoFactorPanel
-                  user={sessionState.session.user}
-                  onUserUpdated={handleTotpUpdated}
-                  open={twoFactorOpen}
-                  onToggle={setTwoFactorOpen}
-                />
+                {activeTab === "accounts" && (
+                  <AccountsView
+                    defaultCurrency={sessionState.session.user.defaultCurrency}
+                    accounts={accounts}
+                    categories={categories}
+                    loading={ledgerLoading}
+                    onRefresh={() => loadLedger(month, filterAccountId)}
+                  />
+                )}
+
+                {activeTab === "security" && (
+                  <div className="space-y-6">
+                    <div className="space-y-1">
+                      <h1 className="text-2xl font-semibold tracking-tight">
+                        Security & preferences
+                      </h1>
+                      <p className="tabular-mono text-xs text-muted-foreground">
+                        {sessionState.session.user.email} ·{" "}
+                        {sessionState.session.user.defaultCurrency} · Next payday{" "}
+                        {sessionState.session.user.payCycleNextDate ?? "not set"}
+                      </p>
+                    </div>
+                    <TwoFactorPanel
+                      user={sessionState.session.user}
+                      onUserUpdated={handleTotpUpdated}
+                      open={twoFactorOpen}
+                      onToggle={setTwoFactorOpen}
+                    />
+                  </div>
+                )}
               </div>
             )}
         </main>
 
         <footer className="border-t pt-4 text-xs text-muted-foreground">
           <p>
-            Slice 2.5 onboarding · Encrypted in transit · No bank credentials
-            required
+            Slice 3 ledger · Paired transfers · Integer minor-unit math
           </p>
         </footer>
       </div>
