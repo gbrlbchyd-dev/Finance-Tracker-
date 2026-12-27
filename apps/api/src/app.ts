@@ -74,6 +74,17 @@ export function createApp(deps: AppDependencies): Hono<{
     );
   }
 
+  app.get("/", (c) =>
+    c.json(
+      {
+        service: "finance-tracker-api",
+        status: "ok",
+        health: "/api/health",
+      },
+      200,
+    ),
+  );
+
   app.route(
     "/api/health",
     createHealthRoute({
