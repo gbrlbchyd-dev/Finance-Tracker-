@@ -5,6 +5,7 @@ import type { DashboardRepository } from "./lib/dashboard-types.js";
 import type { LedgerRepository } from "./lib/ledger-types.js";
 import type { Logger } from "./lib/logger.js";
 import type { OnboardingRepository } from "./lib/onboarding-types.js";
+import type { Slice5Repository } from "./lib/slice5-types.js";
 import {
   createCorsMiddleware,
   createOriginGuardMiddleware,
@@ -20,8 +21,10 @@ import {
 import { securityHeadersMiddleware } from "./middleware/security-headers.js";
 import { createAccountsRoutes } from "./routes/accounts.js";
 import { createAuthRoutes } from "./routes/auth.js";
+import { createBudgetsRoutes } from "./routes/budgets.js";
 import { createCategoriesRoutes } from "./routes/categories.js";
 import { createDashboardRoutes } from "./routes/dashboard.js";
+import { createExportRoutes } from "./routes/export.js";
 import { createHealthRoute } from "./routes/health.js";
 import { createMeRoute } from "./routes/me.js";
 import { createOnboardingRoutes } from "./routes/onboarding.js";
@@ -33,6 +36,7 @@ export interface AuthAppConfig {
   onboardingRepo?: OnboardingRepository;
   ledgerRepo?: LedgerRepository;
   dashboardRepo?: DashboardRepository;
+  slice5Repo?: Slice5Repository;
   frontendOrigin: string;
   cookieSecure: boolean;
   sessionTtlHours: number;
@@ -155,6 +159,26 @@ export function createApp(deps: AppDependencies): Hono<{
         createDashboardRoutes({
           authRepo: deps.auth.authRepo,
           dashboardRepo: deps.auth.dashboardRepo,
+          cookieSecure: deps.auth.cookieSecure,
+          now: deps.auth.now,
+        }),
+      );
+    }
+    if (deps.auth.slice5Repo) {
+      app.route(
+        "/api/budgets",
+        createBudgetsRoutes({
+          authRepo: deps.auth.authRepo,
+          slice5Repo: deps.auth.slice5Repo,
+          cookieSecure: deps.auth.cookieSecure,
+          now: deps.auth.now,
+        }),
+      );
+      app.route(
+        "/api/export",
+        createExportRoutes({
+          authRepo: deps.auth.authRepo,
+          slice5Repo: deps.auth.slice5Repo,
           cookieSecure: deps.auth.cookieSecure,
           now: deps.auth.now,
         }),

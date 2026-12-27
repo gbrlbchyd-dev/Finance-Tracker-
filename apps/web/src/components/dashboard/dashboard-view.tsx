@@ -227,7 +227,7 @@ export function DashboardView({
   const isNegative = safeToSpend.safeToSpendMinor < 0;
 
   return (
-    <div className="space-y-8 pb-24 sm:pb-0">
+    <div className="space-y-8">
       {/* Safe-to-Spend editorial hero */}
       <section aria-labelledby="safe-to-spend-heading" className="space-y-5">
         <div className="space-y-2">

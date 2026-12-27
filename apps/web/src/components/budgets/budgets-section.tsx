@@ -1,0 +1,484 @@
+import {
+  formatMinor,
+  getCurrencyMinorUnits,
+  minorToPlainDecimal,
+  parseToMinor,
+  type Budget,
+  type BudgetsListResponse,
+  type Category,
+} from "@finance-tracker/shared";
+import { Pencil, Plus, Trash2 } from "lucide-react";
+import { useState, type FormEvent } from "react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import {
+  ApiClientError,
+  createBudget,
+  deleteBudget,
+  updateBudget,
+} from "@/lib/api";
+
+const SELECT_CLASS =
+  "motion-crisp min-h-11 w-full rounded-md border border-border bg-surface px-3 py-2 text-base text-foreground";
+
+export interface BudgetsSectionProps {
+  month: string;
+  defaultCurrency: string;
+  categories: Category[];
+  budgetsData: BudgetsListResponse | null;
+  loading: boolean;
+  onRefresh: () => Promise<void>;
+  onGoToAccounts: () => void;
+}
+
+export function BudgetsSection({
+  month,
+  defaultCurrency,
+  categories,
+  budgetsData,
+  loading,
+  onRefresh,
+  onGoToAccounts,
+}: BudgetsSectionProps) {
+  const [showAddForm, setShowAddForm] = useState(false);
+  const [categoryId, setCategoryId] = useState("");
+  const [limitInput, setLimitInput] = useState("");
+  const [rollover, setRollover] = useState(false);
+
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editLimit, setEditLimit] = useState("");
+  const [editRollover, setEditRollover] = useState(false);
+
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const currency = budgetsData?.currency ?? defaultCurrency;
+  const budgets = budgetsData?.budgets ?? [];
+  const budgetedCategoryIds = new Set(budgets.map((b) => b.categoryId));
+  const expenseCategories = categories.filter((c) => c.kind === "expense");
+  const availableCategories = expenseCategories.filter(
+    (c) => !budgetedCategoryIds.has(c.id),
+  );
+
+  const startEdit = (budget: Budget): void => {
+    setError(null);
+    setNotice(null);
+    setConfirmDeleteId(null);
+    setEditingId(budget.id);
+    setEditLimit(minorToPlainDecimal(budget.limitMinor, currency));
+    setEditRollover(budget.rollover);
+  };
+
+  const handleCreate = async (
+    event: FormEvent<HTMLFormElement>,
+  ): Promise<void> => {
+    event.preventDefault();
+    setError(null);
+    setNotice(null);
+
+    const targetCategoryId = categoryId || availableCategories[0]?.id || "";
+    if (!targetCategoryId) {
+      setError("Create an expense category first in Accounts.");
+      return;
+    }
+    const minor = parseToMinor(limitInput, currency);
+    if (minor === null || minor < 0) {
+      const decimals = getCurrencyMinorUnits(currency);
+      setError(
+        `Enter a valid limit with up to ${decimals} decimal place${decimals === 1 ? "" : "s"}.`,
+      );
+      return;
+    }
+
+    setBusy(true);
+    try {
+      const res = await createBudget({
+        categoryId: targetCategoryId,
+        month,
+        limitMinor: minor,
+        rollover,
+      });
+      setCategoryId("");
+      setLimitInput("");
+      setRollover(false);
+      setShowAddForm(false);
+      setNotice(`Added ${month} budget for "${res.budget.categoryName}".`);
+      await onRefresh();
+    } catch (err) {
+      setError(
+        err instanceof ApiClientError ? err.message : "Could not save budget.",
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleSaveEdit = async (budget: Budget): Promise<void> => {
+    setError(null);
+    setNotice(null);
+    const minor = parseToMinor(editLimit, currency);
+    if (minor === null || minor < 0) {
+      const decimals = getCurrencyMinorUnits(currency);
+      setError(
+        `Enter a valid limit with up to ${decimals} decimal place${decimals === 1 ? "" : "s"}.`,
+      );
+      return;
+    }
+
+    setBusy(true);
+    try {
+      await updateBudget(budget.id, {
+        limitMinor: minor,
+        rollover: editRollover,
+      });
+      setEditingId(null);
+      setNotice(`Updated "${budget.categoryName}" budget.`);
+      await onRefresh();
+    } catch (err) {
+      setError(
+        err instanceof ApiClientError
+          ? err.message
+          : "Could not update budget.",
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDelete = async (budget: Budget): Promise<void> => {
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      await deleteBudget(budget.id);
+      setConfirmDeleteId(null);
+      setNotice(`Removed "${budget.categoryName}" budget for ${month}.`);
+      await onRefresh();
+    } catch (err) {
+      setError(
+        err instanceof ApiClientError
+          ? err.message
+          : "Could not delete budget.",
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <section
+      aria-labelledby="budgets-heading"
+      className="space-y-4 border-t border-border pt-6"
+    >
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div className="space-y-1">
+          <h2
+            id="budgets-heading"
+            className="text-lg font-semibold tracking-tight text-foreground"
+          >
+            Monthly budgets
+          </h2>
+          <p className="tabular-mono text-xs text-muted-foreground">
+            {month} ·{" "}
+            {budgetsData && budgets.length > 0
+              ? `${formatMinor(budgetsData.totalSpentMinor, currency)} of ${formatMinor(budgetsData.totalLimitMinor, currency)} spent`
+              : `Track spending limits in ${currency}`}
+          </p>
+        </div>
+
+        {availableCategories.length > 0 ? (
+          <Button
+            type="button"
+            variant={showAddForm ? "outline" : "default"}
+            size="sm"
+            onClick={() => {
+              setError(null);
+              if (!categoryId) {
+                setCategoryId(availableCategories[0]?.id ?? "");
+              }
+              setShowAddForm((prev) => !prev);
+            }}
+          >
+            <Plus className="h-4 w-4" aria-hidden="true" />
+            {showAddForm ? "Close" : "Add budget"}
+          </Button>
+        ) : expenseCategories.length === 0 ? (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={onGoToAccounts}
+          >
+            Create expense category
+          </Button>
+        ) : null}
+      </div>
+
+      {error && (
+        <p
+          role="alert"
+          className="border-l-2 border-destructive pl-3 text-sm text-destructive"
+        >
+          {error}
+        </p>
+      )}
+
+      {notice && (
+        <p
+          role="status"
+          className="border-l-2 border-primary pl-3 text-sm text-foreground"
+        >
+          {notice}
+        </p>
+      )}
+
+      {showAddForm && (
+        <form
+          onSubmit={handleCreate}
+          className="space-y-4 border-t border-b border-border bg-surface p-4"
+        >
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div className="space-y-1.5">
+              <label
+                htmlFor="budget-category"
+                className="block text-sm font-medium text-foreground"
+              >
+                Expense category
+              </label>
+              <select
+                id="budget-category"
+                value={categoryId || availableCategories[0]?.id || ""}
+                onChange={(e) => setCategoryId(e.target.value)}
+                className={SELECT_CLASS}
+              >
+                {availableCategories.map((cat) => (
+                  <option key={cat.id} value={cat.id}>
+                    {cat.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="space-y-1.5">
+              <label
+                htmlFor="budget-limit"
+                className="block text-sm font-medium text-foreground"
+              >
+                Monthly limit ({currency})
+              </label>
+              <Input
+                id="budget-limit"
+                type="text"
+                inputMode="decimal"
+                placeholder={
+                  getCurrencyMinorUnits(currency) === 0 ? "15000" : "5000.00"
+                }
+                className="tabular-mono"
+                value={limitInput}
+                onChange={(e) => setLimitInput(e.target.value)}
+                required
+              />
+            </div>
+          </div>
+
+          <label className="flex min-h-11 cursor-pointer items-center gap-2.5 text-xs text-foreground">
+            <input
+              type="checkbox"
+              checked={rollover}
+              onChange={(e) => setRollover(e.target.checked)}
+              className="h-4 w-4 accent-primary"
+            />
+            <span>Carry over unspent positive balance from the previous month</span>
+          </label>
+
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={busy}
+              onClick={() => setShowAddForm(false)}
+            >
+              Cancel
+            </Button>
+            <Button type="submit" disabled={busy}>
+              {busy ? "Saving…" : "Save budget"}
+            </Button>
+          </div>
+        </form>
+      )}
+
+      {loading && budgets.length === 0 ? (
+        <p className="py-4 text-sm text-muted-foreground" aria-live="polite">
+          Loading budgets…
+        </p>
+      ) : budgets.length === 0 ? (
+        <div className="space-y-1 border-t border-b border-border py-5">
+          <p className="text-sm font-medium text-foreground">
+            No budgets set for {month}
+          </p>
+          <p className="text-xs text-muted-foreground">
+            {expenseCategories.length === 0
+              ? "Add an expense category in Accounts first, then set a calm monthly spending target."
+              : "Set a monthly limit on any expense category to see calm progress indicators here."}
+          </p>
+        </div>
+      ) : (
+        <ul className="divide-y divide-border border-t border-b border-border">
+          {budgets.map((budget) => {
+            const isOver = budget.remainingMinor < 0;
+            const isNear = !isOver && budget.utilizationPct >= 80;
+            const tone = isOver ? "over" : isNear ? "warn" : "calm";
+            const maxVal = Math.max(1, budget.effectiveLimitMinor);
+            const progressVal = Math.min(maxVal, budget.spentMinor);
+            const isEditing = editingId === budget.id;
+            const isConfirmingDelete = confirmDeleteId === budget.id;
+
+            return (
+              <li key={budget.id} className="space-y-2.5 py-4">
+                <div className="flex flex-wrap items-baseline justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="font-medium text-foreground">
+                      {budget.categoryName}
+                    </p>
+                    <p className="tabular-mono text-xs text-muted-foreground">
+                      {formatMinor(budget.spentMinor, currency)} of{" "}
+                      {formatMinor(budget.effectiveLimitMinor, currency)}
+                      {budget.carryoverMinor > 0
+                        ? ` (+${formatMinor(budget.carryoverMinor, currency)} carried over)`
+                        : ""}
+                    </p>
+                  </div>
+
+                  <p
+                    className={
+                      isOver
+                        ? "tabular-mono text-sm font-medium text-destructive"
+                        : isNear
+                          ? "tabular-mono text-sm font-medium text-warning"
+                          : "tabular-mono text-sm font-medium text-foreground"
+                    }
+                  >
+                    {isOver
+                      ? `${formatMinor(Math.abs(budget.remainingMinor), currency)} over`
+                      : `${formatMinor(budget.remainingMinor, currency)} left`}{" "}
+                    · {budget.utilizationPct}%
+                  </p>
+                </div>
+
+                <progress
+                  className="budget-progress"
+                  data-tone={tone}
+                  value={progressVal}
+                  max={maxVal}
+                  aria-label={`${budget.categoryName} budget utilization ${budget.utilizationPct} percent`}
+                />
+
+                {!isEditing ? (
+                  <div className="flex flex-wrap items-center justify-end gap-1">
+                    {isConfirmingDelete ? (
+                      <>
+                        <Button
+                          type="button"
+                          variant="destructive"
+                          size="sm"
+                          disabled={busy}
+                          onClick={() => handleDelete(budget)}
+                        >
+                          Confirm delete
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          disabled={busy}
+                          onClick={() => setConfirmDeleteId(null)}
+                        >
+                          Cancel
+                        </Button>
+                      </>
+                    ) : (
+                      <>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          disabled={busy}
+                          onClick={() => startEdit(budget)}
+                        >
+                          <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                          Edit
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          disabled={busy}
+                          aria-label={`Delete ${budget.categoryName} budget`}
+                          onClick={() => setConfirmDeleteId(budget.id)}
+                        >
+                          <Trash2
+                            className="h-3.5 w-3.5 text-muted-foreground"
+                            aria-hidden="true"
+                          />
+                        </Button>
+                      </>
+                    )}
+                  </div>
+                ) : (
+                  <div className="space-y-3 border-l-2 border-primary bg-surface p-3">
+                    <div className="space-y-1">
+                      <label
+                        htmlFor={`edit-budget-${budget.id}`}
+                        className="block text-xs font-medium text-foreground"
+                      >
+                        Base monthly limit ({currency})
+                      </label>
+                      <Input
+                        id={`edit-budget-${budget.id}`}
+                        type="text"
+                        inputMode="decimal"
+                        className="tabular-mono"
+                        value={editLimit}
+                        onChange={(e) => setEditLimit(e.target.value)}
+                      />
+                    </div>
+                    <label className="flex min-h-11 cursor-pointer items-center gap-2.5 text-xs text-foreground">
+                      <input
+                        type="checkbox"
+                        checked={editRollover}
+                        onChange={(e) => setEditRollover(e.target.checked)}
+                        className="h-4 w-4 accent-primary"
+                      />
+                      <span>Carry over unspent positive balance</span>
+                    </label>
+                    <div className="flex justify-end gap-2">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={busy}
+                        onClick={() => setEditingId(null)}
+                      >
+                        Cancel
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        disabled={busy}
+                        onClick={() => handleSaveEdit(budget)}
+                      >
+                        {busy ? "Saving…" : "Save changes"}
+                      </Button>
+                    </div>
+                  </div>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </section>
+  );
+}

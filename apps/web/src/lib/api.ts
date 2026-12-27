@@ -2,6 +2,8 @@ import {
   AccountResponseSchema,
   AccountsListResponseSchema,
   ApiErrorResponseSchema,
+  BudgetResponseSchema,
+  BudgetsListResponseSchema,
   CategoriesListResponseSchema,
   CategoryResponseSchema,
   DashboardSummaryResponseSchema,
@@ -20,15 +22,19 @@ import {
   TransferResponseSchema,
   type AccountResponse,
   type AccountsListResponse,
+  type BudgetResponse,
+  type BudgetsListResponse,
   type CategoriesListResponse,
   type CategoryResponse,
   type CreateAccountRequest,
+  type CreateBudgetRequest,
   type CreateCategoryRequest,
   type CreateRecurringBillRequest,
   type CreateTransactionRequest,
   type CreateTransferRequest,
   type DashboardSummaryQuery,
   type DashboardSummaryResponse,
+  type ExportDataset,
   type HealthResponse,
   type LoginRequest,
   type LoginResponse,
@@ -50,6 +56,7 @@ import {
   type TransactionsListResponse,
   type TransferResponse,
   type UpdateAccountRequest,
+  type UpdateBudgetRequest,
   type UpdateRecurringBillRequest,
 } from "@finance-tracker/shared";
 
@@ -449,4 +456,110 @@ export function fetchDashboardSummary(
       ...options,
     },
   );
+}
+
+// Monthly Budgets
+export function listBudgets(
+  month: string,
+  options: SlowOption = {},
+): Promise<BudgetsListResponse> {
+  const params = new URLSearchParams({ month });
+  return requestJson(
+    `/api/budgets?${params.toString()}`,
+    BudgetsListResponseSchema,
+    {
+      method: "GET",
+      ...options,
+    },
+  );
+}
+
+export function createBudget(
+  input: CreateBudgetRequest,
+  options: SlowOption = {},
+): Promise<BudgetResponse> {
+  return requestJson("/api/budgets", BudgetResponseSchema, {
+    method: "POST",
+    body: input,
+    ...options,
+  });
+}
+
+export function updateBudget(
+  id: string,
+  input: UpdateBudgetRequest,
+  options: SlowOption = {},
+): Promise<BudgetResponse> {
+  return requestJson(`/api/budgets/${id}`, BudgetResponseSchema, {
+    method: "PATCH",
+    body: input,
+    ...options,
+  });
+}
+
+export function deleteBudget(
+  id: string,
+  options: SlowOption = {},
+): Promise<OkResponse> {
+  return requestJson(`/api/budgets/${id}`, OkResponseSchema, {
+    method: "DELETE",
+    ...options,
+  });
+}
+
+// Data Export (JSON / CSV download via credentialed fetch + Blob URL)
+export async function downloadExportFile(
+  format: "json" | "csv",
+  dataset: ExportDataset = "transactions",
+): Promise<string> {
+  const path =
+    format === "json"
+      ? "/api/export/json"
+      : `/api/export/csv?dataset=${encodeURIComponent(dataset)}`;
+
+  const response = await fetch(buildApiUrl(path), {
+    method: "GET",
+    credentials: "include",
+    headers: {
+      Accept: format === "json" ? "application/json" : "text/csv",
+    },
+  });
+
+  if (!response.ok) {
+    const errJson: unknown = await response.json().catch(() => null);
+    const parsedError = ApiErrorResponseSchema.safeParse(errJson);
+    if (parsedError.success) {
+      throw new ApiClientError(
+        response.status,
+        parsedError.data.error.code,
+        parsedError.data.error.message,
+      );
+    }
+    throw new ApiClientError(
+      response.status,
+      "EXPORT_FAILED",
+      "Could not export your data right now.",
+    );
+  }
+
+  const disposition = response.headers.get("content-disposition") ?? "";
+  const match = /filename="([^"]+)"/.exec(disposition);
+  const fallbackName =
+    format === "json"
+      ? "finance-tracker-backup.json"
+      : `finance-tracker-${dataset}.csv`;
+  const filename = match?.[1] ?? fallbackName;
+
+  const blob = await response.blob();
+  const objectUrl = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = objectUrl;
+  link.download = filename;
+  link.rel = "noopener";
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1_000);
+
+  return filename;
 }

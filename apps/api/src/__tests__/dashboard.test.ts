@@ -394,7 +394,7 @@ function createHarness() {
   };
 
   const app = createApp({
-    checkDatabase: async () => ({ ok: true, latencyMs: 1 }),
+    checkDatabase: async () => ({ status: "connected", latencyMs: 1 }),
     logger: createTestLogger(),
     auth: {
       authRepo,
