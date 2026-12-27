@@ -146,6 +146,10 @@
     outline: 1.5px solid var(--ring);
     outline-offset: 2px;
   }
+
+  input:user-invalid {
+    border-color: var(--destructive);
+  }
 }
 
 .tabular-mono {

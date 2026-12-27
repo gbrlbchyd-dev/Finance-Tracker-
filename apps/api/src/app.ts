@@ -1,6 +1,11 @@
 import { Hono } from "hono";
 import type { DatabaseHealthResult } from "./db/pool.js";
+import type { AuthRepository } from "./lib/auth-types.js";
 import type { Logger } from "./lib/logger.js";
+import {
+  createCorsMiddleware,
+  createOriginGuardMiddleware,
+} from "./middleware/cors-csrf.js";
 import {
   createErrorHandler,
   createNotFoundHandler,
@@ -10,11 +15,28 @@ import {
   type AppVariables,
 } from "./middleware/request-logger.js";
 import { securityHeadersMiddleware } from "./middleware/security-headers.js";
+import { createAuthRoutes } from "./routes/auth.js";
 import { createHealthRoute } from "./routes/health.js";
+import { createMeRoute } from "./routes/me.js";
+
+export interface AuthAppConfig {
+  authRepo: AuthRepository;
+  frontendOrigin: string;
+  cookieSecure: boolean;
+  sessionTtlHours: number;
+  totpEncryptionKey: Buffer;
+  now?: () => number;
+  rateLimitMax?: {
+    register?: number;
+    login?: number;
+    twoFactor?: number;
+  };
+}
 
 export interface AppDependencies {
   checkDatabase: () => Promise<DatabaseHealthResult>;
   logger: Logger;
+  auth?: AuthAppConfig;
 }
 
 export function createApp(deps: AppDependencies): Hono<{
@@ -25,6 +47,17 @@ export function createApp(deps: AppDependencies): Hono<{
   app.use("*", securityHeadersMiddleware);
   app.use("*", createRequestLoggerMiddleware(deps.logger));
 
+  if (deps.auth) {
+    app.use("/api/*", createCorsMiddleware(deps.auth.frontendOrigin));
+    app.use(
+      "/api/*",
+      createOriginGuardMiddleware({
+        allowedOrigin: deps.auth.frontendOrigin,
+        cookieSecure: deps.auth.cookieSecure,
+      }),
+    );
+  }
+
   app.route(
     "/api/health",
     createHealthRoute({
@@ -32,6 +65,29 @@ export function createApp(deps: AppDependencies): Hono<{
       logger: deps.logger,
     }),
   );
+
+  if (deps.auth) {
+    app.route(
+      "/api/auth",
+      createAuthRoutes({
+        authRepo: deps.auth.authRepo,
+        logger: deps.logger,
+        cookieSecure: deps.auth.cookieSecure,
+        sessionTtlHours: deps.auth.sessionTtlHours,
+        totpEncryptionKey: deps.auth.totpEncryptionKey,
+        now: deps.auth.now,
+        rateLimitMax: deps.auth.rateLimitMax,
+      }),
+    );
+    app.route(
+      "/api/me",
+      createMeRoute({
+        authRepo: deps.auth.authRepo,
+        cookieSecure: deps.auth.cookieSecure,
+        now: deps.auth.now,
+      }),
+    );
+  }
 
   app.notFound(createNotFoundHandler());
   app.onError(createErrorHandler(deps.logger));
