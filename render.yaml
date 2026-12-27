@@ -10,6 +10,7 @@ services:
     healthCheckPath: /api/health
     buildCommand: >-
       corepack enable &&
+      corepack prepare pnpm@12.21.0 --activate &&
       NODE_ENV=development pnpm install --frozen-lockfile &&
       pnpm --filter @finance-tracker/shared build &&
       pnpm --filter @finance-tracker/api build
@@ -48,6 +49,7 @@ services:
     runtime: static
     buildCommand: >-
       corepack enable &&
+      corepack prepare pnpm@12.21.0 --activate &&
       NODE_ENV=development pnpm install --frozen-lockfile &&
       pnpm --filter @finance-tracker/shared build &&
       pnpm --filter @finance-tracker/web build
