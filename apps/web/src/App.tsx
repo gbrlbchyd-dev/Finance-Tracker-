@@ -1,8 +1,12 @@
-import type { MeResponse } from "@finance-tracker/shared";
-import { LogOut } from "lucide-react";
+import type {
+  MeResponse,
+  OnboardingCompleteResponse,
+} from "@finance-tracker/shared";
+import { LogOut, ShieldCheck, X } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { AuthScreen } from "@/components/auth/auth-screen";
 import { TwoFactorPanel } from "@/components/auth/two-factor-panel";
+import { OnboardingFlow } from "@/components/onboarding/onboarding-flow";
 import { Button } from "@/components/ui/button";
 import { ApiClientError, fetchMe, logoutAccount } from "@/lib/api";
 import {
@@ -23,6 +27,26 @@ const THEME_OPTIONS: ReadonlyArray<{ value: ThemePreference; label: string }> = 
   { value: "dark", label: "Dark" },
 ];
 
+function getBannerStorageKey(userId: string): string {
+  return `ft-dismiss-2fa-banner:${userId}`;
+}
+
+function isBannerDismissed(userId: string): boolean {
+  try {
+    return window.localStorage.getItem(getBannerStorageKey(userId)) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function persistBannerDismissed(userId: string): void {
+  try {
+    window.localStorage.setItem(getBannerStorageKey(userId), "1");
+  } catch {
+    // Ignore storage write errors in restricted privacy contexts.
+  }
+}
+
 export function App() {
   const [sessionState, setSessionState] = useState<SessionState>({
     kind: "loading",
@@ -30,6 +54,10 @@ export function App() {
   });
   const [theme, setTheme] = useState<ThemePreference>(() => getStoredTheme());
   const [signingOut, setSigningOut] = useState(false);
+  const [justOnboarded, setJustOnboarded] =
+    useState<OnboardingCompleteResponse | null>(null);
+  const [bannerDismissed, setBannerDismissed] = useState(false);
+  const [twoFactorOpen, setTwoFactorOpen] = useState(false);
 
   const checkSession = useCallback((signal?: AbortSignal) => {
     setSessionState({ kind: "loading", isSlow: false });
@@ -43,6 +71,7 @@ export function App() {
     })
       .then((session) => {
         if (!signal?.aborted) {
+          setBannerDismissed(isBannerDismissed(session.user.id));
           setSessionState({ kind: "signed_in", session });
         }
       })
@@ -77,6 +106,8 @@ export function App() {
       await logoutAccount();
     } finally {
       setSigningOut(false);
+      setJustOnboarded(null);
+      setTwoFactorOpen(false);
       setSessionState({ kind: "signed_out" });
     }
   };
@@ -93,6 +124,25 @@ export function App() {
           }
         : prev,
     );
+  };
+
+  const handleOnboardingComplete = (
+    result: OnboardingCompleteResponse,
+  ): void => {
+    setJustOnboarded(result);
+    setBannerDismissed(isBannerDismissed(result.user.id));
+    setSessionState({
+      kind: "signed_in",
+      session: {
+        user: result.user,
+        needsOnboarding: false,
+      },
+    });
+  };
+
+  const handleDismissBanner = (userId: string): void => {
+    setBannerDismissed(true);
+    persistBannerDismissed(userId);
   };
 
   return (
@@ -150,7 +200,10 @@ export function App() {
 
         <main className="flex flex-1 flex-col justify-center py-10">
           {sessionState.kind === "loading" && (
-            <div className="mx-auto w-full max-w-md space-y-2 border-t border-b py-6" aria-live="polite">
+            <div
+              className="mx-auto w-full max-w-md space-y-2 border-t border-b py-6"
+              aria-live="polite"
+            >
               <p className="text-sm font-medium text-foreground">
                 {sessionState.isSlow
                   ? "Waking up server… this takes a few seconds on first load."
@@ -164,43 +217,123 @@ export function App() {
 
           {sessionState.kind === "signed_out" && (
             <AuthScreen
-              onAuthenticated={(session) =>
-                setSessionState({ kind: "signed_in", session })
-              }
+              onAuthenticated={(session) => {
+                setBannerDismissed(isBannerDismissed(session.user.id));
+                setSessionState({ kind: "signed_in", session });
+              }}
             />
           )}
 
-          {sessionState.kind === "signed_in" && (
-            <div className="space-y-8">
-              <section aria-labelledby="welcome-heading" className="space-y-3">
-                <p className="tabular-mono text-xs text-muted-foreground">
-                  {sessionState.session.user.email}
-                </p>
-                <h1
-                  id="welcome-heading"
-                  className="text-3xl font-semibold tracking-tight"
-                >
-                  {sessionState.session.needsOnboarding
-                    ? "You're signed in. Setup comes next."
-                    : "Welcome back."}
-                </h1>
-                <p className="max-w-[60ch] text-sm text-muted-foreground">
-                  {sessionState.session.needsOnboarding
-                    ? "Your account is active without blocking you behind mandatory 2FA. The 3-step setup flow (currency, payday, first wallet, optional bill) arrives in Slice 2.5."
-                    : "Your Safe-to-Spend dashboard arrives in upcoming slices."}
-                </p>
-              </section>
-
-              <TwoFactorPanel
-                user={sessionState.session.user}
-                onUserUpdated={handleTotpUpdated}
+          {sessionState.kind === "signed_in" &&
+            sessionState.session.needsOnboarding && (
+              <OnboardingFlow
+                initialCurrency={sessionState.session.user.defaultCurrency}
+                onCompleted={handleOnboardingComplete}
               />
-            </div>
-          )}
+            )}
+
+          {sessionState.kind === "signed_in" &&
+            !sessionState.session.needsOnboarding && (
+              <div className="space-y-8">
+                {!sessionState.session.user.totpEnabled && !bannerDismissed && (
+                  <aside
+                    aria-label="Security recommendation"
+                    className="flex flex-wrap items-start justify-between gap-4 border-l-2 border-primary bg-surface py-3 pr-3 pl-4"
+                  >
+                    <div className="flex items-start gap-3">
+                      <ShieldCheck
+                        className="mt-0.5 h-5 w-5 shrink-0 text-primary-text"
+                        aria-hidden="true"
+                      />
+                      <div className="space-y-1">
+                        <p className="text-sm font-medium text-foreground">
+                          Add extra protection with optional 2FA
+                        </p>
+                        <p className="text-xs text-muted-foreground">
+                          Turn on an authenticator app whenever you are ready.
+                          You can skip this for now.
+                        </p>
+                        <div className="pt-1">
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={() => setTwoFactorOpen(true)}
+                          >
+                            Set up 2FA
+                          </Button>
+                        </div>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      aria-label="Dismiss two-factor recommendation"
+                      onClick={() =>
+                        handleDismissBanner(sessionState.session.user.id)
+                      }
+                      className="motion-crisp inline-flex min-h-11 min-w-11 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
+                    >
+                      <X className="h-4 w-4" aria-hidden="true" />
+                    </button>
+                  </aside>
+                )}
+
+                <section aria-labelledby="welcome-heading" className="space-y-4">
+                  <p className="tabular-mono text-xs text-muted-foreground">
+                    {sessionState.session.user.email}
+                  </p>
+                  <h1
+                    id="welcome-heading"
+                    className="text-3xl font-semibold tracking-tight"
+                  >
+                    {justOnboarded
+                      ? "You're all set."
+                      : "Welcome back."}
+                  </h1>
+                  <p className="max-w-[60ch] text-sm text-muted-foreground">
+                    {justOnboarded
+                      ? `Saved ${justOnboarded.account.name}${
+                          justOnboarded.recurringBill
+                            ? ` and ${justOnboarded.recurringBill.name}`
+                            : ""
+                        }. Accounts, paired transfers, and your full Safe-to-Spend dashboard arrive next.`
+                      : "Your accounts, paired transfers, and Safe-to-Spend dashboard arrive in upcoming slices."}
+                  </p>
+
+                  <dl className="divide-y divide-border border-t border-b">
+                    <div className="flex items-baseline justify-between gap-4 py-3">
+                      <dt className="text-sm text-muted-foreground">
+                        Base currency
+                      </dt>
+                      <dd className="tabular-mono text-sm font-medium text-foreground">
+                        {sessionState.session.user.defaultCurrency}
+                      </dd>
+                    </div>
+                    <div className="flex items-baseline justify-between gap-4 py-3">
+                      <dt className="text-sm text-muted-foreground">
+                        Next payday
+                      </dt>
+                      <dd className="tabular-mono text-sm font-medium text-foreground">
+                        {sessionState.session.user.payCycleNextDate ?? "Not set"}
+                      </dd>
+                    </div>
+                  </dl>
+                </section>
+
+                <TwoFactorPanel
+                  user={sessionState.session.user}
+                  onUserUpdated={handleTotpUpdated}
+                  open={twoFactorOpen}
+                  onToggle={setTwoFactorOpen}
+                />
+              </div>
+            )}
         </main>
 
         <footer className="border-t pt-4 text-xs text-muted-foreground">
-          <p>Slice 2 authentication · HttpOnly cookie sessions · Optional TOTP 2FA</p>
+          <p>
+            Slice 2.5 onboarding · Encrypted in transit · No bank credentials
+            required
+          </p>
         </footer>
       </div>
     </div>

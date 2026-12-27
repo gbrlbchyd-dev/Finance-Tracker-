@@ -4,6 +4,7 @@ import {
   LoginResponseSchema,
   MeResponseSchema,
   OkResponseSchema,
+  OnboardingCompleteResponseSchema,
   TotpSetupResponseSchema,
   TotpVerifyResponseSchema,
   type HealthResponse,
@@ -11,6 +12,8 @@ import {
   type LoginResponse,
   type MeResponse,
   type OkResponse,
+  type OnboardingCompleteRequest,
+  type OnboardingCompleteResponse,
   type RegisterRequest,
   type TotpDisableRequest,
   type TotpSetupResponse,
@@ -193,4 +196,19 @@ export function disableTwoFactor(
     body: input,
     ...options,
   });
+}
+
+export function completeOnboarding(
+  input: OnboardingCompleteRequest,
+  options: SlowOption = {},
+): Promise<OnboardingCompleteResponse> {
+  return requestJson(
+    "/api/onboarding/complete",
+    OnboardingCompleteResponseSchema,
+    {
+      method: "POST",
+      body: input,
+      ...options,
+    },
+  );
 }
