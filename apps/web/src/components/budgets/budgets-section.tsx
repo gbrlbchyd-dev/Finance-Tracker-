@@ -191,7 +191,7 @@ export function BudgetsSection({
         {availableCategories.length > 0 ? (
           <Button
             type="button"
-            variant={showAddForm ? "outline" : "default"}
+            variant={showAddForm ? "outline" : "primary"}
             size="sm"
             onClick={() => {
               setError(null);
@@ -381,7 +381,8 @@ export function BudgetsSection({
                       <>
                         <Button
                           type="button"
-                          variant="destructive"
+                          variant="outline"
+                          className="border-destructive text-destructive"
                           size="sm"
                           disabled={busy}
                           onClick={() => handleDelete(budget)}
