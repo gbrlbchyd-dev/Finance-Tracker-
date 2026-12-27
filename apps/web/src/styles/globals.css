@@ -1,0 +1,166 @@
+@import "tailwindcss";
+
+:root {
+  color-scheme: light dark;
+
+  &:has(> head > meta[name="color-scheme"][content="dark"]) {
+    color-scheme: dark;
+  }
+
+  &:has(> head > meta[name="color-scheme"][content="light"]) {
+    color-scheme: light;
+  }
+
+  /* Warm paper (light) raw tokens */
+  --bg-light: #f6f5f1;
+  --surface-light: #ffffff;
+  --muted-light: #eeede8;
+  --border-light: #e2dfd7;
+  --ink-light: #141413;
+  --muted-ink-light: #57534e;
+  --accent-light: #1d4ed8;
+  --accent-text-light: #1d4ed8;
+  --accent-fg-light: #ffffff;
+  --danger-light: #b91c1c;
+  --warn-light: #92400e;
+  --scrollbar-track-light: #eeede8;
+  --scrollbar-thumb-light: #6b675f;
+
+  /* True neutral zinc (dark) raw tokens */
+  --bg-dark: #0e0e10;
+  --surface-dark: #16161a;
+  --muted-dark: #1f1f24;
+  --border-dark: #26262c;
+  --ink-dark: #f4f4f5;
+  --muted-ink-dark: #a1a1aa;
+  --accent-dark: #2563eb;
+  --accent-text-dark: #60a5fa;
+  --accent-fg-dark: #ffffff;
+  --danger-dark: #f87171;
+  --warn-dark: #fbbf24;
+  --scrollbar-track-dark: #16161a;
+  --scrollbar-thumb-dark: #71717a;
+
+  /* Default (light) semantic tokens with media-query fallback */
+  --background: var(--bg-light);
+  --surface: var(--surface-light);
+  --muted: var(--muted-light);
+  --border: var(--border-light);
+  --foreground: var(--ink-light);
+  --muted-foreground: var(--muted-ink-light);
+  --primary: var(--accent-light);
+  --primary-text: var(--accent-text-light);
+  --primary-foreground: var(--accent-fg-light);
+  --destructive: var(--danger-light);
+  --warning: var(--warn-light);
+  --ring: var(--accent-text-light);
+  --scrollbar-track: var(--scrollbar-track-light);
+  --scrollbar-thumb: var(--scrollbar-thumb-light);
+
+  @media (prefers-color-scheme: dark) {
+    --background: var(--bg-dark);
+    --surface: var(--surface-dark);
+    --muted: var(--muted-dark);
+    --border: var(--border-dark);
+    --foreground: var(--ink-dark);
+    --muted-foreground: var(--muted-ink-dark);
+    --primary: var(--accent-dark);
+    --primary-text: var(--accent-text-dark);
+    --primary-foreground: var(--accent-fg-dark);
+    --destructive: var(--danger-dark);
+    --warning: var(--warn-dark);
+    --ring: var(--accent-text-dark);
+    --scrollbar-track: var(--scrollbar-track-dark);
+    --scrollbar-thumb: var(--scrollbar-thumb-dark);
+  }
+
+  @supports (color: light-dark(white, black)) {
+    --background: light-dark(var(--bg-light), var(--bg-dark));
+    --surface: light-dark(var(--surface-light), var(--surface-dark));
+    --muted: light-dark(var(--muted-light), var(--muted-dark));
+    --border: light-dark(var(--border-light), var(--border-dark));
+    --foreground: light-dark(var(--ink-light), var(--ink-dark));
+    --muted-foreground: light-dark(var(--muted-ink-light), var(--muted-ink-dark));
+    --primary: light-dark(var(--accent-light), var(--accent-dark));
+    --primary-text: light-dark(var(--accent-text-light), var(--accent-text-dark));
+    --primary-foreground: light-dark(var(--accent-fg-light), var(--accent-fg-dark));
+    --destructive: light-dark(var(--danger-light), var(--danger-dark));
+    --warning: light-dark(var(--warn-light), var(--warn-dark));
+    --ring: light-dark(var(--accent-text-light), var(--accent-text-dark));
+    --scrollbar-track: light-dark(var(--scrollbar-track-light), var(--scrollbar-track-dark));
+    --scrollbar-thumb: light-dark(var(--scrollbar-thumb-light), var(--scrollbar-thumb-dark));
+  }
+
+  --motion-duration: 150ms;
+  --motion-ease: cubic-bezier(0.2, 0, 0, 1);
+
+  accent-color: var(--primary);
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+}
+
+@theme inline {
+  --font-sans: "IBM Plex Sans", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --color-background: var(--background);
+  --color-surface: var(--surface);
+  --color-muted: var(--muted);
+  --color-border: var(--border);
+  --color-foreground: var(--foreground);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-primary: var(--primary);
+  --color-primary-text: var(--primary-text);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-destructive: var(--destructive);
+  --color-warning: var(--warning);
+  --color-ring: var(--ring);
+}
+
+@layer base {
+  * {
+    border-color: var(--border);
+  }
+
+  body {
+    margin: 0;
+    background-color: var(--background);
+    color: var(--foreground);
+    font-family: var(--font-sans);
+    line-height: 1.5;
+    text-align: start;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  h1,
+  h2,
+  h3 {
+    letter-spacing: -0.02em;
+    text-wrap: balance;
+  }
+
+  p {
+    text-wrap: pretty;
+  }
+
+  :focus-visible {
+    outline: 1.5px solid var(--ring);
+    outline-offset: 2px;
+  }
+}
+
+.tabular-mono {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.motion-crisp {
+  transition-property: color, background-color, border-color, opacity;
+  transition-duration: var(--motion-duration);
+  transition-timing-function: var(--motion-ease);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .motion-crisp {
+    transition-duration: 0ms;
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "name": "finance-tracker",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Production-grade, multi-device personal finance tracker centered on Safe-to-Spend",
+  "packageManager": "pnpm@12.21.0",
+  "engines": {
+    "node": ">=22.12.0 <23.0.0"
+  },
+  "scripts": {
+    "dev:api": "pnpm --filter @finance-tracker/api dev",
+    "dev:web": "pnpm --filter @finance-tracker/web dev",
+    "build:shared": "pnpm --filter @finance-tracker/shared build",
+    "build": "pnpm --filter @finance-tracker/shared build && pnpm --filter @finance-tracker/api build && pnpm --filter @finance-tracker/web build",
+    "typecheck": "pnpm --filter @finance-tracker/shared build && pnpm -r typecheck",
+    "test": "pnpm --filter @finance-tracker/shared build && pnpm -r test",
+    "db:migrate": "pnpm --filter @finance-tracker/api db:migrate"
+  }
+}
