@@ -1,5 +1,5 @@
-import { Eye, EyeOff } from "lucide-react";
-import { useState, type FormEvent } from "react";
+import { ArrowLeft, Eye, EyeOff } from "lucide-react";
+import { useEffect, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -9,14 +9,27 @@ import {
 } from "@/lib/api";
 import type { MeResponse } from "@finance-tracker/shared";
 
-type AuthMode = "login" | "register";
+export type AuthMode = "login" | "register";
+export type ServerConnectionStatus = "idle" | "warming" | "ready" | "error";
 
 export interface AuthScreenProps {
+  initialMode?: AuthMode;
+  serverStatus?: ServerConnectionStatus;
+  serverError?: string | null;
+  onRetryServer?: () => void;
+  onBackToLanding?: () => void;
   onAuthenticated: (session: MeResponse) => void;
 }
 
-export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
-  const [mode, setMode] = useState<AuthMode>("login");
+export function AuthScreen({
+  initialMode = "login",
+  serverStatus = "idle",
+  serverError = null,
+  onRetryServer,
+  onBackToLanding,
+  onAuthenticated,
+}: AuthScreenProps) {
+  const [mode, setMode] = useState<AuthMode>(initialMode);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -31,6 +44,14 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
   const [submitting, setSubmitting] = useState(false);
   const [isSlow, setIsSlow] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [errorRequestId, setErrorRequestId] = useState<string | null>(null);
+
+  useEffect(() => {
+    setMode(initialMode);
+    setMfaRequired(false);
+    setErrorMessage(null);
+    setErrorRequestId(null);
+  }, [initialMode]);
 
   const emailError =
     touchedEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())
@@ -51,6 +72,7 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
     setTotpCode("");
     setRecoveryCode("");
     setErrorMessage(null);
+    setErrorRequestId(null);
     setTouchedEmail(false);
     setTouchedPassword(false);
   };
@@ -58,6 +80,7 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
   const handleSubmit = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault();
     setErrorMessage(null);
+    setErrorRequestId(null);
     setTouchedEmail(true);
     setTouchedPassword(true);
 
@@ -106,6 +129,7 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
       if (result.status === "mfa_required") {
         setMfaRequired(true);
         setErrorMessage(null);
+        setErrorRequestId(null);
         return;
       }
 
@@ -116,10 +140,12 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
     } catch (error) {
       if (error instanceof ApiClientError) {
         setErrorMessage(error.message);
+        setErrorRequestId(error.requestId ?? null);
       } else {
         setErrorMessage(
           "Could not reach the server. Please check your connection and try again.",
         );
+        setErrorRequestId(null);
       }
     } finally {
       setSubmitting(false);
@@ -129,8 +155,25 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
 
   return (
     <section aria-labelledby="auth-heading" className="mx-auto w-full max-w-md space-y-6">
+      {onBackToLanding && (
+        <div>
+          <button
+            type="button"
+            onClick={onBackToLanding}
+            className="motion-crisp inline-flex min-h-11 items-center gap-1.5 text-sm font-medium text-muted-foreground hover:text-foreground"
+          >
+            <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+            Back to overview
+          </button>
+        </div>
+      )}
+
       <div className="space-y-2">
-        <h1 id="auth-heading" className="text-3xl font-semibold tracking-tight">
+        <h1
+          id="auth-heading"
+          tabIndex={-1}
+          className="text-3xl font-semibold tracking-tight focus:outline-none"
+        >
           {mfaRequired
             ? "Two-factor check"
             : mode === "login"
@@ -145,6 +188,39 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
               : "No bank credentials required. You can turn on 2FA later in settings."}
         </p>
       </div>
+
+      {serverStatus === "warming" && !submitting && (
+        <div
+          aria-live="polite"
+          className="space-y-2 border-t border-border pt-3 text-xs text-muted-foreground"
+        >
+          <p>Waking up server… this takes a few seconds on first load.</p>
+          <div className="wake-rail" aria-hidden="true" />
+        </div>
+      )}
+
+      {serverStatus === "error" && !submitting && (
+        <div
+          role="status"
+          className="space-y-2 border-l-2 border-warning pl-3 text-sm text-foreground"
+        >
+          <p className="font-medium">API connection issue</p>
+          <p className="text-xs text-muted-foreground">
+            {serverError ??
+              "The server did not respond to the health check. Check your connection or retry."}
+          </p>
+          {onRetryServer && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={onRetryServer}
+            >
+              Retry check
+            </Button>
+          )}
+        </div>
+      )}
 
       {!mfaRequired && (
         <div
@@ -331,6 +407,7 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
                 onClick={() => {
                   setUseRecoveryCode((prev) => !prev);
                   setErrorMessage(null);
+                  setErrorRequestId(null);
                 }}
                 className="min-h-11 text-primary-text underline underline-offset-4 hover:opacity-80"
               >
@@ -345,6 +422,7 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
                   setTotpCode("");
                   setRecoveryCode("");
                   setErrorMessage(null);
+                  setErrorRequestId(null);
                 }}
                 className="min-h-11 text-muted-foreground hover:text-foreground"
               >
@@ -357,16 +435,25 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
         {errorMessage && (
           <div
             role="alert"
-            className="border-l-2 border-destructive pl-3 text-sm text-destructive"
+            className="reveal-discrete space-y-1 border-l-2 border-destructive pl-3 text-sm text-destructive"
           >
-            {errorMessage}
+            <p>{errorMessage}</p>
+            {errorRequestId && (
+              <p className="tabular-mono text-xs text-muted-foreground">
+                Ref: {errorRequestId}
+              </p>
+            )}
           </div>
         )}
 
         {submitting && isSlow && (
-          <p aria-live="polite" className="text-sm text-muted-foreground">
-            Waking up server… this takes a few seconds on first load.
-          </p>
+          <div
+            aria-live="polite"
+            className="reveal-discrete space-y-2 text-sm text-muted-foreground"
+          >
+            <p>Waking up server… this takes a few seconds on first load.</p>
+            <div className="wake-rail" aria-hidden="true" />
+          </div>
         )}
 
         <Button type="submit" className="w-full" disabled={submitting}>

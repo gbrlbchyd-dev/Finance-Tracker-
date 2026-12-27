@@ -10,11 +10,16 @@ import type {
   Transaction,
 } from "@finance-tracker/shared";
 import { LogOut, ShieldCheck, X } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
-import { AuthScreen } from "@/components/auth/auth-screen";
+import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  AuthScreen,
+  type AuthMode,
+  type ServerConnectionStatus,
+} from "@/components/auth/auth-screen";
 import { TwoFactorPanel } from "@/components/auth/two-factor-panel";
 import { BudgetsSection } from "@/components/budgets/budgets-section";
 import { DashboardView } from "@/components/dashboard/dashboard-view";
+import { LandingPage } from "@/components/landing/landing-page";
 import { AccountsView } from "@/components/ledger/accounts-view";
 import { TransactionsView } from "@/components/ledger/transactions-view";
 import { OnboardingFlow } from "@/components/onboarding/onboarding-flow";
@@ -31,8 +36,10 @@ import {
   listRecurringBills,
   listTransactions,
   logoutAccount,
+  warmUpServer,
 } from "@/lib/api";
 import { getLocalDateIso, getLocalMonthIso } from "@/lib/date";
+import { runViewTransition } from "@/lib/motion";
 import {
   applyThemePreference,
   getStoredTheme,
@@ -46,6 +53,14 @@ type SessionState =
   | { kind: "signed_in"; session: MeResponse };
 
 type ActiveTab = "overview" | "transactions" | "accounts" | "security";
+type UnauthView = "landing" | "auth";
+
+const TAB_HEADING_IDS: Record<ActiveTab, string> = {
+  overview: "safe-to-spend-heading",
+  transactions: "transactions-heading",
+  accounts: "accounts-heading",
+  security: "security-heading",
+};
 
 const THEME_OPTIONS: ReadonlyArray<{ value: ThemePreference; label: string }> = [
   { value: "system", label: "System" },
@@ -91,7 +106,12 @@ export function App() {
   const [signingOut, setSigningOut] = useState(false);
   const [bannerDismissed, setBannerDismissed] = useState(false);
   const [activeTab, setActiveTab] = useState<ActiveTab>("overview");
+  const [unauthView, setUnauthView] = useState<UnauthView>("landing");
+  const [authMode, setAuthMode] = useState<AuthMode>("login");
+  const [serverStatus, setServerStatus] = useState<ServerConnectionStatus>("idle");
+  const [serverError, setServerError] = useState<string | null>(null);
   const [twoFactorOpen, setTwoFactorOpen] = useState(false);
+  const warmupAbortRef = useRef<AbortController | null>(null);
 
   // Ledger & dashboard state
   const [accounts, setAccounts] = useState<Account[]>([]);
@@ -150,33 +170,93 @@ export function App() {
     [],
   );
 
-  const checkSession = useCallback((signal?: AbortSignal) => {
-    setSessionState({ kind: "loading", isSlow: false });
-    fetchMe({
-      signal,
-      onSlowServer: () => {
-        setSessionState((prev) =>
-          prev.kind === "loading" ? { kind: "loading", isSlow: true } : prev,
-        );
-      },
-    })
-      .then((session) => {
-        if (!signal?.aborted) {
-          setBannerDismissed(isBannerDismissed(session.user.id));
-          setSessionState({ kind: "signed_in", session });
+  const runWarmUp = useCallback((externalSignal?: AbortSignal) => {
+    warmupAbortRef.current?.abort();
+    const controller = new AbortController();
+    warmupAbortRef.current = controller;
+    const onExternalAbort = () => controller.abort();
+    externalSignal?.addEventListener("abort", onExternalAbort, { once: true });
+
+    setServerStatus("warming");
+    setServerError(null);
+
+    warmUpServer({ signal: controller.signal })
+      .then(() => {
+        if (!controller.signal.aborted) {
+          setServerStatus("ready");
+          setServerError(null);
         }
       })
-      .catch(() => {
-        if (!signal?.aborted) {
-          setSessionState({ kind: "signed_out" });
+      .catch((error: unknown) => {
+        if (controller.signal.aborted) {
+          return;
         }
+        setServerStatus("error");
+        setServerError(
+          error instanceof ApiClientError
+            ? error.message
+            : "Could not connect to the API server. Please try again.",
+        );
+      })
+      .finally(() => {
+        externalSignal?.removeEventListener("abort", onExternalAbort);
       });
   }, []);
+
+  const checkSession = useCallback(
+    (signal?: AbortSignal) => {
+      setSessionState({ kind: "loading", isSlow: false });
+      fetchMe({
+        signal,
+        onSlowServer: () => {
+          setSessionState((prev) =>
+            prev.kind === "loading" ? { kind: "loading", isSlow: true } : prev,
+          );
+        },
+      })
+        .then((session) => {
+          if (!signal?.aborted) {
+            setServerStatus("ready");
+            setServerError(null);
+            setBannerDismissed(isBannerDismissed(session.user.id));
+            setSessionState({ kind: "signed_in", session });
+          }
+        })
+        .catch((error: unknown) => {
+          if (signal?.aborted) {
+            return;
+          }
+          if (error instanceof ApiClientError && error.status === 401) {
+            setServerStatus("ready");
+            setServerError(null);
+            setSessionState({ kind: "signed_out" });
+            return;
+          }
+          if (
+            error instanceof ApiClientError &&
+            (error.code === "API_PROXY_MISCONFIGURED" ||
+              error.code === "NETWORK_ERROR" ||
+              error.code === "INVALID_RESPONSE")
+          ) {
+            setServerStatus("error");
+            setServerError(error.message);
+            setSessionState({ kind: "signed_out" });
+            return;
+          }
+          setSessionState({ kind: "signed_out" });
+          runWarmUp(signal);
+        });
+    },
+    [runWarmUp],
+  );
 
   useEffect(() => {
     const controller = new AbortController();
     checkSession(controller.signal);
-    return () => controller.abort();
+    return () => {
+      controller.abort();
+      warmupAbortRef.current?.abort();
+    };
   }, [checkSession]);
 
   useEffect(() => {
@@ -199,6 +279,28 @@ export function App() {
     applyThemePreference(next);
   };
 
+  const openAuth = (mode: AuthMode): void => {
+    runViewTransition(() => {
+      setAuthMode(mode);
+      setUnauthView("auth");
+    }, "auth-heading");
+  };
+
+  const openLanding = (): void => {
+    runViewTransition(() => {
+      setUnauthView("landing");
+    }, "landing-heading");
+  };
+
+  const switchTab = (tab: ActiveTab): void => {
+    if (tab === activeTab) {
+      return;
+    }
+    runViewTransition(() => {
+      setActiveTab(tab);
+    }, TAB_HEADING_IDS[tab]);
+  };
+
   const handleSignOut = async (): Promise<void> => {
     setSigningOut(true);
     try {
@@ -214,7 +316,11 @@ export function App() {
       setBudgetsData(null);
       setTwoFactorOpen(false);
       setActiveTab("overview");
-      setSessionState({ kind: "signed_out" });
+      setAuthMode("login");
+      setUnauthView("landing");
+      runViewTransition(() => {
+        setSessionState({ kind: "signed_out" });
+      }, "landing-heading");
     }
   };
 
@@ -263,6 +369,16 @@ export function App() {
           </div>
 
           <div className="flex items-center gap-2">
+            {sessionState.kind === "signed_out" && unauthView === "landing" && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => openAuth("login")}
+              >
+                Sign in
+              </Button>
+            )}
+
             <details className="relative">
               <summary className="motion-crisp inline-flex min-h-11 cursor-pointer list-none items-center rounded-md border border-border bg-surface px-3 text-sm font-medium text-foreground hover:bg-muted">
                 Appearance
@@ -304,10 +420,10 @@ export function App() {
           </div>
         </header>
 
-        <main className="flex flex-1 flex-col py-8">
+        <main className="main-stage flex flex-1 flex-col py-8">
           {sessionState.kind === "loading" && (
             <div
-              className="mx-auto my-auto w-full max-w-md space-y-2 border-t border-b py-6"
+              className="mx-auto my-auto w-full max-w-md space-y-3 border-t border-b py-6"
               aria-live="polite"
             >
               <p className="text-sm font-medium text-foreground">
@@ -315,18 +431,56 @@ export function App() {
                   ? "Waking up server… this takes a few seconds on first load."
                   : "Checking your session…"}
               </p>
+              <div className="wake-rail" aria-hidden="true" />
               <p className="text-xs text-muted-foreground">
                 Render free-tier instances sleep after inactivity.
               </p>
+              {sessionState.isSlow && (
+                <div className="pt-1">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      setServerStatus("warming");
+                      setUnauthView("landing");
+                      runViewTransition(() => {
+                        setSessionState({ kind: "signed_out" });
+                      }, "landing-heading");
+                    }}
+                  >
+                    Browse overview while waking up
+                  </Button>
+                </div>
+              )}
             </div>
           )}
 
-          {sessionState.kind === "signed_out" && (
+          {sessionState.kind === "signed_out" && unauthView === "landing" && (
+            <LandingPage
+              serverStatus={serverStatus}
+              serverError={serverError}
+              onRetryServer={() => runWarmUp()}
+              onGetStarted={() => openAuth("register")}
+              onSignIn={() => openAuth("login")}
+            />
+          )}
+
+          {sessionState.kind === "signed_out" && unauthView === "auth" && (
             <div className="my-auto">
               <AuthScreen
+                initialMode={authMode}
+                serverStatus={serverStatus}
+                serverError={serverError}
+                onRetryServer={() => runWarmUp()}
+                onBackToLanding={openLanding}
                 onAuthenticated={(session) => {
+                  setServerStatus("ready");
+                  setServerError(null);
                   setBannerDismissed(isBannerDismissed(session.user.id));
-                  setSessionState({ kind: "signed_in", session });
+                  runViewTransition(() => {
+                    setSessionState({ kind: "signed_in", session });
+                  }, session.needsOnboarding ? "onboarding-heading" : "safe-to-spend-heading");
                 }}
               />
             </div>
@@ -367,8 +521,8 @@ export function App() {
                             variant="outline"
                             size="sm"
                             onClick={() => {
-                              setActiveTab("security");
                               setTwoFactorOpen(true);
+                              switchTab("security");
                             }}
                           >
                             Set up 2FA
@@ -407,7 +561,7 @@ export function App() {
                         key={tab.id}
                         type="button"
                         aria-current={active ? "page" : undefined}
-                        onClick={() => setActiveTab(tab.id)}
+                        onClick={() => switchTab(tab.id)}
                         className={
                           active
                             ? "motion-crisp min-h-11 border-b-2 border-primary pb-2 text-sm font-medium text-foreground"
@@ -436,8 +590,8 @@ export function App() {
                       allBills={recurringBills}
                       loading={ledgerLoading}
                       onRefresh={() => loadLedger(month, filterAccountId)}
-                      onGoToTransactions={() => setActiveTab("transactions")}
-                      onGoToAccounts={() => setActiveTab("accounts")}
+                      onGoToTransactions={() => switchTab("transactions")}
+                      onGoToAccounts={() => switchTab("accounts")}
                     />
                     <BudgetsSection
                       month={month}
@@ -446,7 +600,7 @@ export function App() {
                       budgetsData={budgetsData}
                       loading={ledgerLoading}
                       onRefresh={() => loadLedger(month, filterAccountId)}
-                      onGoToAccounts={() => setActiveTab("accounts")}
+                      onGoToAccounts={() => switchTab("accounts")}
                     />
                   </div>
                 )}
@@ -463,7 +617,7 @@ export function App() {
                     loading={ledgerLoading}
                     onMonthChange={setMonth}
                     onFilterAccountChange={setFilterAccountId}
-                    onGoToAccounts={() => setActiveTab("accounts")}
+                    onGoToAccounts={() => switchTab("accounts")}
                     onRefresh={() => loadLedger(month, filterAccountId)}
                   />
                 )}
@@ -481,7 +635,11 @@ export function App() {
                 {activeTab === "security" && (
                   <div className="space-y-6">
                     <div className="space-y-1">
-                      <h1 className="text-2xl font-semibold tracking-tight">
+                      <h1
+                        id="security-heading"
+                        tabIndex={-1}
+                        className="text-2xl font-semibold tracking-tight focus:outline-none"
+                      >
                         Security & preferences
                       </h1>
                       <p className="tabular-mono text-xs text-muted-foreground">
