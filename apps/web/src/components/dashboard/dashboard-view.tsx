@@ -106,7 +106,7 @@ function InteractiveCashflowChart({
         <div
           role="group"
           aria-label="Filter cashflow series"
-          className="inline-flex rounded-md border border-border-control bg-background p-0.5"
+          className="grid w-full grid-cols-3 gap-0.5 rounded-lg border border-border-control bg-background p-0.5 sm:inline-grid sm:w-auto"
         >
           {(
             [
@@ -124,8 +124,8 @@ function InteractiveCashflowChart({
                 onClick={() => setMetric(item.id)}
                 className={
                   isPressed
-                    ? "motion-crisp min-h-11 rounded-[5px] bg-primary px-3 text-xs font-medium text-primary-foreground"
-                    : "motion-crisp min-h-11 rounded-[5px] px-3 text-xs font-medium text-muted-foreground hover:text-foreground"
+                    ? "motion-crisp inline-flex min-h-11 items-center justify-center rounded-[6px] bg-primary px-3 text-xs font-medium whitespace-nowrap text-primary-foreground"
+                    : "motion-crisp inline-flex min-h-11 items-center justify-center rounded-[6px] px-3 text-xs font-medium whitespace-nowrap text-muted-foreground hover:text-foreground"
                 }
               >
                 {item.label}

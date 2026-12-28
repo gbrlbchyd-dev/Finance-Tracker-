@@ -423,9 +423,17 @@
 }
 
 .safe-bottom-bar {
+  padding-top: 0.25rem;
   padding-bottom: max(0.5rem, env(safe-area-inset-bottom, 0px));
   padding-left: max(0.5rem, env(safe-area-inset-left, 0px));
   padding-right: max(0.5rem, env(safe-area-inset-right, 0px));
+  box-shadow: 0 -6px 24px -12px rgba(20, 20, 19, 0.16);
+}
+
+@supports (color: light-dark(white, black)) {
+  .safe-bottom-bar {
+    box-shadow: 0 -6px 24px -12px light-dark(rgba(20, 20, 19, 0.16), rgba(0, 0, 0, 0.55));
+  }
 }
 
 /* Named CSS containers for panel-aware responsiveness */
