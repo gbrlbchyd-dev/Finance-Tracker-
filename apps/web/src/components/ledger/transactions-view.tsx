@@ -9,9 +9,13 @@ import {
   type NonTransferTransactionType,
   type Transaction,
 } from "@finance-tracker/shared";
-import { ArrowLeftRight, Pencil, Plus, Trash2 } from "lucide-react";
-import { useState, type FormEvent } from "react";
+import { Pencil, Plus, Search, Trash2, X } from "lucide-react";
+import { Fragment, useEffect, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
+import {
+  ICON_STROKE_WIDTH,
+  TRANSACTION_TYPE_ICONS,
+} from "@/components/ui/icons";
 import { Input } from "@/components/ui/input";
 import {
   ApiClientError,
@@ -23,9 +27,18 @@ import {
 import { getLocalDateIso } from "@/lib/date";
 
 type EntryMode = NonTransferTransactionType | "transfer";
+type TypeFilter = "all" | "expense" | "income" | "transfer" | "adjustment";
+
+const TYPE_FILTER_OPTIONS: ReadonlyArray<{ value: TypeFilter; label: string }> = [
+  { value: "all", label: "All" },
+  { value: "expense", label: "Expenses" },
+  { value: "income", label: "Income" },
+  { value: "transfer", label: "Transfers" },
+  { value: "adjustment", label: "Adjustments" },
+];
 
 const SELECT_CLASS =
-  "motion-crisp min-h-11 w-full rounded-md border border-border bg-surface px-3 py-2 text-base text-foreground";
+  "motion-crisp min-h-11 w-full rounded-md border border-border-control bg-surface px-3 py-2 text-base text-foreground";
 
 const getTodayIso = getLocalDateIso;
 
@@ -38,6 +51,7 @@ export interface TransactionsViewProps {
   transactions: Transaction[];
   summary: CashflowSummary;
   loading: boolean;
+  openFormTrigger?: number;
   onMonthChange: (month: string) => void;
   onFilterAccountChange: (accountId: string) => void;
   onGoToAccounts: () => void;
@@ -53,12 +67,15 @@ export function TransactionsView({
   transactions,
   summary,
   loading,
+  openFormTrigger,
   onMonthChange,
   onFilterAccountChange,
   onGoToAccounts,
   onRefresh,
 }: TransactionsViewProps) {
   const [showForm, setShowForm] = useState(false);
+  const [typeFilter, setTypeFilter] = useState<TypeFilter>("all");
+  const [searchQuery, setSearchQuery] = useState("");
   const [mode, setMode] = useState<EntryMode>("expense");
   const [accountId, setAccountId] = useState(accounts[0]?.id ?? "");
   const [toAccountId, setToAccountId] = useState(accounts[1]?.id ?? "");
@@ -77,12 +94,62 @@ export function TransactionsView({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  useEffect(() => {
+    if (openFormTrigger && openFormTrigger > 0) {
+      setShowForm(true);
+    }
+  }, [openFormTrigger]);
+
   const selectedAccount =
     accounts.find((a) => a.id === (accountId || accounts[0]?.id)) ?? accounts[0];
   const entryCurrency = selectedAccount?.currency ?? defaultCurrency;
   const availableCategories = categories.filter((c) =>
     mode === "income" || mode === "expense" ? c.kind === mode : false,
   );
+
+  const normalizedQuery = searchQuery.trim().toLowerCase();
+  const isFiltered = typeFilter !== "all" || normalizedQuery.length > 0;
+  const filteredTransactions = transactions.filter((tx) => {
+    if (typeFilter === "transfer") {
+      if (tx.type !== "transfer_in" && tx.type !== "transfer_out") return false;
+    } else if (typeFilter !== "all" && tx.type !== typeFilter) {
+      return false;
+    }
+    if (normalizedQuery.length > 0) {
+      const haystack = `${tx.note ?? ""} ${tx.categoryName ?? ""} ${tx.accountName}`.toLowerCase();
+      if (!haystack.includes(normalizedQuery)) return false;
+    }
+    return true;
+  });
+
+  const summaryCurrency =
+    (filterAccountId
+      ? accounts.find((a) => a.id === filterAccountId)?.currency
+      : undefined) ?? defaultCurrency;
+  const displayedSummary: CashflowSummary = isFiltered
+    ? filteredTransactions.reduce<CashflowSummary>(
+        (acc, tx) => {
+          if (tx.accountCurrency !== summaryCurrency) return acc;
+          if (tx.type === "income") {
+            acc.incomeMinor += tx.amountMinor;
+            acc.netCashflowMinor += tx.amountMinor;
+          } else if (tx.type === "expense") {
+            acc.expenseMinor += tx.amountMinor;
+            acc.netCashflowMinor -= tx.amountMinor;
+          } else if (tx.type === "adjustment") {
+            acc.adjustmentMinor += tx.amountMinor;
+            acc.netCashflowMinor += tx.amountMinor;
+          }
+          return acc;
+        },
+        {
+          incomeMinor: 0,
+          expenseMinor: 0,
+          adjustmentMinor: 0,
+          netCashflowMinor: 0,
+        },
+      )
+    : summary;
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault();
@@ -307,67 +374,143 @@ export function TransactionsView({
         </Button>
       </div>
 
-      <div className="grid grid-cols-1 gap-3 border-t border-b border-border py-4 sm:grid-cols-2">
-        <div className="space-y-1">
-          <label htmlFor="tx-filter-month" className="block text-xs text-muted-foreground">
-            Month
-          </label>
-          <Input
-            id="tx-filter-month"
-            type="month"
-            value={month}
-            onChange={(e) => onMonthChange(e.target.value)}
-            className="tabular-mono"
-          />
+      <div className="space-y-4 rounded-lg border border-border bg-surface p-4 sm:p-5">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <div className="space-y-1">
+            <label htmlFor="tx-filter-month" className="block text-xs text-muted-foreground">
+              Month
+            </label>
+            <Input
+              id="tx-filter-month"
+              type="month"
+              value={month}
+              onChange={(e) => onMonthChange(e.target.value)}
+              className="tabular-mono"
+            />
+          </div>
+          <div className="space-y-1">
+            <label htmlFor="tx-filter-account" className="block text-xs text-muted-foreground">
+              Account
+            </label>
+            <select
+              id="tx-filter-account"
+              value={filterAccountId}
+              onChange={(e) => onFilterAccountChange(e.target.value)}
+              className={SELECT_CLASS}
+            >
+              <option value="">All accounts</option>
+              {accounts.map((acc) => (
+                <option key={acc.id} value={acc.id}>
+                  {acc.name} ({acc.currency})
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="space-y-1">
+            <label htmlFor="tx-search" className="block text-xs text-muted-foreground">
+              Search
+            </label>
+            <div className="relative">
+              <Search
+                className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-muted-foreground"
+                strokeWidth={ICON_STROKE_WIDTH}
+                aria-hidden="true"
+              />
+              <Input
+                id="tx-search"
+                type="search"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Note, category, or wallet…"
+                className="pl-9 pr-10"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  aria-label="Clear search"
+                  onClick={() => setSearchQuery("")}
+                  className="motion-crisp absolute top-1/2 right-0 inline-flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground hover:text-foreground"
+                >
+                  <X className="h-4 w-4" strokeWidth={ICON_STROKE_WIDTH} aria-hidden="true" />
+                </button>
+              )}
+            </div>
+          </div>
         </div>
-        <div className="space-y-1">
-          <label htmlFor="tx-filter-account" className="block text-xs text-muted-foreground">
-            Account
-          </label>
-          <select
-            id="tx-filter-account"
-            value={filterAccountId}
-            onChange={(e) => onFilterAccountChange(e.target.value)}
-            className={SELECT_CLASS}
-          >
-            <option value="">All accounts</option>
-            {accounts.map((acc) => (
-              <option key={acc.id} value={acc.id}>
-                {acc.name} ({acc.currency})
-              </option>
-            ))}
-          </select>
-        </div>
-      </div>
 
-      {(() => {
-        const summaryCurrency =
-          (filterAccountId
-            ? accounts.find((a) => a.id === filterAccountId)?.currency
-            : undefined) ?? defaultCurrency;
-        return (
-          <dl className="grid grid-cols-3 gap-4 border-b border-border pb-4">
-            <div>
-              <dt className="text-xs text-muted-foreground">Income</dt>
-              <dd className="tabular-mono mt-0.5 text-sm font-semibold text-foreground sm:text-base">
-                {formatMinor(summary.incomeMinor, summaryCurrency)}
-              </dd>
-            </div>
-            <div>
-              <dt className="text-xs text-muted-foreground">Expenses</dt>
-              <dd className="tabular-mono mt-0.5 text-sm font-semibold text-foreground sm:text-base">
-                {formatMinor(summary.expenseMinor, summaryCurrency)}
-              </dd>
-            </div>
-            <div>
-              <dt className="text-xs text-muted-foreground">Net</dt>
-              <dd className="tabular-mono mt-0.5 text-sm font-semibold text-foreground sm:text-base">
-                {formatMinor(summary.netCashflowMinor, summaryCurrency)}
-              </dd>
-            </div>
-          </dl>
-        );
-      })()}
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-3">
+          <div
+            role="group"
+            aria-label="Filter transactions by type"
+            className="flex flex-wrap gap-1.5"
+          >
+            {TYPE_FILTER_OPTIONS.map((option) => {
+              const active = typeFilter === option.value;
+              return (
+                <button
+                  key={option.value}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => setTypeFilter(option.value)}
+                  className={
+                    active
+                      ? "motion-crisp min-h-11 rounded-md border border-primary bg-primary px-3 text-xs font-medium text-primary-foreground"
+                      : "motion-crisp min-h-11 rounded-md border border-border-control bg-background px-3 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground"
+                  }
+                >
+                  {option.label}
+                </button>
+              );
+            })}
+          </div>
+
+          {isFiltered && (
+            <button
+              type="button"
+              onClick={() => {
+                setTypeFilter("all");
+                setSearchQuery("");
+              }}
+              className="motion-crisp min-h-11 px-2 text-xs font-medium text-primary-text underline-offset-4 hover:underline"
+            >
+              Reset filters ({filteredTransactions.length} of {transactions.length})
+            </button>
+          )}
+        </div>
+
+        <dl className="grid grid-cols-3 gap-4 border-t border-border pt-3">
+          <div>
+            <dt className="text-xs text-muted-foreground">
+              {isFiltered ? "Filtered income" : "Income"}
+            </dt>
+            <dd className="tabular-mono mt-0.5 text-sm font-semibold text-primary-text sm:text-base">
+              {formatMinor(displayedSummary.incomeMinor, summaryCurrency)}
+            </dd>
+          </div>
+          <div>
+            <dt className="text-xs text-muted-foreground">
+              {isFiltered ? "Filtered expenses" : "Expenses"}
+            </dt>
+            <dd className="tabular-mono mt-0.5 text-sm font-semibold text-foreground sm:text-base">
+              {formatMinor(displayedSummary.expenseMinor, summaryCurrency)}
+            </dd>
+          </div>
+          <div>
+            <dt className="text-xs text-muted-foreground">
+              {isFiltered ? "Filtered net" : "Net"}
+            </dt>
+            <dd
+              className={`tabular-mono mt-0.5 text-sm font-semibold sm:text-base ${
+                displayedSummary.netCashflowMinor < 0
+                  ? "text-destructive"
+                  : "text-foreground"
+              }`}
+            >
+              {formatMinor(displayedSummary.netCashflowMinor, summaryCurrency)}
+            </dd>
+          </div>
+        </dl>
+      </div>
 
       {error && (
         <p role="alert" className="border-l-2 border-destructive pl-3 text-sm text-destructive">
@@ -523,7 +666,7 @@ export function TransactionsView({
       {loading && transactions.length === 0 ? (
         <p className="py-6 text-sm text-muted-foreground">Loading ledger…</p>
       ) : transactions.length === 0 ? (
-        <div className="border-t border-b border-border py-8 text-center space-y-3">
+        <div className="space-y-3 rounded-lg border border-border bg-surface py-10 text-center">
           <p className="text-sm font-medium text-foreground">
             No transactions for {month}.
           </p>
@@ -534,274 +677,352 @@ export function TransactionsView({
             Add transaction
           </Button>
         </div>
+      ) : filteredTransactions.length === 0 ? (
+        <div className="space-y-3 rounded-lg border border-border bg-surface py-10 text-center">
+          <p className="text-sm font-medium text-foreground">
+            No matching transactions.
+          </p>
+          <p className="text-sm text-muted-foreground">
+            Try clearing your search or choosing another entry type.
+          </p>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              setTypeFilter("all");
+              setSearchQuery("");
+            }}
+          >
+            Reset filters
+          </Button>
+        </div>
       ) : (
-        <ul className="divide-y divide-border border-t border-b border-border">
-          {transactions.map((tx) => {
-            const isTransfer = tx.type === "transfer_in" || tx.type === "transfer_out";
-            const signedAmount =
-              tx.type === "expense" || tx.type === "transfer_out"
-                ? -tx.amountMinor
-                : tx.amountMinor;
-            const isConfirming = confirmDeleteId === tx.id;
-            const isEditing = editingTxId === tx.id;
-            const editCategories = categories.filter((c) =>
-              editType === "income" || editType === "expense"
-                ? c.kind === editType
-                : false,
-            );
-            const editTargetCurrency = isTransfer
-              ? tx.accountCurrency
-              : accounts.find((a) => a.id === editAccountId)?.currency ??
-                tx.accountCurrency;
+        <div
+          tabIndex={0}
+          role="region"
+          aria-label="Transaction history"
+          className="ledger-table-container overflow-x-auto rounded-lg border border-border bg-surface"
+        >
+          <table className="ledger-table w-full border-collapse text-left text-sm">
+            <thead>
+              <tr className="border-b border-border bg-muted/40 text-xs font-medium text-muted-foreground">
+                <th scope="col" className="px-4 py-3">Date</th>
+                <th scope="col" className="px-4 py-3">Entry</th>
+                <th scope="col" className="px-4 py-3">Account</th>
+                <th scope="col" className="px-4 py-3 text-right">Amount</th>
+                <th scope="col" className="px-4 py-3 text-right">Actions</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-border">
+              {filteredTransactions.map((tx) => {
+                const EntryIcon = TRANSACTION_TYPE_ICONS[tx.type];
+                const isTransfer =
+                  tx.type === "transfer_in" || tx.type === "transfer_out";
+                const signedAmount =
+                  tx.type === "expense" || tx.type === "transfer_out"
+                    ? -tx.amountMinor
+                    : tx.amountMinor;
+                const isConfirming = confirmDeleteId === tx.id;
+                const isEditing = editingTxId === tx.id;
+                const editCategories = categories.filter((c) =>
+                  editType === "income" || editType === "expense"
+                    ? c.kind === editType
+                    : false,
+                );
+                const editTargetCurrency = isTransfer
+                  ? tx.accountCurrency
+                  : accounts.find((a) => a.id === editAccountId)?.currency ??
+                    tx.accountCurrency;
+                const entryLabel =
+                  tx.note ||
+                  (tx.type === "transfer_out"
+                    ? "Transfer out"
+                    : tx.type === "transfer_in"
+                      ? "Transfer in"
+                      : tx.categoryName || tx.type);
 
-            return (
-              <li key={tx.id} className="py-3.5 space-y-2">
-                <div className="flex items-start justify-between gap-4">
-                  <div className="min-w-0">
-                    <p className="flex items-center gap-1.5 text-sm font-medium text-foreground">
-                      {isTransfer && (
-                        <ArrowLeftRight
-                          className="h-3.5 w-3.5 shrink-0 text-muted-foreground"
-                          aria-hidden="true"
-                        />
-                      )}
-                      <span className="truncate">
-                        {tx.note ||
-                          (tx.type === "transfer_out"
-                            ? "Transfer out"
-                            : tx.type === "transfer_in"
-                              ? "Transfer in"
-                              : tx.categoryName || tx.type)}
-                      </span>
-                    </p>
-                    <p className="tabular-mono mt-0.5 text-xs text-muted-foreground">
-                      {tx.occurredOn} · {tx.accountName}
-                      {tx.categoryName ? ` · ${tx.categoryName}` : ""}
-                      {isTransfer ? " · transfer" : ""}
-                    </p>
-                  </div>
-                  <p className="tabular-mono shrink-0 text-sm font-semibold text-foreground">
-                    {signedAmount > 0 ? "+" : ""}
-                    {formatMinor(signedAmount, tx.accountCurrency)}
-                  </p>
-                </div>
+                return (
+                  <Fragment key={tx.id}>
+                    <tr className="motion-crisp hover:bg-muted/30">
+                      <td
+                        data-label="Date"
+                        className="tabular-mono whitespace-nowrap px-4 py-3 text-xs text-muted-foreground"
+                      >
+                        {tx.occurredOn}
+                      </td>
+                      <td data-label="Entry" className="px-4 py-3">
+                        <div className="flex min-w-0 items-center gap-2">
+                          <EntryIcon
+                            className="h-4 w-4 shrink-0 text-muted-foreground"
+                            strokeWidth={ICON_STROKE_WIDTH}
+                            aria-hidden="true"
+                          />
+                          <div className="min-w-0">
+                            <p className="truncate font-medium text-foreground">
+                              {entryLabel}
+                            </p>
+                            {(tx.categoryName || isTransfer) && (
+                              <p className="text-xs text-muted-foreground">
+                                {isTransfer ? "Paired transfer" : tx.categoryName}
+                              </p>
+                            )}
+                          </div>
+                        </div>
+                      </td>
+                      <td
+                        data-label="Account"
+                        className="whitespace-nowrap px-4 py-3 text-xs text-muted-foreground"
+                      >
+                        {tx.accountName}
+                      </td>
+                      <td
+                        data-label="Amount"
+                        className={`tabular-mono whitespace-nowrap px-4 py-3 text-right font-semibold ${
+                          tx.type === "income"
+                            ? "text-primary-text"
+                            : isTransfer
+                              ? "text-muted-foreground"
+                              : "text-foreground"
+                        }`}
+                      >
+                        {signedAmount > 0 ? "+" : ""}
+                        {formatMinor(signedAmount, tx.accountCurrency)}
+                      </td>
+                      <td data-label="Actions" className="whitespace-nowrap px-4 py-1.5 text-right">
+                        <div className="inline-flex items-center justify-end gap-1">
+                          <button
+                            type="button"
+                            onClick={() => openEditTx(tx)}
+                            disabled={busy}
+                            aria-label={`Edit ${entryLabel}`}
+                            className="motion-crisp inline-flex min-h-11 items-center gap-1 rounded-md px-2 text-xs text-muted-foreground hover:bg-muted hover:text-foreground"
+                          >
+                            <Pencil className="h-3.5 w-3.5" strokeWidth={ICON_STROKE_WIDTH} aria-hidden="true" />
+                            <span>Edit</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingTxId(null);
+                              setConfirmDeleteId(tx.id);
+                            }}
+                            disabled={busy}
+                            aria-label={`Delete ${entryLabel}`}
+                            className="motion-crisp inline-flex min-h-11 items-center gap-1 rounded-md px-2 text-xs text-muted-foreground hover:bg-muted hover:text-destructive"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" strokeWidth={ICON_STROKE_WIDTH} aria-hidden="true" />
+                            <span>Delete</span>
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
 
-                {!isConfirming && !isEditing ? (
-                  <div className="flex flex-wrap items-center gap-4">
-                    <button
-                      type="button"
-                      onClick={() => openEditTx(tx)}
-                      disabled={busy}
-                      className="inline-flex min-h-11 items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
-                    >
-                      <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
-                      Edit
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setEditingTxId(null);
-                        setConfirmDeleteId(tx.id);
-                      }}
-                      disabled={busy}
-                      className="inline-flex min-h-11 items-center gap-1 text-xs text-muted-foreground hover:text-destructive"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                      Delete
-                    </button>
-                  </div>
-                ) : isEditing ? (
-                  <div className="space-y-3 border-l-2 border-primary bg-surface p-3">
-                    {isTransfer && (
-                      <p className="text-xs text-muted-foreground">
-                        Updating amount, date, or note updates both sides of this paired transfer.
-                      </p>
+                    {isEditing && (
+                      <tr className="ledger-row-expand bg-background">
+                        <td colSpan={5} className="p-4">
+                          <div className="space-y-3 border-l-2 border-primary bg-surface p-4">
+                            {isTransfer && (
+                              <p className="text-xs text-muted-foreground">
+                                Updating amount, date, or note updates both sides of this paired transfer.
+                              </p>
+                            )}
+                            <div className="grid gap-3 sm:grid-cols-2">
+                              {!isTransfer && (
+                                <>
+                                  <div className="space-y-1">
+                                    <label
+                                      htmlFor={`edit-tx-type-${tx.id}`}
+                                      className="block text-xs font-medium text-foreground"
+                                    >
+                                      Type
+                                    </label>
+                                    <select
+                                      id={`edit-tx-type-${tx.id}`}
+                                      value={editType}
+                                      onChange={(e) => {
+                                        setEditType(
+                                          e.target.value as NonTransferTransactionType,
+                                        );
+                                        setEditCategoryId("");
+                                      }}
+                                      className={SELECT_CLASS}
+                                    >
+                                      <option value="expense">Expense</option>
+                                      <option value="income">Income</option>
+                                      <option value="adjustment">Adjustment</option>
+                                    </select>
+                                  </div>
+                                  <div className="space-y-1">
+                                    <label
+                                      htmlFor={`edit-tx-account-${tx.id}`}
+                                      className="block text-xs font-medium text-foreground"
+                                    >
+                                      Account
+                                    </label>
+                                    <select
+                                      id={`edit-tx-account-${tx.id}`}
+                                      value={editAccountId}
+                                      onChange={(e) => setEditAccountId(e.target.value)}
+                                      className={SELECT_CLASS}
+                                    >
+                                      {accounts.map((acc) => (
+                                        <option key={acc.id} value={acc.id}>
+                                          {acc.name} ({acc.currency})
+                                        </option>
+                                      ))}
+                                    </select>
+                                  </div>
+                                </>
+                              )}
+
+                              <div className="space-y-1">
+                                <label
+                                  htmlFor={`edit-tx-amount-${tx.id}`}
+                                  className="block text-xs font-medium text-foreground"
+                                >
+                                  Amount ({editTargetCurrency})
+                                </label>
+                                <Input
+                                  id={`edit-tx-amount-${tx.id}`}
+                                  type="text"
+                                  inputMode={
+                                    !isTransfer && editType === "adjustment"
+                                      ? "text"
+                                      : "decimal"
+                                  }
+                                  className="tabular-mono"
+                                  value={editAmount}
+                                  onChange={(e) => setEditAmount(e.target.value)}
+                                />
+                              </div>
+
+                              <div className="space-y-1">
+                                <label
+                                  htmlFor={`edit-tx-date-${tx.id}`}
+                                  className="block text-xs font-medium text-foreground"
+                                >
+                                  Date
+                                </label>
+                                <Input
+                                  id={`edit-tx-date-${tx.id}`}
+                                  type="date"
+                                  className="tabular-mono"
+                                  value={editOccurredOn}
+                                  onChange={(e) => setEditOccurredOn(e.target.value)}
+                                />
+                              </div>
+
+                              {!isTransfer &&
+                                (editType === "income" || editType === "expense") && (
+                                  <div className="space-y-1">
+                                    <label
+                                      htmlFor={`edit-tx-category-${tx.id}`}
+                                      className="block text-xs font-medium text-foreground"
+                                    >
+                                      Category
+                                    </label>
+                                    <select
+                                      id={`edit-tx-category-${tx.id}`}
+                                      value={editCategoryId}
+                                      onChange={(e) => setEditCategoryId(e.target.value)}
+                                      className={SELECT_CLASS}
+                                    >
+                                      <option value="">Uncategorized</option>
+                                      {editCategories.map((cat) => (
+                                        <option key={cat.id} value={cat.id}>
+                                          {cat.name}
+                                        </option>
+                                      ))}
+                                    </select>
+                                  </div>
+                                )}
+
+                              <div
+                                className={
+                                  !isTransfer &&
+                                  (editType === "income" || editType === "expense")
+                                    ? "space-y-1"
+                                    : "space-y-1 sm:col-span-2"
+                                }
+                              >
+                                <label
+                                  htmlFor={`edit-tx-note-${tx.id}`}
+                                  className="block text-xs font-medium text-foreground"
+                                >
+                                  Note
+                                </label>
+                                <Input
+                                  id={`edit-tx-note-${tx.id}`}
+                                  type="text"
+                                  maxLength={500}
+                                  value={editNote}
+                                  onChange={(e) => setEditNote(e.target.value)}
+                                />
+                              </div>
+                            </div>
+
+                            <div className="flex flex-wrap justify-end gap-2">
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                disabled={busy}
+                                onClick={() => setEditingTxId(null)}
+                              >
+                                Cancel
+                              </Button>
+                              <Button
+                                type="button"
+                                size="sm"
+                                disabled={busy}
+                                onClick={() => void handleSaveEdit(tx)}
+                              >
+                                {busy ? "Saving…" : "Save changes"}
+                              </Button>
+                            </div>
+                          </div>
+                        </td>
+                      </tr>
                     )}
-                    <div className="grid gap-3 sm:grid-cols-2">
-                      {!isTransfer && (
-                        <>
-                          <div className="space-y-1">
-                            <label
-                              htmlFor={`edit-tx-type-${tx.id}`}
-                              className="block text-xs font-medium text-foreground"
-                            >
-                              Type
-                            </label>
-                            <select
-                              id={`edit-tx-type-${tx.id}`}
-                              value={editType}
-                              onChange={(e) => {
-                                setEditType(
-                                  e.target.value as NonTransferTransactionType,
-                                );
-                                setEditCategoryId("");
-                              }}
-                              className={SELECT_CLASS}
-                            >
-                              <option value="expense">Expense</option>
-                              <option value="income">Income</option>
-                              <option value="adjustment">Adjustment</option>
-                            </select>
+
+                    {isConfirming && (
+                      <tr className="ledger-row-expand bg-destructive-wash">
+                        <td colSpan={5} className="p-4">
+                          <div className="flex flex-wrap items-center justify-between gap-3">
+                            <span className="text-xs font-medium text-destructive">
+                              {isTransfer
+                                ? "Removes both sides of this paired transfer."
+                                : "Remove this ledger entry?"}
+                            </span>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                onClick={() => void handleDelete(tx.id)}
+                                disabled={busy}
+                                className="border-destructive text-destructive"
+                              >
+                                Confirm delete
+                              </Button>
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                onClick={() => setConfirmDeleteId(null)}
+                                disabled={busy}
+                              >
+                                Cancel
+                              </Button>
+                            </div>
                           </div>
-                          <div className="space-y-1">
-                            <label
-                              htmlFor={`edit-tx-account-${tx.id}`}
-                              className="block text-xs font-medium text-foreground"
-                            >
-                              Account
-                            </label>
-                            <select
-                              id={`edit-tx-account-${tx.id}`}
-                              value={editAccountId}
-                              onChange={(e) => setEditAccountId(e.target.value)}
-                              className={SELECT_CLASS}
-                            >
-                              {accounts.map((acc) => (
-                                <option key={acc.id} value={acc.id}>
-                                  {acc.name} ({acc.currency})
-                                </option>
-                              ))}
-                            </select>
-                          </div>
-                        </>
-                      )}
-
-                      <div className="space-y-1">
-                        <label
-                          htmlFor={`edit-tx-amount-${tx.id}`}
-                          className="block text-xs font-medium text-foreground"
-                        >
-                          Amount ({editTargetCurrency})
-                        </label>
-                        <Input
-                          id={`edit-tx-amount-${tx.id}`}
-                          type="text"
-                          inputMode={
-                            !isTransfer && editType === "adjustment"
-                              ? "text"
-                              : "decimal"
-                          }
-                          className="tabular-mono"
-                          value={editAmount}
-                          onChange={(e) => setEditAmount(e.target.value)}
-                        />
-                      </div>
-
-                      <div className="space-y-1">
-                        <label
-                          htmlFor={`edit-tx-date-${tx.id}`}
-                          className="block text-xs font-medium text-foreground"
-                        >
-                          Date
-                        </label>
-                        <Input
-                          id={`edit-tx-date-${tx.id}`}
-                          type="date"
-                          className="tabular-mono"
-                          value={editOccurredOn}
-                          onChange={(e) => setEditOccurredOn(e.target.value)}
-                        />
-                      </div>
-
-                      {!isTransfer &&
-                        (editType === "income" || editType === "expense") && (
-                          <div className="space-y-1">
-                            <label
-                              htmlFor={`edit-tx-category-${tx.id}`}
-                              className="block text-xs font-medium text-foreground"
-                            >
-                              Category
-                            </label>
-                            <select
-                              id={`edit-tx-category-${tx.id}`}
-                              value={editCategoryId}
-                              onChange={(e) => setEditCategoryId(e.target.value)}
-                              className={SELECT_CLASS}
-                            >
-                              <option value="">Uncategorized</option>
-                              {editCategories.map((cat) => (
-                                <option key={cat.id} value={cat.id}>
-                                  {cat.name}
-                                </option>
-                              ))}
-                            </select>
-                          </div>
-                        )}
-
-                      <div
-                        className={
-                          !isTransfer &&
-                          (editType === "income" || editType === "expense")
-                            ? "space-y-1"
-                            : "space-y-1 sm:col-span-2"
-                        }
-                      >
-                        <label
-                          htmlFor={`edit-tx-note-${tx.id}`}
-                          className="block text-xs font-medium text-foreground"
-                        >
-                          Note
-                        </label>
-                        <Input
-                          id={`edit-tx-note-${tx.id}`}
-                          type="text"
-                          maxLength={500}
-                          value={editNote}
-                          onChange={(e) => setEditNote(e.target.value)}
-                        />
-                      </div>
-                    </div>
-
-                    <div className="flex flex-wrap justify-end gap-2">
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        disabled={busy}
-                        onClick={() => setEditingTxId(null)}
-                      >
-                        Cancel
-                      </Button>
-                      <Button
-                        type="button"
-                        size="sm"
-                        disabled={busy}
-                        onClick={() => void handleSaveEdit(tx)}
-                      >
-                        {busy ? "Saving…" : "Save changes"}
-                      </Button>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-xs text-destructive">
-                      {isTransfer
-                        ? "Removes both sides of this transfer."
-                        : "Remove this entry?"}
-                    </span>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => void handleDelete(tx.id)}
-                      disabled={busy}
-                      className="border-destructive text-destructive"
-                    >
-                      Confirm delete
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => setConfirmDeleteId(null)}
-                      disabled={busy}
-                    >
-                      Cancel
-                    </Button>
-                  </div>
-                )}
-              </li>
-            );
-          })}
-        </ul>
+                        </td>
+                      </tr>
+                    )}
+                  </Fragment>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
       )}
     </div>
   );

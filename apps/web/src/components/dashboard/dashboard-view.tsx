@@ -1,13 +1,23 @@
 import {
   formatMinor,
+  type BudgetsListResponse,
   type DashboardSummaryResponse,
   type MonthlyCashflowPoint,
   type RecurringBill,
+  type Transaction,
 } from "@finance-tracker/shared";
 import { ArrowRight, Plus } from "lucide-react";
+import { useState, type KeyboardEvent } from "react";
 import { Button } from "@/components/ui/button";
-import { ACCOUNT_TYPE_ICONS, ICON_STROKE_WIDTH } from "@/components/ui/icons";
+import { HatchedLimitBar, PaydayMarginGauge } from "@/components/ui/data-viz";
+import {
+  ACCOUNT_TYPE_ICONS,
+  ICON_STROKE_WIDTH,
+  TRANSACTION_TYPE_ICONS,
+} from "@/components/ui/icons";
 import { RecurringBillsSection } from "./recurring-bills-section";
+
+type ChartMetricFilter = "all" | "income" | "expense";
 
 function formatShortMonth(isoMonth: string): string {
   const [yearNum, monthNum] = isoMonth.split("-").map(Number);
@@ -38,18 +48,28 @@ function formatPaydayLabel(
   return `${daysUntilPayday} days until payday (${payCycleNextDate})`;
 }
 
-function CashflowChart({
+function InteractiveCashflowChart({
   history,
   currency,
 }: {
   history: MonthlyCashflowPoint[];
   currency: string;
 }) {
-  const maxVal = history.reduce(
-    (max, point) => Math.max(max, point.incomeMinor, point.expenseMinor),
-    0,
-  );
-  const current = history[history.length - 1];
+  const [metric, setMetric] = useState<ChartMetricFilter>("all");
+  const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
+
+  const defaultIndex = Math.max(0, history.length - 1);
+  const activeIndex =
+    selectedIndex !== null && selectedIndex < history.length
+      ? selectedIndex
+      : defaultIndex;
+  const activePoint = history[activeIndex];
+
+  const maxVal = history.reduce((max, point) => {
+    const inc = metric === "expense" ? 0 : point.incomeMinor;
+    const exp = metric === "income" ? 0 : point.expenseMinor;
+    return Math.max(max, inc, exp);
+  }, 0);
 
   const chartSummaryText =
     maxVal === 0
@@ -61,39 +81,56 @@ function CashflowChart({
           )
           .join("; ");
 
+  const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
+    if (event.key === "Escape") {
+      setSelectedIndex(null);
+    }
+  };
+
   return (
-    <section
-      aria-labelledby="cashflow-chart-heading"
-      className="space-y-4 border-t border-border pt-6"
-    >
-      <div className="flex flex-wrap items-end justify-between gap-2">
-        <div className="space-y-1">
+    <div className="space-y-4 border-t border-border pt-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="space-y-0.5">
           <h2
             id="cashflow-chart-heading"
-            className="text-lg font-semibold tracking-tight text-foreground"
+            className="text-base font-semibold tracking-tight text-foreground"
           >
             Cashflow ({currency})
           </h2>
           <p className="text-xs text-muted-foreground">
-            Last 6 months · Paired transfers excluded
+            Last 6 months · Select or focus a month to inspect · Transfers excluded
           </p>
         </div>
 
-        <div className="flex items-center gap-4 text-xs text-muted-foreground">
-          <span className="inline-flex items-center gap-1.5">
-            <span
-              className="inline-block h-2.5 w-2.5 rounded-[2px] bg-primary"
-              aria-hidden="true"
-            />
-            Income
-          </span>
-          <span className="inline-flex items-center gap-1.5">
-            <span
-              className="inline-block h-2.5 w-2.5 rounded-[2px] bg-warning"
-              aria-hidden="true"
-            />
-            Expenses
-          </span>
+        <div
+          role="group"
+          aria-label="Filter cashflow series"
+          className="inline-flex rounded-md border border-border-control bg-background p-0.5"
+        >
+          {(
+            [
+              { id: "all", label: "All" },
+              { id: "income", label: "Income" },
+              { id: "expense", label: "Expenses" },
+            ] as const
+          ).map((item) => {
+            const isPressed = metric === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                aria-pressed={isPressed}
+                onClick={() => setMetric(item.id)}
+                className={
+                  isPressed
+                    ? "motion-crisp min-h-11 rounded-[5px] bg-primary px-3 text-xs font-medium text-primary-foreground"
+                    : "motion-crisp min-h-11 rounded-[5px] px-3 text-xs font-medium text-muted-foreground hover:text-foreground"
+                }
+              >
+                {item.label}
+              </button>
+            );
+          })}
         </div>
       </div>
 
@@ -104,107 +141,161 @@ function CashflowChart({
       ) : (
         <div className="space-y-4">
           <div
-            role="img"
+            role="group"
             aria-label={chartSummaryText}
-            className="grid grid-cols-6 items-end gap-3 border-b border-border pt-2 pb-2"
+            onKeyDown={handleKeyDown}
+            className="grid grid-cols-6 items-end gap-2 border-b border-border pt-2 pb-2"
           >
             {history.map((point, index) => {
+              const showIncome = metric !== "expense";
+              const showExpense = metric !== "income";
               const incomePct =
-                point.incomeMinor > 0
-                  ? Math.max(4, Math.round((point.incomeMinor / maxVal) * 100))
+                showIncome && point.incomeMinor > 0
+                  ? Math.max(6, Math.round((point.incomeMinor / maxVal) * 100))
                   : 0;
               const expensePct =
-                point.expenseMinor > 0
-                  ? Math.max(4, Math.round((point.expenseMinor / maxVal) * 100))
+                showExpense && point.expenseMinor > 0
+                  ? Math.max(6, Math.round((point.expenseMinor / maxVal) * 100))
                   : 0;
-              const isCurrent = current?.month === point.month;
+              const isSelected = index === activeIndex;
               const delayMs = `${index * 25}ms`;
 
               return (
-                <div
+                <button
                   key={point.month}
-                  className="flex flex-col items-center gap-2"
+                  type="button"
+                  aria-pressed={isSelected}
+                  onClick={() => setSelectedIndex(index)}
+                  onMouseEnter={() => setSelectedIndex(index)}
+                  className={`motion-crisp flex min-h-11 flex-col items-center justify-end gap-2 rounded-md px-1 pt-2 pb-1 ${
+                    isSelected ? "bg-muted/75" : "hover:bg-muted/40"
+                  }`}
                 >
-                  <div className="flex h-28 w-full max-w-12 items-end justify-center gap-1">
-                    <div
-                      className="motion-crisp bar-rise w-1/2 rounded-t-[2px] bg-primary"
-                      style={{ height: `${incomePct}%`, animationDelay: delayMs }}
-                      title={`${point.month} income: ${formatMinor(point.incomeMinor, currency)}`}
-                    />
-                    <div
-                      className="motion-crisp bar-rise w-1/2 rounded-t-[2px] bg-warning"
-                      style={{ height: `${expensePct}%`, animationDelay: delayMs }}
-                      title={`${point.month} expenses: ${formatMinor(point.expenseMinor, currency)}`}
-                    />
-                  </div>
                   <span
-                    className={
-                      isCurrent
-                        ? "tabular-mono text-xs font-semibold text-foreground"
-                        : "tabular-mono text-xs text-muted-foreground"
-                    }
+                    aria-hidden="true"
+                    className="flex h-32 w-full max-w-12 items-end justify-center gap-1"
+                  >
+                    {showIncome && (
+                      <span
+                        className={`motion-crisp bar-rise rounded-t-[3px] ${
+                          showExpense ? "w-1/2" : "w-3/4"
+                        } ${isSelected ? "bar-hatched-primary" : "bg-primary/45"}`}
+                        style={{ height: `${incomePct}%`, animationDelay: delayMs }}
+                      />
+                    )}
+                    {showExpense && (
+                      <span
+                        className={`motion-crisp bar-rise rounded-t-[3px] ${
+                          showIncome ? "w-1/2" : "w-3/4"
+                        } ${isSelected ? "bar-hatched-warning" : "bg-warning/45"}`}
+                        style={{ height: `${expensePct}%`, animationDelay: delayMs }}
+                      />
+                    )}
+                  </span>
+                  <span
+                    className={`tabular-mono text-xs ${
+                      isSelected
+                        ? "font-semibold text-foreground"
+                        : "text-muted-foreground"
+                    }`}
                   >
                     {formatShortMonth(point.month)}
                   </span>
-                </div>
+                </button>
               );
             })}
           </div>
 
-          {current && (
-            <dl className="grid grid-cols-3 gap-4 text-sm">
-              <div>
-                <dt className="text-xs text-muted-foreground">
-                  {formatShortMonth(current.month)} income
-                </dt>
-                <dd className="tabular-mono mt-0.5 font-medium text-foreground">
-                  {formatMinor(current.incomeMinor, currency)}
-                </dd>
-              </div>
-              <div>
-                <dt className="text-xs text-muted-foreground">
-                  {formatShortMonth(current.month)} expenses
-                </dt>
-                <dd className="tabular-mono mt-0.5 font-medium text-foreground">
-                  {formatMinor(current.expenseMinor, currency)}
-                </dd>
-              </div>
-              <div>
-                <dt className="text-xs text-muted-foreground">Net</dt>
-                <dd
-                  className={
-                    current.netCashflowMinor < 0
-                      ? "tabular-mono mt-0.5 font-medium text-destructive"
-                      : "tabular-mono mt-0.5 font-medium text-foreground"
-                  }
-                >
-                  {formatMinor(current.netCashflowMinor, currency)}
-                </dd>
-              </div>
-            </dl>
-          )}
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            {activePoint && (
+              <dl
+                aria-live="polite"
+                className="grid flex-1 grid-cols-3 gap-4 text-sm"
+              >
+                <div>
+                  <dt className="text-xs text-muted-foreground">
+                    {formatShortMonth(activePoint.month)} income
+                  </dt>
+                  <dd className="tabular-mono mt-0.5 font-medium text-foreground">
+                    {formatMinor(activePoint.incomeMinor, currency)}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-xs text-muted-foreground">
+                    {formatShortMonth(activePoint.month)} expenses
+                  </dt>
+                  <dd className="tabular-mono mt-0.5 font-medium text-foreground">
+                    {formatMinor(activePoint.expenseMinor, currency)}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-xs text-muted-foreground">Net</dt>
+                  <dd
+                    className={
+                      activePoint.netCashflowMinor < 0
+                        ? "tabular-mono mt-0.5 font-medium text-destructive"
+                        : "tabular-mono mt-0.5 font-medium text-primary-text"
+                    }
+                  >
+                    {formatMinor(activePoint.netCashflowMinor, currency)}
+                  </dd>
+                </div>
+              </dl>
+            )}
+
+            <div className="flex items-center gap-3 text-xs text-muted-foreground">
+              {metric !== "expense" && (
+                <span className="inline-flex items-center gap-1.5">
+                  <span
+                    className="inline-block h-2.5 w-2.5 rounded-[2px] bg-primary"
+                    aria-hidden="true"
+                  />
+                  Income
+                </span>
+              )}
+              {metric !== "income" && (
+                <span className="inline-flex items-center gap-1.5">
+                  <span
+                    className="inline-block h-2.5 w-2.5 rounded-[2px] bg-warning"
+                    aria-hidden="true"
+                  />
+                  Expenses
+                </span>
+              )}
+            </div>
+          </div>
         </div>
       )}
-    </section>
+    </div>
   );
 }
 
 export interface DashboardViewProps {
   summary: DashboardSummaryResponse | null;
   allBills: RecurringBill[];
+  budgetsData: BudgetsListResponse | null;
+  recentTransactions: Transaction[];
   loading: boolean;
   onRefresh: () => Promise<void>;
   onGoToTransactions: () => void;
+  onViewAllTransactions: () => void;
   onGoToAccounts: () => void;
+  onGoToBudgets: () => void;
+  onInspectAccount: (accountId: string) => void;
 }
 
 export function DashboardView({
   summary,
   allBills,
+  budgetsData,
+  recentTransactions,
   loading,
   onRefresh,
   onGoToTransactions,
+  onViewAllTransactions,
   onGoToAccounts,
+  onGoToBudgets,
+  onInspectAccount,
 }: DashboardViewProps) {
   const scrollToBills = (): void => {
     const el = document.getElementById("upcoming-bills");
@@ -227,13 +318,41 @@ export function DashboardView({
 
   const { safeToSpend, currency } = summary;
   const isNegative = safeToSpend.safeToSpendMinor < 0;
+  const safeMarginPct =
+    safeToSpend.liquidBalanceMinor > 0
+      ? Math.round(
+          (safeToSpend.safeToSpendMinor / safeToSpend.liquidBalanceMinor) * 100,
+        )
+      : 0;
+
+  const latestCashflow =
+    summary.cashflowHistory[summary.cashflowHistory.length - 1];
+  const hasBudgets = Boolean(budgetsData && budgetsData.budgets.length > 0);
+  const totalBudgetSpent = budgetsData?.totalSpentMinor ?? 0;
+  const totalBudgetLimit = budgetsData?.totalLimitMinor ?? 0;
+  const budgetUtilPct =
+    totalBudgetLimit > 0
+      ? Math.round((totalBudgetSpent / totalBudgetLimit) * 100)
+      : 0;
+  const budgetTone: "calm" | "warn" | "over" =
+    totalBudgetSpent > totalBudgetLimit
+      ? "over"
+      : budgetUtilPct >= 80
+        ? "warn"
+        : "calm";
+  const budgetRemaining = totalBudgetLimit - totalBudgetSpent;
+  const budgetCurrency = budgetsData?.currency ?? currency;
+  const recentFive = recentTransactions.slice(0, 5);
 
   return (
-    <div className="space-y-8">
-      {/* Safe-to-Spend editorial hero */}
-      <section aria-labelledby="safe-to-spend-heading" className="space-y-5">
-        <div className="space-y-2">
-          <div className="flex flex-wrap items-baseline justify-between gap-2">
+    <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+      {/* Upper Row Left (8 cols): Safe-to-Spend Hero + Interactive Cashflow Chart */}
+      <section
+        aria-labelledby="safe-to-spend-heading"
+        className="panel-container space-y-6 rounded-lg border border-border bg-surface p-5 sm:p-6 lg:col-span-8"
+      >
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="space-y-1.5">
             <h1
               id="safe-to-spend-heading"
               tabIndex={-1}
@@ -241,48 +360,98 @@ export function DashboardView({
             >
               Safe to spend
             </h1>
+            <p
+              className={
+                isNegative
+                  ? "tabular-mono text-4xl font-semibold tracking-tight text-destructive sm:text-5xl"
+                  : "tabular-mono text-4xl font-semibold tracking-tight text-foreground sm:text-5xl"
+              }
+            >
+              {formatMinor(safeToSpend.safeToSpendMinor, currency)}
+            </p>
             <p className="tabular-mono text-xs text-muted-foreground">
               {formatPaydayLabel(summary.payCycleNextDate, summary.daysUntilPayday)}
             </p>
           </div>
 
-          <p
-            className={
-              isNegative
-                ? "tabular-mono text-4xl font-semibold tracking-tight text-destructive sm:text-5xl"
-                : "tabular-mono text-4xl font-semibold tracking-tight text-foreground sm:text-5xl"
-            }
-          >
-            {formatMinor(safeToSpend.safeToSpendMinor, currency)}
-          </p>
-
-          {isNegative && (
-            <p className="border-l-2 border-destructive pl-3 text-sm text-destructive">
-              Upcoming bills due before payday exceed your liquid balance.
-            </p>
-          )}
+          <div className="flex flex-wrap gap-2">
+            <Button type="button" size="sm" onClick={onGoToTransactions}>
+              <Plus className="h-4 w-4" strokeWidth={ICON_STROKE_WIDTH} aria-hidden="true" />
+              Add transaction
+            </Button>
+            <Button type="button" variant="outline" size="sm" onClick={scrollToBills}>
+              Pay bill
+            </Button>
+          </div>
         </div>
 
-        <dl className="grid grid-cols-2 gap-4 border-t border-border pt-4 sm:gap-8">
-          <div>
+        {isNegative && (
+          <p className="border-l-2 border-destructive pl-3 text-sm text-destructive">
+            Upcoming bills due before payday exceed your liquid balance.
+          </p>
+        )}
+
+        <InteractiveCashflowChart
+          history={summary.cashflowHistory}
+          currency={currency}
+        />
+      </section>
+
+      {/* Upper Row Right (4 cols): Payday Margin Gauge + Stacked KPI Rail */}
+      <aside
+        aria-label="Key balance metrics"
+        className="panel-container flex flex-col justify-between gap-5 rounded-lg border border-border bg-surface p-5 sm:p-6 lg:col-span-4"
+      >
+        <div className="space-y-3">
+          <h2 className="text-sm font-medium text-foreground">Payday margin</h2>
+          <PaydayMarginGauge
+            marginPct={safeMarginPct}
+            isNegative={isNegative}
+            subtitle={
+              safeToSpend.liquidBalanceMinor <= 0
+                ? "Add a liquid balance to calculate margin"
+                : "of liquid balance unreserved"
+            }
+            ariaLabel={`Payday margin ${isNegative ? 0 : Math.max(0, Math.min(100, safeMarginPct))} percent of liquid balance unreserved`}
+          />
+        </div>
+
+        <dl className="divide-y divide-border border-t border-border text-sm">
+          <div className="flex items-baseline justify-between gap-3 py-3">
             <dt className="text-xs text-muted-foreground">Liquid balance</dt>
-            <dd className="tabular-mono mt-0.5 text-base font-medium text-foreground">
+            <dd className="tabular-mono font-semibold text-foreground">
               {formatMinor(safeToSpend.liquidBalanceMinor, currency)}
             </dd>
           </div>
-          <div>
+          <div className="flex items-baseline justify-between gap-3 py-3">
             <dt className="text-xs text-muted-foreground">
               Reserved bills ({safeToSpend.dueBillsCount})
             </dt>
-            <dd className="tabular-mono mt-0.5 text-base font-medium text-foreground">
+            <dd className="tabular-mono font-semibold text-foreground">
               −{formatMinor(safeToSpend.reservedBillsMinor, currency)}
+            </dd>
+          </div>
+          <div className="flex items-baseline justify-between gap-3 pt-3">
+            <dt className="text-xs text-muted-foreground">
+              {latestCashflow
+                ? `${formatShortMonth(latestCashflow.month)} net cashflow`
+                : "Monthly net"}
+            </dt>
+            <dd
+              className={`tabular-mono font-semibold ${
+                (latestCashflow?.netCashflowMinor ?? 0) < 0
+                  ? "text-destructive"
+                  : "text-primary-text"
+              }`}
+            >
+              {formatMinor(latestCashflow?.netCashflowMinor ?? 0, currency)}
             </dd>
           </div>
         </dl>
 
         {summary.excludedLiquidCurrencies.length > 0 && (
-          <p className="text-xs text-muted-foreground">
-            Other liquid balances not converted into {currency}:{" "}
+          <p className="border-t border-border pt-3 text-xs text-muted-foreground">
+            Other liquid currencies:{" "}
             <span className="tabular-mono text-foreground">
               {summary.excludedLiquidCurrencies
                 .map((item) => formatMinor(item.balanceMinor, item.currency))
@@ -290,127 +459,222 @@ export function DashboardView({
             </span>
           </p>
         )}
+      </aside>
 
-        {/* Desktop quick actions */}
-        <div className="hidden flex-wrap gap-2 pt-1 sm:flex">
-          <Button type="button" onClick={onGoToTransactions}>
-            <Plus className="h-4 w-4" aria-hidden="true" />
-            Add transaction
-          </Button>
-          <Button type="button" variant="outline" onClick={scrollToBills}>
-            Pay bill
-          </Button>
-        </div>
-      </section>
+      {/* Lower Left (7 cols): Monthly Limit + Recurring Bills */}
+      <div className="space-y-6 lg:col-span-7">
+        <section
+          aria-labelledby="overview-budget-heading"
+          className="panel-container space-y-4 rounded-lg border border-border bg-surface p-5 sm:p-6"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2
+                id="overview-budget-heading"
+                className="text-base font-semibold tracking-tight text-foreground"
+              >
+                Monthly spending limit
+              </h2>
+              <p className="tabular-mono text-xs text-muted-foreground">
+                {summary.month} · {budgetCurrency}
+              </p>
+            </div>
+            <Button type="button" variant="ghost" size="sm" onClick={onGoToBudgets}>
+              {hasBudgets ? "Manage budgets" : "Set a budget"}
+              <ArrowRight className="h-4 w-4" strokeWidth={ICON_STROKE_WIDTH} aria-hidden="true" />
+            </Button>
+          </div>
 
-      {/* Upcoming bills & installments */}
-      <RecurringBillsSection
-        currency={currency}
-        asOfDate={summary.asOfDate}
-        accounts={summary.accounts}
-        upcomingBills={summary.upcomingBills}
-        allBills={allBills}
-        loading={loading}
-        onRefresh={onRefresh}
-      />
-
-      {/* Compact account balance strip */}
-      <section
-        aria-labelledby="accounts-strip-heading"
-        className="space-y-3 border-t border-border pt-6"
-      >
-        <div className="flex items-center justify-between gap-2">
-          <h2
-            id="accounts-strip-heading"
-            className="text-lg font-semibold tracking-tight text-foreground"
-          >
-            Accounts
-          </h2>
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            onClick={onGoToAccounts}
-          >
-            Manage
-            <ArrowRight className="h-4 w-4" aria-hidden="true" />
-          </Button>
-        </div>
-
-        {summary.accounts.length === 0 ? (
-          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-b border-border py-4">
+          {hasBudgets ? (
+            <HatchedLimitBar
+              spentMinor={totalBudgetSpent}
+              limitMinor={totalBudgetLimit}
+              utilizationPct={budgetUtilPct}
+              tone={budgetTone}
+              ariaLabel={`Monthly spending ${budgetUtilPct} percent of combined budget limits`}
+              leftLabel={`${formatMinor(totalBudgetSpent, budgetCurrency)} spent`}
+              rightLabel={
+                budgetRemaining < 0
+                  ? `${formatMinor(Math.abs(budgetRemaining), budgetCurrency)} over ${formatMinor(totalBudgetLimit, budgetCurrency)}`
+                  : `${formatMinor(budgetRemaining, budgetCurrency)} left of ${formatMinor(totalBudgetLimit, budgetCurrency)}`
+              }
+            />
+          ) : (
             <p className="text-xs text-muted-foreground">
-              Add a wallet or bank account to track your liquid balance.
+              Set monthly category limits in Budgets to track spending pace with hatched progress indicators.
             </p>
+          )}
+        </section>
+
+        <div className="panel-container rounded-lg border border-border bg-surface p-5 sm:p-6">
+          <RecurringBillsSection
+            currency={currency}
+            asOfDate={summary.asOfDate}
+            accounts={summary.accounts}
+            upcomingBills={summary.upcomingBills}
+            allBills={allBills}
+            loading={loading}
+            onRefresh={onRefresh}
+          />
+        </div>
+      </div>
+
+      {/* Lower Right (5 cols): Clickable Wallets + Recent Activity */}
+      <div className="space-y-6 lg:col-span-5">
+        <section
+          aria-labelledby="accounts-strip-heading"
+          className="panel-container space-y-3 rounded-lg border border-border bg-surface p-5 sm:p-6"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <h2
+              id="accounts-strip-heading"
+              className="text-base font-semibold tracking-tight text-foreground"
+            >
+              Wallets &amp; accounts
+            </h2>
             <Button
               type="button"
-              variant="outline"
+              variant="ghost"
               size="sm"
               onClick={onGoToAccounts}
             >
-              Add account
+              Manage
+              <ArrowRight className="h-4 w-4" strokeWidth={ICON_STROKE_WIDTH} aria-hidden="true" />
             </Button>
           </div>
-        ) : (
-          <ul className="divide-y divide-border border-t border-b border-border">
-            {summary.accounts.map((acc) => {
-              const AccountIcon = ACCOUNT_TYPE_ICONS[acc.type];
-              return (
-                <li
-                  key={acc.id}
-                  className="flex items-center justify-between gap-3 py-3 text-sm"
-                >
-                  <div className="flex min-w-0 items-center gap-2.5">
-                    <AccountIcon
-                      className="h-4 w-4 shrink-0 text-muted-foreground"
-                      strokeWidth={ICON_STROKE_WIDTH}
-                      aria-hidden="true"
-                    />
-                    <div className="min-w-0">
-                      <p className="truncate font-medium text-foreground">
-                        {acc.name}
-                      </p>
-                      <p className="text-xs text-muted-foreground">
-                        {acc.currency}
-                        {acc.isLiquid ? "" : " · Excluded from Safe-to-Spend"}
-                      </p>
+
+          {summary.accounts.length === 0 ? (
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4">
+              <p className="text-xs text-muted-foreground">
+                Add a wallet or bank account to track your liquid balance.
+              </p>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={onGoToAccounts}
+              >
+                Add account
+              </Button>
+            </div>
+          ) : (
+            <ul className="divide-y divide-border border-t border-border">
+              {summary.accounts.map((acc) => {
+                const AccountIcon = ACCOUNT_TYPE_ICONS[acc.type];
+                return (
+                  <li key={acc.id}>
+                    <button
+                      type="button"
+                      onClick={() => onInspectAccount(acc.id)}
+                      className="motion-crisp flex min-h-11 w-full items-center justify-between gap-3 rounded-md px-1 py-2.5 text-left text-sm hover:bg-muted/50"
+                    >
+                      <span className="flex min-w-0 items-center gap-2.5">
+                        <AccountIcon
+                          className="h-4 w-4 shrink-0 text-muted-foreground"
+                          strokeWidth={ICON_STROKE_WIDTH}
+                          aria-hidden="true"
+                        />
+                        <span className="min-w-0">
+                          <span className="block truncate font-medium text-foreground">
+                            {acc.name}
+                          </span>
+                          <span className="block text-xs text-muted-foreground">
+                            {acc.currency}
+                            {acc.isLiquid ? "" : " · Excluded"}
+                          </span>
+                        </span>
+                      </span>
+                      <span className="tabular-mono shrink-0 font-medium text-foreground">
+                        {formatMinor(acc.currentBalanceMinor, acc.currency)}
+                      </span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </section>
+
+        <section
+          aria-labelledby="recent-activity-heading"
+          className="panel-container space-y-3 rounded-lg border border-border bg-surface p-5 sm:p-6"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <h2
+              id="recent-activity-heading"
+              className="text-base font-semibold tracking-tight text-foreground"
+            >
+              Recent activity
+            </h2>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={onViewAllTransactions}
+            >
+              All entries
+              <ArrowRight className="h-4 w-4" strokeWidth={ICON_STROKE_WIDTH} aria-hidden="true" />
+            </Button>
+          </div>
+
+          {recentFive.length === 0 ? (
+            <p className="border-t border-border pt-4 text-xs text-muted-foreground">
+              No transactions recorded for {summary.month} yet.
+            </p>
+          ) : (
+            <ul className="divide-y divide-border border-t border-border">
+              {recentFive.map((tx) => {
+                const EntryIcon = TRANSACTION_TYPE_ICONS[tx.type];
+                const signedAmount =
+                  tx.type === "expense" || tx.type === "transfer_out"
+                    ? -tx.amountMinor
+                    : tx.amountMinor;
+                const label =
+                  tx.note ||
+                  (tx.type === "transfer_out"
+                    ? "Transfer out"
+                    : tx.type === "transfer_in"
+                      ? "Transfer in"
+                      : tx.categoryName || tx.type);
+
+                return (
+                  <li
+                    key={tx.id}
+                    className="flex items-center justify-between gap-3 py-2.5 text-sm"
+                  >
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      <EntryIcon
+                        className="h-4 w-4 shrink-0 text-muted-foreground"
+                        strokeWidth={ICON_STROKE_WIDTH}
+                        aria-hidden="true"
+                      />
+                      <div className="min-w-0">
+                        <p className="truncate font-medium text-foreground">
+                          {label}
+                        </p>
+                        <p className="tabular-mono text-xs text-muted-foreground">
+                          {tx.occurredOn} · {tx.accountName}
+                        </p>
+                      </div>
                     </div>
-                  </div>
-                  <p className="tabular-mono shrink-0 font-medium text-foreground">
-                    {formatMinor(acc.currentBalanceMinor, acc.currency)}
-                  </p>
-                </li>
-              );
-            })}
-          </ul>
-        )}
-      </section>
-
-      {/* Single clean cashflow breakdown chart */}
-      <CashflowChart history={summary.cashflowHistory} currency={currency} />
-
-      {/* Mobile-first bottom-reachable quick actions (Fitts's Law: >= 44px touch targets) */}
-      <div
-        role="region"
-        aria-label="Quick actions"
-        className="fixed inset-x-0 bottom-0 z-20 flex gap-2 border-t border-border bg-background/95 px-4 py-3 backdrop-blur-sm sm:hidden"
-      >
-        <Button
-          type="button"
-          className="flex-1"
-          onClick={onGoToTransactions}
-        >
-          <Plus className="h-4 w-4" aria-hidden="true" />
-          Add transaction
-        </Button>
-        <Button
-          type="button"
-          variant="outline"
-          className="flex-1"
-          onClick={scrollToBills}
-        >
-          Pay bill
-        </Button>
+                    <p
+                      className={`tabular-mono shrink-0 text-xs font-semibold ${
+                        tx.type === "income"
+                          ? "text-primary-text"
+                          : tx.type === "expense"
+                            ? "text-foreground"
+                            : "text-muted-foreground"
+                      }`}
+                    >
+                      {signedAmount > 0 ? "+" : ""}
+                      {formatMinor(signedAmount, tx.accountCurrency)}
+                    </p>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </section>
       </div>
     </div>
   );

@@ -10,7 +10,19 @@ import {
   type RecurringBill,
   type Transaction,
 } from "@finance-tracker/shared";
-import { LogOut, ShieldCheck, X } from "lucide-react";
+import {
+  ArrowLeftRight,
+  LayoutDashboard,
+  LogOut,
+  PanelLeftClose,
+  PanelLeftOpen,
+  PieChart,
+  Plus,
+  ShieldCheck,
+  Wallet,
+  X,
+  type LucideIcon,
+} from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   AuthScreen,
@@ -18,7 +30,7 @@ import {
   type ServerConnectionStatus,
 } from "@/components/auth/auth-screen";
 import { TwoFactorPanel } from "@/components/auth/two-factor-panel";
-import { BrandMark } from "@/components/brand/brand-mark";
+import { PaymarginLogo } from "@/components/brand/brand-mark";
 import { BudgetsSection } from "@/components/budgets/budgets-section";
 import { DashboardView } from "@/components/dashboard/dashboard-view";
 import { LandingPage } from "@/components/landing/landing-page";
@@ -28,6 +40,7 @@ import { OnboardingFlow } from "@/components/onboarding/onboarding-flow";
 import { DataExportPanel } from "@/components/security/data-export-panel";
 import { ProfilePreferencesPanel } from "@/components/security/profile-preferences-panel";
 import { Button } from "@/components/ui/button";
+import { ICON_STROKE_WIDTH } from "@/components/ui/icons";
 import {
   ApiClientError,
   fetchDashboardSummary,
@@ -54,15 +67,34 @@ type SessionState =
   | { kind: "signed_out" }
   | { kind: "signed_in"; session: MeResponse };
 
-type ActiveTab = "overview" | "transactions" | "accounts" | "security";
+type ActiveTab = "overview" | "transactions" | "accounts" | "budgets" | "security";
 type UnauthView = "landing" | "auth";
 
 const TAB_HEADING_IDS: Record<ActiveTab, string> = {
   overview: "safe-to-spend-heading",
   transactions: "transactions-heading",
   accounts: "accounts-heading",
+  budgets: "budgets-heading",
   security: "security-heading",
 };
+
+const NAV_ITEMS: ReadonlyArray<{
+  id: ActiveTab;
+  label: string;
+  shortLabel: string;
+  Icon: LucideIcon;
+}> = [
+  { id: "overview", label: "Overview", shortLabel: "Overview", Icon: LayoutDashboard },
+  {
+    id: "transactions",
+    label: "Transactions",
+    shortLabel: "Ledger",
+    Icon: ArrowLeftRight,
+  },
+  { id: "accounts", label: "Accounts", shortLabel: "Accounts", Icon: Wallet },
+  { id: "budgets", label: "Budgets", shortLabel: "Budgets", Icon: PieChart },
+  { id: "security", label: "Security", shortLabel: "Security", Icon: ShieldCheck },
+];
 
 const THEME_OPTIONS: ReadonlyArray<{ value: ThemePreference; label: string }> = [
   { value: "system", label: "System" },
@@ -77,6 +109,7 @@ const EMPTY_SUMMARY: CashflowSummary = {
   netCashflowMinor: 0,
 };
 
+const SIDEBAR_STORAGE_KEY = "pm-sidebar-collapsed";
 const getCurrentMonthIso = getLocalMonthIso;
 
 function getBannerStorageKey(userId: string): string {
@@ -99,6 +132,22 @@ function persistBannerDismissed(userId: string): void {
   }
 }
 
+function getStoredSidebarCollapsed(): boolean {
+  try {
+    return window.localStorage.getItem(SIDEBAR_STORAGE_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function persistSidebarCollapsed(collapsed: boolean): void {
+  try {
+    window.localStorage.setItem(SIDEBAR_STORAGE_KEY, collapsed ? "1" : "0");
+  } catch {
+    // Ignore storage write errors in restricted privacy contexts.
+  }
+}
+
 export function App() {
   const [sessionState, setSessionState] = useState<SessionState>({
     kind: "loading",
@@ -108,6 +157,10 @@ export function App() {
   const [signingOut, setSigningOut] = useState(false);
   const [bannerDismissed, setBannerDismissed] = useState(false);
   const [activeTab, setActiveTab] = useState<ActiveTab>("overview");
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() =>
+    getStoredSidebarCollapsed(),
+  );
+  const [openTxFormTrigger, setOpenTxFormTrigger] = useState(0);
   const [unauthView, setUnauthView] = useState<UnauthView>("landing");
   const [authMode, setAuthMode] = useState<AuthMode>("login");
   const [serverStatus, setServerStatus] = useState<ServerConnectionStatus>("idle");
@@ -281,6 +334,14 @@ export function App() {
     applyThemePreference(next);
   };
 
+  const handleToggleSidebar = (): void => {
+    setSidebarCollapsed((prev) => {
+      const next = !prev;
+      persistSidebarCollapsed(next);
+      return next;
+    });
+  };
+
   const openAuth = (mode: AuthMode): void => {
     runViewTransition(() => {
       setAuthMode(mode);
@@ -303,6 +364,16 @@ export function App() {
     }, TAB_HEADING_IDS[tab]);
   };
 
+  const openAddTransaction = (): void => {
+    setOpenTxFormTrigger((prev) => prev + 1);
+    switchTab("transactions");
+  };
+
+  const inspectAccount = (accountId: string): void => {
+    setFilterAccountId(accountId);
+    switchTab("transactions");
+  };
+
   const handleSignOut = async (): Promise<void> => {
     setSigningOut(true);
     try {
@@ -317,6 +388,7 @@ export function App() {
       setRecurringBills([]);
       setBudgetsData(null);
       setTwoFactorOpen(false);
+      setFilterAccountId("");
       setActiveTab("overview");
       setAuthMode("login");
       setUnauthView("landing");
@@ -359,36 +431,400 @@ export function App() {
     persistBannerDismissed(userId);
   };
 
+  const renderAppearanceMenu = () => (
+    <details className="relative">
+      <summary className="motion-crisp inline-flex min-h-11 cursor-pointer list-none items-center rounded-md border border-border-control bg-surface px-3 text-sm font-medium text-foreground hover:bg-muted">
+        Appearance
+      </summary>
+      <fieldset className="mt-2 flex flex-wrap gap-1 border-t border-border pt-2 sm:absolute sm:right-0 sm:z-30 sm:mt-1 sm:w-56 sm:rounded-md sm:border sm:bg-surface sm:p-2">
+        <legend className="sr-only">Color theme</legend>
+        {THEME_OPTIONS.map((option) => {
+          const active = theme === option.value;
+          return (
+            <button
+              key={option.value}
+              type="button"
+              aria-pressed={active}
+              onClick={() => handleThemeChange(option.value)}
+              className={
+                active
+                  ? "motion-crisp min-h-11 flex-1 rounded-md bg-primary px-3 text-sm font-medium text-primary-foreground"
+                  : "motion-crisp min-h-11 flex-1 rounded-md px-3 text-sm font-medium text-muted-foreground hover:bg-muted hover:text-foreground"
+              }
+            >
+              {option.label}
+            </button>
+          );
+        })}
+      </fieldset>
+    </details>
+  );
+
+  // Authenticated, onboarded workspace shell (collapsible desktop rail + mobile bottom bar)
+  if (sessionState.kind === "signed_in" && !sessionState.session.needsOnboarding) {
+    const { user } = sessionState.session;
+    const paydayText = user.payCycleNextDate
+      ? `Next payday ${user.payCycleNextDate}`
+      : "Payday date not set";
+
+    return (
+      <div className="min-h-dvh bg-background text-foreground lg:grid lg:grid-cols-[auto_1fr]">
+        {/* Desktop collapsible left navigation rail */}
+        <aside
+          aria-label="Workspace sidebar"
+          className={`motion-crisp sticky top-0 hidden h-dvh shrink-0 flex-col border-r border-border bg-surface lg:flex ${
+            sidebarCollapsed ? "w-[72px]" : "w-60"
+          }`}
+        >
+          <div
+            className={`flex h-16 items-center border-b border-border ${
+              sidebarCollapsed ? "justify-center px-2" : "px-5"
+            }`}
+          >
+            <button
+              type="button"
+              onClick={() => switchTab("overview")}
+              title={BRAND.name}
+              className="motion-crisp inline-flex min-h-11 items-center rounded-md text-foreground hover:opacity-85"
+            >
+              <PaymarginLogo variant={sidebarCollapsed ? "compact" : "full"} />
+              <span className="sr-only">{BRAND.name} — Overview</span>
+            </button>
+          </div>
+
+          <nav aria-label="Primary" className="flex-1 space-y-1 p-3">
+            {NAV_ITEMS.map(({ id, label, Icon }) => {
+              const active = activeTab === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  aria-current={active ? "page" : undefined}
+                  title={sidebarCollapsed ? label : undefined}
+                  onClick={() => switchTab(id)}
+                  className={`motion-crisp flex min-h-11 w-full items-center gap-3 rounded-md text-sm ${
+                    sidebarCollapsed ? "justify-center px-2" : "border-l-2 px-3"
+                  } ${
+                    active
+                      ? "border-primary bg-primary-wash font-medium text-foreground"
+                      : "border-transparent text-muted-foreground hover:bg-muted hover:text-foreground"
+                  }`}
+                >
+                  <Icon
+                    className={`h-4 w-4 shrink-0 ${
+                      active ? "text-primary-text" : "text-muted-foreground"
+                    }`}
+                    strokeWidth={ICON_STROKE_WIDTH}
+                    aria-hidden="true"
+                  />
+                  {!sidebarCollapsed ? (
+                    <span className="truncate">{label}</span>
+                  ) : (
+                    <span className="sr-only">{label}</span>
+                  )}
+                </button>
+              );
+            })}
+          </nav>
+
+          <div className="border-t border-border p-3">
+            <button
+              type="button"
+              aria-expanded={!sidebarCollapsed}
+              onClick={handleToggleSidebar}
+              title={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+              className={`motion-crisp flex min-h-11 w-full items-center gap-2.5 rounded-md text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground ${
+                sidebarCollapsed ? "justify-center px-2" : "px-3"
+              }`}
+            >
+              {sidebarCollapsed ? (
+                <PanelLeftOpen
+                  className="h-4 w-4 shrink-0"
+                  strokeWidth={ICON_STROKE_WIDTH}
+                  aria-hidden="true"
+                />
+              ) : (
+                <PanelLeftClose
+                  className="h-4 w-4 shrink-0"
+                  strokeWidth={ICON_STROKE_WIDTH}
+                  aria-hidden="true"
+                />
+              )}
+              {!sidebarCollapsed ? (
+                <span>Collapse sidebar</span>
+              ) : (
+                <span className="sr-only">Expand sidebar</span>
+              )}
+            </button>
+          </div>
+        </aside>
+
+        {/* Main workspace column */}
+        <div className="flex min-w-0 flex-1 flex-col">
+          <header className="sticky top-0 z-20 border-b border-border bg-background/95 backdrop-blur-sm">
+            <div className="mx-auto flex min-h-16 w-full max-w-6xl flex-wrap items-center justify-between gap-2 px-4 py-2 sm:px-6 lg:px-8">
+              <div className="flex items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => switchTab("overview")}
+                  className="motion-crisp inline-flex min-h-11 items-center rounded-md text-foreground hover:opacity-85 lg:hidden"
+                >
+                  <PaymarginLogo variant="full" />
+                  <span className="sr-only">{BRAND.name} — Overview</span>
+                </button>
+                <div className="hidden items-center gap-2.5 text-xs text-muted-foreground lg:flex">
+                  <span className="tabular-mono rounded-md border border-border bg-surface px-2.5 py-1 text-foreground">
+                    {paydayText}
+                  </span>
+                  <span>
+                    {user.defaultCurrency} · Safe-to-Spend workspace
+                  </span>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={openAddTransaction}
+                >
+                  <Plus className="h-4 w-4" strokeWidth={ICON_STROKE_WIDTH} aria-hidden="true" />
+                  <span className="hidden sm:inline">Add transaction</span>
+                  <span className="sm:hidden">Add</span>
+                </Button>
+                {renderAppearanceMenu()}
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={handleSignOut}
+                  disabled={signingOut}
+                >
+                  <LogOut className="h-4 w-4" strokeWidth={ICON_STROKE_WIDTH} aria-hidden="true" />
+                  <span className="hidden sm:inline">Sign out</span>
+                  <span className="sr-only sm:hidden">Sign out</span>
+                </Button>
+              </div>
+            </div>
+          </header>
+
+          <main className="main-stage mx-auto w-full max-w-6xl flex-1 px-4 py-6 pb-28 sm:px-6 lg:px-8 lg:py-8 lg:pb-10">
+            <div className="space-y-6">
+              {!user.totpEnabled && !bannerDismissed && (
+                <aside
+                  aria-label="Security recommendation"
+                  className="flex flex-wrap items-start justify-between gap-4 rounded-r-md border-l-2 border-primary bg-primary-wash py-3 pr-3 pl-4"
+                >
+                  <div className="flex items-start gap-3">
+                    <ShieldCheck
+                      className="mt-0.5 h-5 w-5 shrink-0 text-primary-text"
+                      strokeWidth={ICON_STROKE_WIDTH}
+                      aria-hidden="true"
+                    />
+                    <div className="space-y-1">
+                      <p className="text-sm font-medium text-foreground">
+                        Add extra protection with optional 2FA
+                      </p>
+                      <p className="text-xs text-muted-foreground">
+                        Turn on an authenticator app whenever you are ready.
+                      </p>
+                      <div className="pt-1">
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => {
+                            setTwoFactorOpen(true);
+                            switchTab("security");
+                          }}
+                        >
+                          Set up 2FA
+                        </Button>
+                      </div>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    aria-label="Dismiss two-factor recommendation"
+                    onClick={() => handleDismissBanner(user.id)}
+                    className="motion-crisp inline-flex min-h-11 min-w-11 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
+                  >
+                    <X className="h-4 w-4" strokeWidth={ICON_STROKE_WIDTH} aria-hidden="true" />
+                  </button>
+                </aside>
+              )}
+
+              {ledgerError && (
+                <p
+                  role="alert"
+                  className="border-l-2 border-destructive pl-3 text-sm text-destructive"
+                >
+                  {ledgerError}
+                </p>
+              )}
+
+              {activeTab === "overview" && (
+                <DashboardView
+                  summary={dashboardSummary}
+                  allBills={recurringBills}
+                  budgetsData={budgetsData}
+                  recentTransactions={transactions}
+                  loading={ledgerLoading}
+                  onRefresh={() => loadLedger(month, filterAccountId)}
+                  onGoToTransactions={openAddTransaction}
+                  onViewAllTransactions={() => switchTab("transactions")}
+                  onGoToAccounts={() => switchTab("accounts")}
+                  onGoToBudgets={() => switchTab("budgets")}
+                  onInspectAccount={inspectAccount}
+                />
+              )}
+
+              {activeTab === "transactions" && (
+                <TransactionsView
+                  defaultCurrency={user.defaultCurrency}
+                  month={month}
+                  filterAccountId={filterAccountId}
+                  accounts={accounts}
+                  categories={categories}
+                  transactions={transactions}
+                  summary={summary}
+                  loading={ledgerLoading}
+                  openFormTrigger={openTxFormTrigger}
+                  onMonthChange={setMonth}
+                  onFilterAccountChange={setFilterAccountId}
+                  onGoToAccounts={() => switchTab("accounts")}
+                  onRefresh={() => loadLedger(month, filterAccountId)}
+                />
+              )}
+
+              {activeTab === "accounts" && (
+                <AccountsView
+                  defaultCurrency={user.defaultCurrency}
+                  accounts={accounts}
+                  categories={categories}
+                  loading={ledgerLoading}
+                  onInspectAccount={inspectAccount}
+                  onRefresh={() => loadLedger(month, filterAccountId)}
+                />
+              )}
+
+              {activeTab === "budgets" && (
+                <BudgetsSection
+                  month={month}
+                  onMonthChange={setMonth}
+                  defaultCurrency={user.defaultCurrency}
+                  categories={categories}
+                  budgetsData={budgetsData}
+                  loading={ledgerLoading}
+                  onRefresh={() => loadLedger(month, filterAccountId)}
+                  onGoToAccounts={() => switchTab("accounts")}
+                />
+              )}
+
+              {activeTab === "security" && (
+                <div className="max-w-3xl space-y-6">
+                  <div className="space-y-1">
+                    <h1
+                      id="security-heading"
+                      tabIndex={-1}
+                      className="text-2xl font-semibold tracking-tight focus:outline-none"
+                    >
+                      Security & preferences
+                    </h1>
+                    <p className="tabular-mono text-xs text-muted-foreground">
+                      {user.email} · {user.defaultCurrency} · Next payday{" "}
+                      {user.payCycleNextDate ?? "not set"}
+                    </p>
+                  </div>
+                  <ProfilePreferencesPanel
+                    user={user}
+                    onSessionUpdated={async (updatedSession) => {
+                      setSessionState({
+                        kind: "signed_in",
+                        session: updatedSession,
+                      });
+                      await loadLedger(month, filterAccountId);
+                    }}
+                  />
+                  <TwoFactorPanel
+                    user={user}
+                    onUserUpdated={handleTotpUpdated}
+                    open={twoFactorOpen}
+                    onToggle={setTwoFactorOpen}
+                  />
+                  <DataExportPanel />
+                </div>
+              )}
+            </div>
+          </main>
+
+          <footer className="mx-auto hidden w-full max-w-6xl border-t border-border px-4 py-4 text-xs text-muted-foreground sm:px-6 lg:block lg:px-8">
+            <p>
+              {BRAND.name} · Safe-to-Spend · Recurring bills · Budgets · Portable backups
+            </p>
+          </footer>
+        </div>
+
+        {/* Mobile bottom navigation bar (Fitts's Law: >= 44px touch targets) */}
+        <nav
+          aria-label="Mobile navigation"
+          className="safe-bottom-bar fixed inset-x-0 bottom-0 z-30 border-t border-border bg-surface/95 backdrop-blur-sm lg:hidden"
+        >
+          <div className="grid grid-cols-5">
+            {NAV_ITEMS.map(({ id, shortLabel, Icon }) => {
+              const active = activeTab === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  aria-current={active ? "page" : undefined}
+                  onClick={() => switchTab(id)}
+                  className={`motion-crisp flex min-h-11 flex-col items-center justify-center gap-0.5 border-t-2 px-1 pt-2 pb-1 text-[11px] font-medium ${
+                    active
+                      ? "border-primary text-primary-text"
+                      : "border-transparent text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  <Icon
+                    className="h-4 w-4 shrink-0"
+                    strokeWidth={ICON_STROKE_WIDTH}
+                    aria-hidden="true"
+                  />
+                  <span className="truncate">{shortLabel}</span>
+                </button>
+              );
+            })}
+          </div>
+        </nav>
+      </div>
+    );
+  }
+
+  // Unauthenticated, loading, and onboarding shell
+  const isLanding = sessionState.kind === "signed_out" && unauthView === "landing";
+
   return (
     <div className="min-h-dvh bg-background text-foreground">
-      <div className="mx-auto flex min-h-dvh w-full max-w-2xl flex-col px-5 py-6 sm:px-8 sm:py-10">
-        <header className="flex flex-wrap items-center justify-between gap-3 border-b pb-4">
+      <div
+        className={`mx-auto flex min-h-dvh w-full flex-col px-5 py-6 sm:px-8 sm:py-8 ${
+          isLanding ? "max-w-5xl" : "max-w-2xl"
+        }`}
+      >
+        <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-4">
           <button
             type="button"
             onClick={() => {
-              if (sessionState.kind === "signed_in") {
-                if (!sessionState.session.needsOnboarding) {
-                  switchTab("overview");
-                }
-              } else {
+              if (sessionState.kind !== "signed_in") {
                 openLanding();
               }
             }}
-            className="motion-crisp inline-flex min-h-11 items-center gap-2.5 rounded-md pr-2 text-left hover:opacity-85"
+            className="motion-crisp inline-flex min-h-11 items-center rounded-md pr-2 text-foreground hover:opacity-85"
           >
-            <BrandMark className="h-7 w-7 shrink-0 text-foreground" />
-            <span>
-              <span className="block text-sm font-semibold tracking-tight text-foreground">
-                {BRAND.name}
-              </span>
-              <span className="block text-xs text-muted-foreground">
-                {BRAND.tagline}
-              </span>
-            </span>
+            <PaymarginLogo variant="full" />
+            <span className="sr-only">{BRAND.name}</span>
           </button>
 
           <div className="flex items-center gap-2">
-            {sessionState.kind === "signed_out" && unauthView === "landing" && (
+            {isLanding && (
               <Button
                 variant="outline"
                 size="sm"
@@ -398,32 +834,7 @@ export function App() {
               </Button>
             )}
 
-            <details className="relative">
-              <summary className="motion-crisp inline-flex min-h-11 cursor-pointer list-none items-center rounded-md border border-border-control bg-surface px-3 text-sm font-medium text-foreground hover:bg-muted">
-                Appearance
-              </summary>
-              <fieldset className="mt-2 flex flex-wrap gap-1 border-t border-border pt-2 sm:absolute sm:right-0 sm:z-10 sm:mt-1 sm:w-56 sm:rounded-md sm:border sm:bg-surface sm:p-2">
-                <legend className="sr-only">Color theme</legend>
-                {THEME_OPTIONS.map((option) => {
-                  const active = theme === option.value;
-                  return (
-                    <button
-                      key={option.value}
-                      type="button"
-                      aria-pressed={active}
-                      onClick={() => handleThemeChange(option.value)}
-                      className={
-                        active
-                          ? "motion-crisp min-h-11 flex-1 rounded-md bg-primary px-3 text-sm font-medium text-primary-foreground"
-                          : "motion-crisp min-h-11 flex-1 rounded-md px-3 text-sm font-medium text-muted-foreground hover:bg-muted hover:text-foreground"
-                      }
-                    >
-                      {option.label}
-                    </button>
-                  );
-                })}
-              </fieldset>
-            </details>
+            {renderAppearanceMenu()}
 
             {sessionState.kind === "signed_in" && (
               <Button
@@ -432,7 +843,7 @@ export function App() {
                 onClick={handleSignOut}
                 disabled={signingOut}
               >
-                <LogOut className="h-4 w-4" aria-hidden="true" />
+                <LogOut className="h-4 w-4" strokeWidth={ICON_STROKE_WIDTH} aria-hidden="true" />
                 Sign out
               </Button>
             )}
@@ -442,7 +853,7 @@ export function App() {
         <main className="main-stage flex flex-1 flex-col py-8">
           {sessionState.kind === "loading" && (
             <div
-              className="mx-auto my-auto w-full max-w-md space-y-3 border-t border-b py-6"
+              className="mx-auto my-auto w-full max-w-md space-y-3 border-t border-b border-border py-6"
               aria-live="polite"
             >
               <p className="text-sm font-medium text-foreground">
@@ -475,7 +886,7 @@ export function App() {
             </div>
           )}
 
-          {sessionState.kind === "signed_out" && unauthView === "landing" && (
+          {isLanding && (
             <LandingPage
               serverStatus={serverStatus}
               serverError={serverError}
@@ -514,184 +925,9 @@ export function App() {
                 />
               </div>
             )}
-
-          {sessionState.kind === "signed_in" &&
-            !sessionState.session.needsOnboarding && (
-              <div className="space-y-6">
-                {!sessionState.session.user.totpEnabled && !bannerDismissed && (
-                  <aside
-                    aria-label="Security recommendation"
-                    className="flex flex-wrap items-start justify-between gap-4 border-l-2 border-primary bg-primary-wash py-3 pr-3 pl-4"
-                  >
-                    <div className="flex items-start gap-3">
-                      <ShieldCheck
-                        className="mt-0.5 h-5 w-5 shrink-0 text-primary-text"
-                        aria-hidden="true"
-                      />
-                      <div className="space-y-1">
-                        <p className="text-sm font-medium text-foreground">
-                          Add extra protection with optional 2FA
-                        </p>
-                        <p className="text-xs text-muted-foreground">
-                          Turn on an authenticator app whenever you are ready.
-                        </p>
-                        <div className="pt-1">
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            onClick={() => {
-                              setTwoFactorOpen(true);
-                              switchTab("security");
-                            }}
-                          >
-                            Set up 2FA
-                          </Button>
-                        </div>
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      aria-label="Dismiss two-factor recommendation"
-                      onClick={() =>
-                        handleDismissBanner(sessionState.session.user.id)
-                      }
-                      className="motion-crisp inline-flex min-h-11 min-w-11 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
-                    >
-                      <X className="h-4 w-4" aria-hidden="true" />
-                    </button>
-                  </aside>
-                )}
-
-                <nav
-                  aria-label="Primary"
-                  className="nav-tabs grid grid-cols-4 border-b border-border"
-                >
-                  {(
-                    [
-                      { id: "overview", label: "Overview" },
-                      { id: "transactions", label: "Transactions" },
-                      { id: "accounts", label: "Accounts" },
-                      { id: "security", label: "Security" },
-                    ] as const
-                  ).map((tab) => {
-                    const active = activeTab === tab.id;
-                    return (
-                      <button
-                        key={tab.id}
-                        type="button"
-                        data-active={active ? "true" : undefined}
-                        aria-current={active ? "page" : undefined}
-                        onClick={() => switchTab(tab.id)}
-                        className={
-                          active
-                            ? "motion-crisp min-h-11 pb-2 text-sm font-medium text-foreground"
-                            : "motion-crisp min-h-11 pb-2 text-sm font-medium text-muted-foreground hover:text-foreground"
-                        }
-                      >
-                        {tab.label}
-                      </button>
-                    );
-                  })}
-                </nav>
-
-                {ledgerError && (
-                  <p
-                    role="alert"
-                    className="border-l-2 border-destructive pl-3 text-sm text-destructive"
-                  >
-                    {ledgerError}
-                  </p>
-                )}
-
-                {activeTab === "overview" && (
-                  <div className="space-y-8 pb-24 sm:pb-0">
-                    <DashboardView
-                      summary={dashboardSummary}
-                      allBills={recurringBills}
-                      loading={ledgerLoading}
-                      onRefresh={() => loadLedger(month, filterAccountId)}
-                      onGoToTransactions={() => switchTab("transactions")}
-                      onGoToAccounts={() => switchTab("accounts")}
-                    />
-                    <BudgetsSection
-                      month={month}
-                      defaultCurrency={sessionState.session.user.defaultCurrency}
-                      categories={categories}
-                      budgetsData={budgetsData}
-                      loading={ledgerLoading}
-                      onRefresh={() => loadLedger(month, filterAccountId)}
-                      onGoToAccounts={() => switchTab("accounts")}
-                    />
-                  </div>
-                )}
-
-                {activeTab === "transactions" && (
-                  <TransactionsView
-                    defaultCurrency={sessionState.session.user.defaultCurrency}
-                    month={month}
-                    filterAccountId={filterAccountId}
-                    accounts={accounts}
-                    categories={categories}
-                    transactions={transactions}
-                    summary={summary}
-                    loading={ledgerLoading}
-                    onMonthChange={setMonth}
-                    onFilterAccountChange={setFilterAccountId}
-                    onGoToAccounts={() => switchTab("accounts")}
-                    onRefresh={() => loadLedger(month, filterAccountId)}
-                  />
-                )}
-
-                {activeTab === "accounts" && (
-                  <AccountsView
-                    defaultCurrency={sessionState.session.user.defaultCurrency}
-                    accounts={accounts}
-                    categories={categories}
-                    loading={ledgerLoading}
-                    onRefresh={() => loadLedger(month, filterAccountId)}
-                  />
-                )}
-
-                {activeTab === "security" && (
-                  <div className="space-y-6">
-                    <div className="space-y-1">
-                      <h1
-                        id="security-heading"
-                        tabIndex={-1}
-                        className="text-2xl font-semibold tracking-tight focus:outline-none"
-                      >
-                        Security & preferences
-                      </h1>
-                      <p className="tabular-mono text-xs text-muted-foreground">
-                        {sessionState.session.user.email} ·{" "}
-                        {sessionState.session.user.defaultCurrency} · Next payday{" "}
-                        {sessionState.session.user.payCycleNextDate ?? "not set"}
-                      </p>
-                    </div>
-                    <ProfilePreferencesPanel
-                      user={sessionState.session.user}
-                      onSessionUpdated={async (updatedSession) => {
-                        setSessionState({
-                          kind: "signed_in",
-                          session: updatedSession,
-                        });
-                        await loadLedger(month, filterAccountId);
-                      }}
-                    />
-                    <TwoFactorPanel
-                      user={sessionState.session.user}
-                      onUserUpdated={handleTotpUpdated}
-                      open={twoFactorOpen}
-                      onToggle={setTwoFactorOpen}
-                    />
-                    <DataExportPanel />
-                  </div>
-                )}
-              </div>
-            )}
         </main>
 
-        <footer className="border-t pt-4 text-xs text-muted-foreground">
+        <footer className="border-t border-border pt-4 text-xs text-muted-foreground">
           <p>
             {BRAND.name} · Safe-to-Spend · Recurring bills · Budgets · Portable backups
           </p>
