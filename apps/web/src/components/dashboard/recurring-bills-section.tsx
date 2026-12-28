@@ -21,7 +21,7 @@ import {
 import { getLocalDateIso } from "@/lib/date";
 
 const SELECT_CLASS =
-  "motion-crisp min-h-11 w-full rounded-md border border-border bg-surface px-3 py-2 text-base text-foreground";
+  "motion-crisp min-h-11 w-full rounded-md border border-border-control bg-surface px-3 py-2 text-base text-foreground";
 
 const getTodayIso = getLocalDateIso;
 
@@ -334,7 +334,7 @@ export function RecurringBillsSection({
     <section
       id="upcoming-bills"
       aria-labelledby="upcoming-bills-heading"
-      className="space-y-4 border-t border-border pt-6"
+      className="space-y-4"
     >
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div className="space-y-1">

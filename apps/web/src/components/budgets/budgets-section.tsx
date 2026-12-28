@@ -10,6 +10,12 @@ import {
 import { Pencil, Plus, Trash2 } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
+import {
+  HatchedLimitBar,
+  SegmentedShareBar,
+  type ShareSegmentTone,
+} from "@/components/ui/data-viz";
+import { ICON_STROKE_WIDTH } from "@/components/ui/icons";
 import { Input } from "@/components/ui/input";
 import {
   ApiClientError,
@@ -19,10 +25,19 @@ import {
 } from "@/lib/api";
 
 const SELECT_CLASS =
-  "motion-crisp min-h-11 w-full rounded-md border border-border bg-surface px-3 py-2 text-base text-foreground";
+  "motion-crisp min-h-11 w-full rounded-md border border-border-control bg-surface px-3 py-2 text-base text-foreground";
+
+const SHARE_TONES: ReadonlyArray<ShareSegmentTone> = [
+  "primary",
+  "warning",
+  "destructive",
+  "primary-soft",
+  "muted",
+];
 
 export interface BudgetsSectionProps {
   month: string;
+  onMonthChange?: (month: string) => void;
   defaultCurrency: string;
   categories: Category[];
   budgetsData: BudgetsListResponse | null;
@@ -33,6 +48,7 @@ export interface BudgetsSectionProps {
 
 export function BudgetsSection({
   month,
+  onMonthChange,
   defaultCurrency,
   categories,
   budgetsData,
@@ -61,6 +77,53 @@ export function BudgetsSection({
   const availableCategories = expenseCategories.filter(
     (c) => !budgetedCategoryIds.has(c.id),
   );
+
+  const totalSpent = budgetsData?.totalSpentMinor ?? 0;
+  const totalLimit = budgetsData?.totalLimitMinor ?? 0;
+  const overallUtilPct =
+    totalLimit > 0 ? Math.round((totalSpent / totalLimit) * 100) : 0;
+  const overallTone: "calm" | "warn" | "over" =
+    totalSpent > totalLimit ? "over" : overallUtilPct >= 80 ? "warn" : "calm";
+  const overallRemaining = totalLimit - totalSpent;
+
+  const breakdownBaseTotal = totalSpent > 0 ? totalSpent : totalLimit;
+  const breakdownSorted = [...budgets].sort((a, b) => {
+    const aVal = totalSpent > 0 ? a.spentMinor : a.effectiveLimitMinor;
+    const bVal = totalSpent > 0 ? b.spentMinor : b.effectiveLimitMinor;
+    return bVal - aVal;
+  });
+  const topBreakdown = breakdownSorted.slice(0, 4);
+  const overflowItems = breakdownSorted.slice(4);
+  const breakdownSegments = topBreakdown.map((item, idx) => {
+    const valueMinor = totalSpent > 0 ? item.spentMinor : item.effectiveLimitMinor;
+    return {
+      id: item.id,
+      label: item.categoryName,
+      valueMinor,
+      sharePct:
+        breakdownBaseTotal > 0
+          ? Math.round((valueMinor / breakdownBaseTotal) * 100)
+          : 0,
+      tone: SHARE_TONES[idx] ?? "muted",
+    };
+  });
+  if (overflowItems.length > 0) {
+    const otherMinor = overflowItems.reduce(
+      (sum, item) =>
+        sum + (totalSpent > 0 ? item.spentMinor : item.effectiveLimitMinor),
+      0,
+    );
+    breakdownSegments.push({
+      id: "other-budgets",
+      label: `Other (${overflowItems.length})`,
+      valueMinor: otherMinor,
+      sharePct:
+        breakdownBaseTotal > 0
+          ? Math.round((otherMinor / breakdownBaseTotal) * 100)
+          : 0,
+      tone: "muted",
+    });
+  }
 
   const startEdit = (budget: Budget): void => {
     setError(null);
@@ -118,6 +181,7 @@ export function BudgetsSection({
   const handleSaveEdit = async (budget: Budget): Promise<void> => {
     setError(null);
     setNotice(null);
+
     const minor = parseToMinor(editLimit, currency);
     if (minor === null || minor < 0) {
       const decimals = getCurrencyMinorUnits(currency);
@@ -148,13 +212,13 @@ export function BudgetsSection({
   };
 
   const handleDelete = async (budget: Budget): Promise<void> => {
-    setBusy(true);
     setError(null);
     setNotice(null);
+    setBusy(true);
     try {
       await deleteBudget(budget.id);
       setConfirmDeleteId(null);
-      setNotice(`Removed "${budget.categoryName}" budget for ${month}.`);
+      setNotice(`Removed "${budget.categoryName}" budget.`);
       await onRefresh();
     } catch (err) {
       setError(
@@ -168,18 +232,16 @@ export function BudgetsSection({
   };
 
   return (
-    <section
-      aria-labelledby="budgets-heading"
-      className="space-y-4 border-t border-border pt-6"
-    >
+    <section aria-labelledby="budgets-heading" className="space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div className="space-y-1">
-          <h2
+          <h1
             id="budgets-heading"
-            className="text-lg font-semibold tracking-tight text-foreground"
+            tabIndex={-1}
+            className="text-2xl font-semibold tracking-tight text-foreground focus:outline-none"
           >
             Monthly budgets
-          </h2>
+          </h1>
           <p className="tabular-mono text-xs text-muted-foreground">
             {month} ·{" "}
             {budgetsData && budgets.length > 0
@@ -188,33 +250,100 @@ export function BudgetsSection({
           </p>
         </div>
 
-        {availableCategories.length > 0 ? (
-          <Button
-            type="button"
-            variant={showAddForm ? "outline" : "primary"}
-            size="sm"
-            onClick={() => {
-              setError(null);
-              if (!categoryId) {
-                setCategoryId(availableCategories[0]?.id ?? "");
-              }
-              setShowAddForm((prev) => !prev);
-            }}
-          >
-            <Plus className="h-4 w-4" aria-hidden="true" />
-            {showAddForm ? "Close" : "Add budget"}
-          </Button>
-        ) : expenseCategories.length === 0 ? (
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={onGoToAccounts}
-          >
-            Create expense category
-          </Button>
-        ) : null}
+        <div className="flex flex-wrap items-end gap-2">
+          {onMonthChange && (
+            <div className="space-y-1">
+              <label
+                htmlFor="budget-filter-month"
+                className="block text-xs text-muted-foreground"
+              >
+                Month
+              </label>
+              <Input
+                id="budget-filter-month"
+                type="month"
+                value={month}
+                onChange={(e) => onMonthChange(e.target.value)}
+                className="tabular-mono"
+              />
+            </div>
+          )}
+
+          {availableCategories.length > 0 ? (
+            <Button
+              type="button"
+              variant={showAddForm ? "outline" : "primary"}
+              size="sm"
+              onClick={() => {
+                setError(null);
+                if (!categoryId) {
+                  setCategoryId(availableCategories[0]?.id ?? "");
+                }
+                setShowAddForm((prev) => !prev);
+              }}
+            >
+              <Plus className="h-4 w-4" strokeWidth={ICON_STROKE_WIDTH} aria-hidden="true" />
+              {showAddForm ? "Close" : "Add budget"}
+            </Button>
+          ) : expenseCategories.length === 0 ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={onGoToAccounts}
+            >
+              Create expense category
+            </Button>
+          ) : null}
+        </div>
       </div>
+
+      {/* 2-column summary dashboard: Hatched limit bar + Cost breakdown */}
+      {budgetsData && budgets.length > 0 && (
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+          <div className="panel-container space-y-4 rounded-lg border border-border bg-surface p-5">
+            <div className="space-y-0.5">
+              <h2 className="text-sm font-medium text-foreground">
+                Overall monthly limit
+              </h2>
+              <p className="tabular-mono text-2xl font-semibold text-foreground">
+                {overallUtilPct}%
+              </p>
+            </div>
+            <HatchedLimitBar
+              spentMinor={totalSpent}
+              limitMinor={totalLimit}
+              utilizationPct={overallUtilPct}
+              tone={overallTone}
+              ariaLabel={`Combined monthly budget utilization ${overallUtilPct} percent`}
+              leftLabel={`${formatMinor(totalSpent, currency)} spent`}
+              rightLabel={
+                overallRemaining < 0
+                  ? `${formatMinor(Math.abs(overallRemaining), currency)} over ${formatMinor(totalLimit, currency)}`
+                  : `${formatMinor(overallRemaining, currency)} left of ${formatMinor(totalLimit, currency)}`
+              }
+            />
+          </div>
+
+          <div className="panel-container space-y-4 rounded-lg border border-border bg-surface p-5">
+            <div className="space-y-0.5">
+              <h2 className="text-sm font-medium text-foreground">
+                {totalSpent > 0 ? "Category spending share" : "Planned allocation share"}
+              </h2>
+              <p className="text-xs text-muted-foreground">
+                {totalSpent > 0
+                  ? `Share of ${formatMinor(totalSpent, currency)} spent across ${budgets.length} categories`
+                  : `Share of ${formatMinor(totalLimit, currency)} budgeted (no spend logged yet)`}
+              </p>
+            </div>
+            <SegmentedShareBar
+              currency={currency}
+              segments={breakdownSegments}
+              ariaLabel={`Category breakdown across ${budgets.length} budgets`}
+            />
+          </div>
+        </div>
+      )}
 
       {error && (
         <p
@@ -237,7 +366,7 @@ export function BudgetsSection({
       {showAddForm && (
         <form
           onSubmit={handleCreate}
-          className="space-y-4 border-t border-b border-border bg-surface p-4"
+          className="space-y-4 rounded-lg border border-border bg-surface p-5"
         >
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="space-y-1.5">
@@ -314,7 +443,7 @@ export function BudgetsSection({
           Loading budgets…
         </p>
       ) : budgets.length === 0 ? (
-        <div className="space-y-1 border-t border-b border-border py-5">
+        <div className="space-y-1 rounded-lg border border-border bg-surface p-6">
           <p className="text-sm font-medium text-foreground">
             No budgets set for {month}
           </p>
@@ -325,7 +454,7 @@ export function BudgetsSection({
           </p>
         </div>
       ) : (
-        <ul className="divide-y divide-border border-t border-b border-border">
+        <ul className="divide-y divide-border rounded-lg border border-border bg-surface px-5">
           {budgets.map((budget) => {
             const isOver = budget.remainingMinor < 0;
             const isNear = !isOver && budget.utilizationPct >= 80;
@@ -341,6 +470,11 @@ export function BudgetsSection({
                   <div className="min-w-0">
                     <p className="font-medium text-foreground">
                       {budget.categoryName}
+                      {budget.rollover && (
+                        <span className="ml-2 rounded bg-muted px-1.5 py-0.5 text-[11px] font-normal text-muted-foreground">
+                          Rollover
+                        </span>
+                      )}
                     </p>
                     <p className="tabular-mono text-xs text-muted-foreground">
                       {formatMinor(budget.spentMinor, currency)} of{" "}
@@ -408,7 +542,7 @@ export function BudgetsSection({
                           disabled={busy}
                           onClick={() => startEdit(budget)}
                         >
-                          <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                          <Pencil className="h-3.5 w-3.5" strokeWidth={ICON_STROKE_WIDTH} aria-hidden="true" />
                           Edit
                         </Button>
                         <Button
@@ -421,6 +555,7 @@ export function BudgetsSection({
                         >
                           <Trash2
                             className="h-3.5 w-3.5 text-muted-foreground"
+                            strokeWidth={ICON_STROKE_WIDTH}
                             aria-hidden="true"
                           />
                         </Button>
@@ -428,7 +563,7 @@ export function BudgetsSection({
                     )}
                   </div>
                 ) : (
-                  <div className="space-y-3 border-l-2 border-primary bg-surface p-3">
+                  <div className="space-y-3 border-l-2 border-primary bg-background p-3">
                     <div className="space-y-1">
                       <label
                         htmlFor={`edit-budget-${budget.id}`}
