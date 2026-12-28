@@ -15,7 +15,7 @@ import type { DatabasePool } from "./pool.js";
 interface RawUserRow {
   id: string;
   email: string;
-  password_hash: string;
+  password_hash: string | null;
   default_currency: string;
   pay_cycle_next_date: string | null;
   onboarding_completed_at: Date | null;

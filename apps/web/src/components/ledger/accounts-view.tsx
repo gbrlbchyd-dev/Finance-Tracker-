@@ -9,7 +9,7 @@ import {
   type CategoryKind,
 } from "@finance-tracker/shared";
 import { ArrowRight, Plus, Trash2 } from "lucide-react";
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { SegmentedShareBar } from "@/components/ui/data-viz";
 import { ACCOUNT_TYPE_ICONS, ICON_STROKE_WIDTH } from "@/components/ui/icons";
@@ -22,6 +22,13 @@ import {
   deleteCategory,
   updateAccount,
 } from "@/lib/api";
+
+const STARTER_CATEGORIES: ReadonlyArray<{ name: string; kind: CategoryKind }> = [
+  { name: "Food & Groceries", kind: "expense" },
+  { name: "Bills & Utilities", kind: "expense" },
+  { name: "Transport", kind: "expense" },
+  { name: "Salary", kind: "income" },
+];
 
 const ACCOUNT_TYPES: ReadonlyArray<{ value: AccountType; label: string }> = [
   { value: "e_wallet", label: "E-wallet" },
@@ -65,6 +72,10 @@ export function AccountsView({
 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setCurrency(defaultCurrency);
+  }, [defaultCurrency]);
 
   // Per-currency liquidity buckets (ISO 4217 — never mix distinct currencies)
   const currencyBuckets = new Map<string, { liquid: number; excluded: number }>();
@@ -174,6 +185,32 @@ export function AccountsView({
       await onRefresh();
     } catch (err) {
       setError(err instanceof ApiClientError ? err.message : "Could not delete category.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleAddStarterCategories = async (): Promise<void> => {
+    setBusy(true);
+    setError(null);
+    try {
+      for (const preset of STARTER_CATEGORIES) {
+        const exists = categories.some(
+          (c) =>
+            c.kind === preset.kind &&
+            c.name.toLowerCase() === preset.name.toLowerCase(),
+        );
+        if (!exists) {
+          await createCategory(preset);
+        }
+      }
+      await onRefresh();
+    } catch (err) {
+      setError(
+        err instanceof ApiClientError
+          ? err.message
+          : "Could not add starter categories.",
+      );
     } finally {
       setBusy(false);
     }
@@ -514,7 +551,22 @@ export function AccountsView({
             </Button>
           </form>
 
-          {categories.length > 0 && (
+          {categories.length === 0 ? (
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4">
+              <p className="text-xs text-muted-foreground">
+                Start quickly with common categories (Food &amp; Groceries, Bills &amp; Utilities, Transport, Salary).
+              </p>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={busy}
+                onClick={() => void handleAddStarterCategories()}
+              >
+                Add starter categories
+              </Button>
+            </div>
+          ) : (
             <ul className="divide-y divide-border border-t border-border">
               {categories.map((cat) => (
                 <li

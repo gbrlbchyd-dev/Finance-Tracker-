@@ -1,11 +1,19 @@
 import { randomUUID } from "node:crypto";
 import {
+  AccountResponseSchema,
   ApiErrorResponseSchema,
+  BudgetResponseSchema,
+  BudgetsListResponseSchema,
+  CategoryResponseSchema,
   DashboardSummaryResponseSchema,
+  ExportJsonResponseSchema,
   HealthResponseSchema,
   LoginResponseSchema,
   MeResponseSchema,
   OnboardingCompleteResponseSchema,
+  PayRecurringBillResponseSchema,
+  RecurringBillResponseSchema,
+  TransactionsListResponseSchema,
 } from "@finance-tracker/shared";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createApp } from "../app.js";
@@ -44,11 +52,12 @@ function extractSessionCookie(response: Response): string {
 }
 
 describe.skipIf(!INTEGRATION_DATABASE_URL)(
-  "PostgreSQL integration (auth, onboarding, dashboard)",
+  "PostgreSQL integration (auth, oauth, onboarding, ledger, bills, budgets, export)",
   () => {
     let pool: DatabasePool;
     let app: ReturnType<typeof createApp>;
     const testEmail = `ci-integration-${randomUUID()}@example.test`;
+    const googleTestEmail = `ci-google-${randomUUID()}@example.test`;
     const testPassword = "correct horse battery staple 42";
     let sessionCookie = "";
 
@@ -92,9 +101,10 @@ describe.skipIf(!INTEGRATION_DATABASE_URL)(
         return;
       }
       try {
-        await pool.query("DELETE FROM users WHERE lower(email) = lower($1)", [
-          testEmail,
-        ]);
+        await pool.query(
+          "DELETE FROM users WHERE lower(email) IN (lower($1), lower($2))",
+          [testEmail, googleTestEmail],
+        );
       } finally {
         await pool.end();
       }
@@ -254,6 +264,193 @@ describe.skipIf(!INTEGRATION_DATABASE_URL)(
         expect(okBody.needsOnboarding).toBe(false);
         expect(okBody.user.email).toBe(testEmail.toLowerCase());
       }
+    });
+
+    it("interconnects accounts, multi-currency summaries, category-tagged bill payments, budgets, Safe-to-Spend, and JSON export", async () => {
+      // 1. Add a PHP account and a USD account
+      const phpAccRes = await app.request("/api/accounts", {
+        method: "POST",
+        headers: {
+          Origin: ORIGIN,
+          Cookie: sessionCookie,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          name: "BPI PHP",
+          type: "bank",
+          currency: "PHP",
+          openingBalanceMinor: 200_000,
+          isLiquid: true,
+        }),
+      });
+      expect(phpAccRes.status).toBe(201);
+      const phpAcc = AccountResponseSchema.parse(await phpAccRes.json()).account;
+
+      const usdAccRes = await app.request("/api/accounts", {
+        method: "POST",
+        headers: {
+          Origin: ORIGIN,
+          Cookie: sessionCookie,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          name: "Wise USD",
+          type: "bank",
+          currency: "USD",
+          openingBalanceMinor: 100_000,
+          isLiquid: true,
+        }),
+      });
+      expect(usdAccRes.status).toBe(201);
+      const usdAcc = AccountResponseSchema.parse(await usdAccRes.json()).account;
+
+      // 2. Log USD expense — must NOT leak into unfiltered PHP summary
+      const usdTxRes = await app.request("/api/transactions", {
+        method: "POST",
+        headers: {
+          Origin: ORIGIN,
+          Cookie: sessionCookie,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          accountId: usdAcc.id,
+          type: "expense",
+          amountMinor: 5_000,
+          occurredOn: "2027-01-03",
+          note: "USD Cloud hosting",
+        }),
+      });
+      expect(usdTxRes.status).toBe(201);
+
+      // 3. Create expense category + budget for 2027-01
+      const catRes = await app.request("/api/categories", {
+        method: "POST",
+        headers: {
+          Origin: ORIGIN,
+          Cookie: sessionCookie,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ name: "Utilities", kind: "expense" }),
+      });
+      expect(catRes.status).toBe(201);
+      const utilCat = CategoryResponseSchema.parse(await catRes.json()).category;
+
+      const budgetRes = await app.request("/api/budgets", {
+        method: "POST",
+        headers: {
+          Origin: ORIGIN,
+          Cookie: sessionCookie,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          categoryId: utilCat.id,
+          month: "2027-01",
+          limitMinor: 300_000,
+          rollover: false,
+        }),
+      });
+      expect(budgetRes.status).toBe(201);
+      expect(BudgetResponseSchema.parse(await budgetRes.json()).budget.spentMinor).toBe(0);
+
+      // 4. Create and pay recurring bill WITH the Utilities category
+      const billRes = await app.request("/api/recurring-bills", {
+        method: "POST",
+        headers: {
+          Origin: ORIGIN,
+          Cookie: sessionCookie,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          accountId: phpAcc.id,
+          name: "Fiber Internet",
+          amountMinor: 169_900,
+          nextDueDate: "2027-01-06",
+        }),
+      });
+      expect(billRes.status).toBe(201);
+      const bill = RecurringBillResponseSchema.parse(await billRes.json()).bill;
+
+      const payRes = await app.request(`/api/recurring-bills/${bill.id}/pay`, {
+        method: "POST",
+        headers: {
+          Origin: ORIGIN,
+          Cookie: sessionCookie,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          accountId: phpAcc.id,
+          categoryId: utilCat.id,
+          paidOn: "2027-01-06",
+          recordTransaction: true,
+        }),
+      });
+      expect(payRes.status).toBe(200);
+      const paid = PayRecurringBillResponseSchema.parse(await payRes.json());
+      expect(paid.transaction?.categoryId).toBe(utilCat.id);
+      expect(paid.bill.nextDueDate).toBe("2027-02-06");
+
+      // 5. Verify Budgets reflects the categorized bill payment
+      const budgetsAfterRes = await app.request("/api/budgets?month=2027-01", {
+        headers: { Cookie: sessionCookie },
+      });
+      expect(budgetsAfterRes.status).toBe(200);
+      const budgetsAfter = BudgetsListResponseSchema.parse(await budgetsAfterRes.json());
+      expect(budgetsAfter.totalSpentMinor).toBe(169_900);
+
+      // 6. Verify unfiltered /api/transactions summary excludes USD expense
+      const txListRes = await app.request("/api/transactions?month=2027-01", {
+        headers: { Cookie: sessionCookie },
+      });
+      expect(txListRes.status).toBe(200);
+      const txList = TransactionsListResponseSchema.parse(await txListRes.json());
+      expect(txList.transactions.some((t) => t.accountCurrency === "USD")).toBe(true);
+      expect(txList.summary.expenseMinor).toBe(169_900);
+
+      // 7. Verify account-filtered /api/transactions summary returns USD expense
+      const usdListRes = await app.request(
+        `/api/transactions?month=2027-01&accountId=${usdAcc.id}`,
+        { headers: { Cookie: sessionCookie } },
+      );
+      expect(usdListRes.status).toBe(200);
+      const usdList = TransactionsListResponseSchema.parse(await usdListRes.json());
+      expect(usdList.summary.expenseMinor).toBe(5_000);
+
+      // 8. Verify JSON export contains all reconciled records without secrets
+      const exportRes = await app.request("/api/export/json", {
+        headers: { Cookie: sessionCookie },
+      });
+      expect(exportRes.status).toBe(200);
+      const rawExportText = await exportRes.text();
+      expect(rawExportText).not.toContain("passwordHash");
+      expect(rawExportText).not.toContain("totpSecret");
+      const exported = ExportJsonResponseSchema.parse(JSON.parse(rawExportText));
+      expect(exported.accounts).toHaveLength(3);
+      expect(exported.transactions).toHaveLength(2);
+      expect(exported.recurringBills).toHaveLength(2);
+      expect(exported.budgets).toHaveLength(1);
+    });
+
+    it("supports nullable password_hash and oauth_identities via 0003_google_oauth.sql", async () => {
+      const authRepo = createPgAuthRepository(pool);
+      const first = await authRepo.findOrCreateGoogleUser({
+        providerUserId: `sub-${randomUUID()}`,
+        email: googleTestEmail,
+      });
+      expect(first.isNew).toBe(true);
+      expect(first.user.passwordHash).toBeNull();
+
+      const second = await authRepo.findOrCreateGoogleUser({
+        providerUserId: `sub-relink-${randomUUID()}`,
+        email: googleTestEmail.toUpperCase(),
+      });
+      expect(second.isNew).toBe(false);
+      expect(second.user.id).toBe(first.user.id);
+
+      const oidRes = await pool.query<{ count: string }>(
+        "SELECT COUNT(*)::text AS count FROM oauth_identities WHERE user_id = $1",
+        [first.user.id],
+      );
+      expect(Number(oidRes.rows[0]?.count ?? "0")).toBeGreaterThanOrEqual(1);
     });
   },
 );

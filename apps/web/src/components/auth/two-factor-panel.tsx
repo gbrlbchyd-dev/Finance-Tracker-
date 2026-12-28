@@ -86,7 +86,7 @@ export function TwoFactorPanel({
       const trimmed = disableCode.trim();
       const isTotp = /^\d{6}$/.test(trimmed);
       await disableTwoFactor({
-        password: disablePassword,
+        ...(user.hasPassword ? { password: disablePassword } : {}),
         ...(isTotp ? { totpCode: trimmed } : { recoveryCode: trimmed }),
       });
       setDisablePassword("");
@@ -213,22 +213,25 @@ export function TwoFactorPanel({
         {user.totpEnabled && (
           <form onSubmit={handleDisable} className="space-y-4">
             <p className="text-sm text-muted-foreground">
-              Enter your current password and either a 6-digit authenticator code
-              or an unused recovery code to turn off two-factor authentication.
+              {user.hasPassword
+                ? "Enter your current password and either a 6-digit authenticator code or an unused recovery code to turn off two-factor authentication."
+                : "Enter a 6-digit authenticator code or an unused recovery code to turn off two-factor authentication."}
             </p>
-            <div className="space-y-1.5">
-              <label htmlFor="disable-password" className="block text-sm font-medium">
-                Current password
-              </label>
-              <Input
-                id="disable-password"
-                type="password"
-                autoComplete="current-password"
-                required
-                value={disablePassword}
-                onChange={(e) => setDisablePassword(e.target.value)}
-              />
-            </div>
+            {user.hasPassword && (
+              <div className="space-y-1.5">
+                <label htmlFor="disable-password" className="block text-sm font-medium">
+                  Current password
+                </label>
+                <Input
+                  id="disable-password"
+                  type="password"
+                  autoComplete="current-password"
+                  required
+                  value={disablePassword}
+                  onChange={(e) => setDisablePassword(e.target.value)}
+                />
+              </div>
+            )}
             <div className="space-y-1.5">
               <label htmlFor="disable-mfa-code" className="block text-sm font-medium">
                 6-digit code or recovery code

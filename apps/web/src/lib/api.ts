@@ -3,6 +3,7 @@ import {
   AccountResponseSchema,
   AccountsListResponseSchema,
   ApiErrorResponseSchema,
+  AuthProvidersResponseSchema,
   BudgetResponseSchema,
   BudgetsListResponseSchema,
   CategoriesListResponseSchema,
@@ -23,6 +24,7 @@ import {
   TransferResponseSchema,
   type AccountResponse,
   type AccountsListResponse,
+  type AuthProvidersResponse,
   type BudgetResponse,
   type BudgetsListResponse,
   type CategoriesListResponse,
@@ -36,6 +38,7 @@ import {
   type DashboardSummaryQuery,
   type DashboardSummaryResponse,
   type ExportDataset,
+  type GoogleMfaVerifyRequest,
   type HealthResponse,
   type LoginRequest,
   type LoginResponse,
@@ -328,6 +331,30 @@ export function loginAccount(
 export function logoutAccount(options: SlowOption = {}): Promise<OkResponse> {
   return requestJson("/api/auth/logout", OkResponseSchema, {
     method: "POST",
+    ...options,
+  });
+}
+
+export function fetchAuthProviders(
+  options: SlowOption = {},
+): Promise<AuthProvidersResponse> {
+  return requestJson("/api/auth/providers", AuthProvidersResponseSchema, {
+    method: "GET",
+    ...options,
+  });
+}
+
+export function getGoogleAuthStartUrl(): string {
+  return buildApiUrl("/api/auth/google/start");
+}
+
+export function completeGoogleMfa(
+  input: GoogleMfaVerifyRequest,
+  options: SlowOption = {},
+): Promise<MeResponse> {
+  return requestJson("/api/auth/google/mfa", MeResponseSchema, {
+    method: "POST",
+    body: input,
     ...options,
   });
 }

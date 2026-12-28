@@ -126,6 +126,7 @@ export function createRecurringBillsRoutes(options: {
       userId: user.id,
       billId,
       accountId: body.accountId,
+      categoryId: body.categoryId,
       paidOn,
       recordTransaction: body.recordTransaction,
     });

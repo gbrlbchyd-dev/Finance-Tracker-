@@ -20,9 +20,20 @@ import { Input } from "@/components/ui/input";
 import {
   ApiClientError,
   createBudget,
+  createCategory,
   deleteBudget,
   updateBudget,
 } from "@/lib/api";
+
+const STARTER_CATEGORIES: ReadonlyArray<{
+  name: string;
+  kind: "expense" | "income";
+}> = [
+  { name: "Food & Groceries", kind: "expense" },
+  { name: "Bills & Utilities", kind: "expense" },
+  { name: "Transport", kind: "expense" },
+  { name: "Salary", kind: "income" },
+];
 
 const SELECT_CLASS =
   "motion-crisp min-h-11 w-full rounded-md border border-border-control bg-surface px-3 py-2 text-base text-foreground";
@@ -231,6 +242,34 @@ export function BudgetsSection({
     }
   };
 
+  const handleAddStarterCategories = async (): Promise<void> => {
+    setError(null);
+    setNotice(null);
+    setBusy(true);
+    try {
+      for (const preset of STARTER_CATEGORIES) {
+        const exists = categories.some(
+          (c) =>
+            c.kind === preset.kind &&
+            c.name.toLowerCase() === preset.name.toLowerCase(),
+        );
+        if (!exists) {
+          await createCategory(preset);
+        }
+      }
+      setNotice("Added starter categories (Food & Groceries, Bills & Utilities, Transport, Salary).");
+      await onRefresh();
+    } catch (err) {
+      setError(
+        err instanceof ApiClientError
+          ? err.message
+          : "Could not add starter categories.",
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <section aria-labelledby="budgets-heading" className="space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-3">
@@ -286,14 +325,24 @@ export function BudgetsSection({
               {showAddForm ? "Close" : "Add budget"}
             </Button>
           ) : expenseCategories.length === 0 ? (
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={onGoToAccounts}
-            >
-              Create expense category
-            </Button>
+            <div className="flex flex-wrap gap-2">
+              <Button
+                type="button"
+                size="sm"
+                disabled={busy}
+                onClick={() => void handleAddStarterCategories()}
+              >
+                Add starter categories
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={onGoToAccounts}
+              >
+                Create custom category
+              </Button>
+            </div>
           ) : null}
         </div>
       </div>
@@ -449,7 +498,7 @@ export function BudgetsSection({
           </p>
           <p className="text-xs text-muted-foreground">
             {expenseCategories.length === 0
-              ? "Add an expense category in Accounts first, then set a calm monthly spending target."
+              ? "Add starter categories above (or create a custom category in Accounts), then set a calm monthly spending target."
               : "Set a monthly limit on any expense category to see calm progress indicators here."}
           </p>
         </div>

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import {
   ApiErrorResponseSchema,
+  AuthProvidersResponseSchema,
   LoginResponseSchema,
   MeResponseSchema,
   TotpSetupResponseSchema,
@@ -31,6 +32,7 @@ function createTestLogger(): Logger {
 
 function createMemoryAuthRepo(): AuthRepository {
   const users = new Map<string, UserRecord>();
+  const oauthIdentities = new Map<string, string>();
   const sessions = new Map<string, { userId: string; expiresAt: string }>();
   const recoveryCodes = new Map<string, Array<RecoveryCodeRecord & { usedAt: string | null }>>();
 
@@ -58,6 +60,38 @@ function createMemoryAuthRepo(): AuthRepository {
       };
       users.set(user.id, user);
       return user;
+    },
+    async findOrCreateGoogleUser({ providerUserId, email }) {
+      const existingUserId = oauthIdentities.get(`google:${providerUserId}`);
+      if (existingUserId) {
+        const linked = users.get(existingUserId);
+        if (linked) {
+          return { user: linked, isNew: false };
+        }
+      }
+      const normalized = email.toLowerCase();
+      for (const existing of users.values()) {
+        if (existing.email.toLowerCase() === normalized) {
+          oauthIdentities.set(`google:${providerUserId}`, existing.id);
+          return { user: existing, isNew: false };
+        }
+      }
+      const nowIso = new Date().toISOString();
+      const user: UserRecord = {
+        id: randomUUID(),
+        email: normalized,
+        passwordHash: null,
+        defaultCurrency: "PHP",
+        payCycleNextDate: null,
+        onboardingCompletedAt: null,
+        totpSecretEncrypted: null,
+        totpEnabled: false,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+      users.set(user.id, user);
+      oauthIdentities.set(`google:${providerUserId}`, user.id);
+      return { user, isNew: true };
     },
     async findUserByEmail(email) {
       for (const user of users.values()) {
@@ -431,5 +465,229 @@ describe("auth & optional TOTP 2FA routes", () => {
     const me = MeResponseSchema.parse(await meRes.json());
     expect(me.user.payCycleNextDate).toBeNull();
     expect(me.user.defaultCurrency).toBe("USD");
+  });
+
+  it("exposes GET /api/auth/providers=false and 404s /google/start when unconfigured", async () => {
+    const authRepo = createMemoryAuthRepo();
+    const app = createApp({
+      checkDatabase: async () => ({ status: "connected", latencyMs: 5 }),
+      logger: createTestLogger(),
+      auth: {
+        authRepo,
+        frontendOrigin: ORIGIN,
+        cookieSecure: false,
+        sessionTtlHours: 168,
+        totpEncryptionKey: KEY,
+      },
+    });
+
+    const providersRes = await app.request("/api/auth/providers");
+    expect(providersRes.status).toBe(200);
+    expect(AuthProvidersResponseSchema.parse(await providersRes.json())).toEqual({
+      google: false,
+    });
+
+    const startRes = await app.request("/api/auth/google/start");
+    expect(startRes.status).toBe(404);
+    expect(ApiErrorResponseSchema.parse(await startRes.json()).error.code).toBe(
+      "PROVIDER_DISABLED",
+    );
+  });
+
+  it("completes Google OAuth PKCE flow, links verified emails, enforces MFA, and handles passwordless 2FA disable", async () => {
+    const fixedNow = 1_766_827_200_000;
+    const authRepo = createMemoryAuthRepo();
+    let mockProfile = {
+      sub: "google-sub-123",
+      email: "oauth-new@example.com",
+      emailVerified: true,
+    };
+    const verifier = {
+      exchangeCodeAndVerify: vi.fn(async () => mockProfile),
+    };
+
+    const app = createApp({
+      checkDatabase: async () => ({ status: "connected", latencyMs: 5 }),
+      logger: createTestLogger(),
+      auth: {
+        authRepo,
+        frontendOrigin: ORIGIN,
+        cookieSecure: false,
+        sessionTtlHours: 168,
+        totpEncryptionKey: KEY,
+        now: () => fixedNow,
+        googleOAuth: {
+          clientId: "test-client-id.apps.googleusercontent.com",
+          clientSecret: "test-client-secret",
+          redirectUri: `${ORIGIN}/api/auth/google/callback`,
+          verifier,
+        },
+      },
+    });
+
+    // 1. Provider discovery reports google: true
+    const providersRes = await app.request("/api/auth/providers");
+    expect(providersRes.status).toBe(200);
+    expect(AuthProvidersResponseSchema.parse(await providersRes.json())).toEqual({
+      google: true,
+    });
+
+    // 2. Start OAuth flow & capture state + encrypted cookie
+    const startRes = await app.request("/api/auth/google/start");
+    expect(startRes.status).toBe(302);
+    const authorizeLocation = startRes.headers.get("location") ?? "";
+    expect(authorizeLocation).toContain("https://accounts.google.com/o/oauth2/v2/auth");
+    expect(authorizeLocation).toContain("code_challenge_method=S256");
+    const authorizeUrl = new URL(authorizeLocation);
+    const state = authorizeUrl.searchParams.get("state") ?? "";
+    expect(state.length).toBeGreaterThan(10);
+    const stateCookie = extractCookieHeader(startRes);
+    expect(stateCookie).toContain("pm_oauth_state=");
+
+    // 3. Invalid state redirects cleanly to error query
+    const badStateRes = await app.request(
+      `/api/auth/google/callback?code=abc&state=wrong-state`,
+      { headers: { Cookie: stateCookie } },
+    );
+    expect(badStateRes.status).toBe(302);
+    expect(badStateRes.headers.get("location")).toBe(
+      `${ORIGIN}/?auth_error=google_state_invalid`,
+    );
+
+    // 4. Valid callback creates passwordless user (hasPassword=false)
+    const cbRes = await app.request(
+      `/api/auth/google/callback?code=valid-code&state=${encodeURIComponent(state)}`,
+      { headers: { Cookie: stateCookie } },
+    );
+    expect(cbRes.status).toBe(302);
+    expect(cbRes.headers.get("location")).toBe(`${ORIGIN}/`);
+    const setCookies = cbRes.headers.getSetCookie();
+    const sessionPair =
+      setCookies
+        .find((c) => c.startsWith("ft_session="))
+        ?.split(";")[0] ?? "";
+    expect(sessionPair).toContain("ft_session=");
+
+    const meRes = await app.request("/api/me", { headers: { Cookie: sessionPair } });
+    expect(meRes.status).toBe(200);
+    const me = MeResponseSchema.parse(await meRes.json());
+    expect(me.user.email).toBe("oauth-new@example.com");
+    expect(me.user.hasPassword).toBe(false);
+    expect(me.needsOnboarding).toBe(true);
+
+    // 5. Password login fails with 401 on passwordless account
+    const pwLoginRes = await app.request("/api/auth/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: ORIGIN },
+      body: JSON.stringify({
+        email: "oauth-new@example.com",
+        password: "some-random-password",
+      }),
+    });
+    expect(pwLoginRes.status).toBe(401);
+
+    // 6. Enable 2FA on passwordless user -> next Google sign-in MUST require MFA
+    const setupRes = await app.request("/api/auth/2fa/setup", {
+      method: "POST",
+      headers: { Origin: ORIGIN, Cookie: sessionPair },
+    });
+    const setup = TotpSetupResponseSchema.parse(await setupRes.json());
+    const totpCode = generateTotpCode(setup.secret, fixedNow);
+    const verifyRes = await app.request("/api/auth/2fa/verify", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Origin: ORIGIN,
+        Cookie: sessionPair,
+      },
+      body: JSON.stringify({ code: totpCode }),
+    });
+    expect(verifyRes.status).toBe(200);
+
+    const startRes2 = await app.request("/api/auth/google/start");
+    const state2 = new URL(startRes2.headers.get("location") ?? "").searchParams.get("state") ?? "";
+    const stateCookie2 = extractCookieHeader(startRes2);
+    mockProfile = {
+      sub: "google-sub-123",
+      email: "oauth-new@example.com",
+      emailVerified: true,
+    };
+    const mfaCbRes = await app.request(
+      `/api/auth/google/callback?code=valid-code-2&state=${encodeURIComponent(state2)}`,
+      { headers: { Cookie: stateCookie2 } },
+    );
+    expect(mfaCbRes.status).toBe(302);
+    expect(mfaCbRes.headers.get("location")).toBe(`${ORIGIN}/?auth=google_mfa`);
+    const mfaCookie =
+      mfaCbRes.headers
+        .getSetCookie()
+        .find((c) => c.startsWith("pm_oauth_mfa="))
+        ?.split(";")[0] ?? "";
+    expect(mfaCookie).toContain("pm_oauth_mfa=");
+
+    const mfaVerifyRes = await app.request("/api/auth/google/mfa", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Origin: ORIGIN,
+        Cookie: mfaCookie,
+      },
+      body: JSON.stringify({ totpCode }),
+    });
+    expect(mfaVerifyRes.status).toBe(200);
+    const mfaSessionPair =
+      mfaVerifyRes.headers
+        .getSetCookie()
+        .find((c) => c.startsWith("ft_session="))
+        ?.split(";")[0] ?? "";
+    expect(mfaSessionPair).toContain("ft_session=");
+
+    // 7. Passwordless user can disable 2FA with valid TOTP code and no password
+    const disableRes = await app.request("/api/auth/2fa/disable", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Origin: ORIGIN,
+        Cookie: mfaSessionPair,
+      },
+      body: JSON.stringify({ totpCode }),
+    });
+    expect(disableRes.status).toBe(200);
+
+    // 8. Links to an existing password account when emailVerified=true
+    await app.request("/api/auth/register", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: ORIGIN },
+      body: JSON.stringify({
+        email: "existing@example.com",
+        password: "strong-existing-passphrase",
+      }),
+    });
+    const startRes3 = await app.request("/api/auth/google/start");
+    const state3 = new URL(startRes3.headers.get("location") ?? "").searchParams.get("state") ?? "";
+    const stateCookie3 = extractCookieHeader(startRes3);
+    mockProfile = {
+      sub: "google-sub-existing",
+      email: "existing@example.com",
+      emailVerified: true,
+    };
+    const linkCbRes = await app.request(
+      `/api/auth/google/callback?code=valid-code-3&state=${encodeURIComponent(state3)}`,
+      { headers: { Cookie: stateCookie3 } },
+    );
+    expect(linkCbRes.status).toBe(302);
+    expect(linkCbRes.headers.get("location")).toBe(`${ORIGIN}/`);
+    const linkedSession =
+      linkCbRes.headers
+        .getSetCookie()
+        .find((c) => c.startsWith("ft_session="))
+        ?.split(";")[0] ?? "";
+    const linkedMe = MeResponseSchema.parse(
+      await (
+        await app.request("/api/me", { headers: { Cookie: linkedSession } })
+      ).json(),
+    );
+    expect(linkedMe.user.email).toBe("existing@example.com");
+    expect(linkedMe.user.hasPassword).toBe(true);
   });
 });

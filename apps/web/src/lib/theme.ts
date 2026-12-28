@@ -53,3 +53,18 @@ export function subscribeToThemeStorage(
   window.addEventListener("storage", handler);
   return () => window.removeEventListener("storage", handler);
 }
+
+export function resolveEffectiveTheme(
+  preference: ThemePreference,
+): "light" | "dark" {
+  if (preference === "light" || preference === "dark") {
+    return preference;
+  }
+  if (
+    typeof window !== "undefined" &&
+    window.matchMedia?.("(prefers-color-scheme: dark)").matches
+  ) {
+    return "dark";
+  }
+  return "light";
+}

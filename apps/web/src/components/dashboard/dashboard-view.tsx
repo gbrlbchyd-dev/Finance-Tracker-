@@ -1,6 +1,7 @@
 import {
   formatMinor,
   type BudgetsListResponse,
+  type Category,
   type DashboardSummaryResponse,
   type MonthlyCashflowPoint,
   type RecurringBill,
@@ -140,12 +141,13 @@ function InteractiveCashflowChart({
         </p>
       ) : (
         <div className="space-y-4">
-          <div
-            role="group"
-            aria-label={chartSummaryText}
-            onKeyDown={handleKeyDown}
-            className="grid grid-cols-6 items-end gap-2 border-b border-border pt-2 pb-2"
-          >
+          <div className="overflow-x-auto">
+            <div
+              role="group"
+              aria-label={chartSummaryText}
+              onKeyDown={handleKeyDown}
+              className="grid min-w-[280px] grid-cols-6 items-end gap-2 border-b border-border pt-2 pb-2"
+            >
             {history.map((point, index) => {
               const showIncome = metric !== "expense";
               const showExpense = metric !== "income";
@@ -204,13 +206,14 @@ function InteractiveCashflowChart({
                 </button>
               );
             })}
+            </div>
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-3">
             {activePoint && (
               <dl
                 aria-live="polite"
-                className="grid flex-1 grid-cols-3 gap-4 text-sm"
+                className="grid flex-1 grid-cols-1 gap-3 text-sm sm:grid-cols-3 sm:gap-4"
               >
                 <div>
                   <dt className="text-xs text-muted-foreground">
@@ -274,6 +277,7 @@ export interface DashboardViewProps {
   summary: DashboardSummaryResponse | null;
   allBills: RecurringBill[];
   budgetsData: BudgetsListResponse | null;
+  categories?: Category[];
   recentTransactions: Transaction[];
   loading: boolean;
   onRefresh: () => Promise<void>;
@@ -281,6 +285,7 @@ export interface DashboardViewProps {
   onViewAllTransactions: () => void;
   onGoToAccounts: () => void;
   onGoToBudgets: () => void;
+  onGoToSecurity?: () => void;
   onInspectAccount: (accountId: string) => void;
 }
 
@@ -288,6 +293,7 @@ export function DashboardView({
   summary,
   allBills,
   budgetsData,
+  categories = [],
   recentTransactions,
   loading,
   onRefresh,
@@ -295,6 +301,7 @@ export function DashboardView({
   onViewAllTransactions,
   onGoToAccounts,
   onGoToBudgets,
+  onGoToSecurity,
   onInspectAccount,
 }: DashboardViewProps) {
   const scrollToBills = (): void => {
@@ -318,6 +325,8 @@ export function DashboardView({
 
   const { safeToSpend, currency } = summary;
   const isNegative = safeToSpend.safeToSpendMinor < 0;
+  const isPaydayOverdue =
+    summary.daysUntilPayday !== null && summary.daysUntilPayday < 0;
   const safeMarginPct =
     safeToSpend.liquidBalanceMinor > 0
       ? Math.round(
@@ -369,9 +378,19 @@ export function DashboardView({
             >
               {formatMinor(safeToSpend.safeToSpendMinor, currency)}
             </p>
-            <p className="tabular-mono text-xs text-muted-foreground">
-              {formatPaydayLabel(summary.payCycleNextDate, summary.daysUntilPayday)}
-            </p>
+            {isPaydayOverdue && onGoToSecurity ? (
+              <button
+                type="button"
+                onClick={onGoToSecurity}
+                className="motion-crisp tabular-mono inline-flex min-h-11 items-center rounded-md border border-warning px-2.5 text-left text-xs font-medium text-warning hover:bg-muted"
+              >
+                {formatPaydayLabel(summary.payCycleNextDate, summary.daysUntilPayday)}
+              </button>
+            ) : (
+              <p className="tabular-mono text-xs text-muted-foreground">
+                {formatPaydayLabel(summary.payCycleNextDate, summary.daysUntilPayday)}
+              </p>
+            )}
           </div>
 
           <div className="flex flex-wrap gap-2">
@@ -511,6 +530,7 @@ export function DashboardView({
             currency={currency}
             asOfDate={summary.asOfDate}
             accounts={summary.accounts}
+            categories={categories}
             upcomingBills={summary.upcomingBills}
             allBills={allBills}
             loading={loading}
