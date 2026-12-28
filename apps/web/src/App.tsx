@@ -42,6 +42,7 @@ import { ProfilePreferencesPanel } from "@/components/security/profile-preferenc
 import { TrustFooterLinks } from "@/components/security/trust-dialogs";
 import { Button } from "@/components/ui/button";
 import { ICON_STROKE_WIDTH } from "@/components/ui/icons";
+import { MobileAccountMenu } from "@/components/ui/mobile-account-menu";
 import {
   ThemePreferenceSelector,
   ThemeToggleButton,
@@ -626,7 +627,7 @@ export function App() {
                   onClick={() => switchTab("overview")}
                   className="motion-crisp inline-flex min-h-11 min-w-11 shrink-0 items-center rounded-md pr-1 text-foreground hover:opacity-85 lg:hidden"
                 >
-                  <PaymarginLogo variant="full" className="block h-6 w-[106px] shrink-0 sm:h-7 sm:w-[123px]" />
+                  <PaymarginLogo variant="full" className="block h-6 w-[98px] shrink-0 sm:h-7 sm:w-[114px]" />
                   <span className="sr-only">{BRAND.name} — Overview</span>
                 </button>
                 <div className="hidden items-center gap-2.5 text-xs text-muted-foreground lg:flex">
@@ -639,7 +640,7 @@ export function App() {
                 </div>
               </div>
 
-              <div className="flex shrink-0 items-center gap-2">
+              <div className="hidden shrink-0 items-center gap-2 lg:flex">
                 {activeTab !== "overview" && activeTab !== "transactions" && (
                   <Button
                     type="button"
@@ -647,8 +648,7 @@ export function App() {
                     onClick={openAddTransaction}
                   >
                     <Plus className="h-4 w-4" strokeWidth={ICON_STROKE_WIDTH} aria-hidden="true" />
-                    <span className="hidden sm:inline">Add transaction</span>
-                    <span className="sm:hidden">Add</span>
+                    <span>Add transaction</span>
                   </Button>
                 )}
                 <ThemeToggleButton theme={theme} onChange={handleThemeChange} />
@@ -661,9 +661,21 @@ export function App() {
                   aria-label="Sign out"
                 >
                   <LogOut className="h-4 w-4" strokeWidth={ICON_STROKE_WIDTH} aria-hidden="true" />
-                  <span className="hidden sm:inline">Sign out</span>
+                  <span>Sign out</span>
                 </Button>
               </div>
+
+              <MobileAccountMenu
+                email={user.email}
+                defaultCurrency={user.defaultCurrency}
+                theme={theme}
+                routeKey={activeTab}
+                isSecurityActive={activeTab === "security"}
+                signingOut={signingOut}
+                onThemeChange={handleThemeChange}
+                onOpenSecurity={() => switchTab("security")}
+                onSignOut={handleSignOut}
+              />
             </div>
           </header>
 
@@ -838,10 +850,12 @@ export function App() {
         {/* Mobile bottom navigation bar (Fitts's Law: >= 44px touch targets) */}
         <nav
           aria-label="Mobile navigation"
-          className="safe-bottom-bar fixed inset-x-0 bottom-0 z-30 border-t border-border bg-surface/95 backdrop-blur-sm lg:hidden"
+          className="safe-bottom-bar fixed inset-x-0 bottom-0 z-30 border-t border-border/80 bg-surface/92 backdrop-blur-md lg:hidden"
         >
-          <div className="grid grid-cols-5">
-            {NAV_ITEMS.map(({ id, shortLabel, Icon }) => {
+          <div className="grid grid-cols-5 items-stretch gap-0.5">
+            {NAV_ITEMS.filter(
+              (item) => item.id === "overview" || item.id === "transactions",
+            ).map(({ id, shortLabel, Icon }) => {
               const active = activeTab === id;
               return (
                 <button
@@ -849,17 +863,71 @@ export function App() {
                   type="button"
                   aria-current={active ? "page" : undefined}
                   onClick={() => switchTab(id)}
-                  className={`motion-crisp flex min-h-11 min-w-0 flex-col items-center justify-center gap-0.5 border-t-2 px-0.5 pt-2 pb-1 text-[10px] leading-tight font-medium tracking-[-0.01em] sm:text-[11px] ${
+                  className={`motion-crisp flex min-h-11 min-w-0 flex-col items-center justify-center gap-1 rounded-lg px-0.5 py-1.5 text-[11px] leading-tight tracking-tight ${
                     active
-                      ? "border-primary text-primary-text"
-                      : "border-transparent text-muted-foreground hover:text-foreground"
+                      ? "font-semibold text-primary-text"
+                      : "font-medium text-muted-foreground hover:text-foreground"
                   }`}
                 >
-                  <Icon
-                    className="h-4 w-4 shrink-0"
-                    strokeWidth={ICON_STROKE_WIDTH}
-                    aria-hidden="true"
-                  />
+                  <span
+                    className={`motion-crisp inline-flex h-7 w-11 items-center justify-center rounded-full ${
+                      active ? "bg-primary-wash text-primary-text" : "bg-transparent"
+                    }`}
+                  >
+                    <Icon
+                      className="h-5 w-5 shrink-0"
+                      strokeWidth={active ? 2.25 : ICON_STROKE_WIDTH}
+                      aria-hidden="true"
+                    />
+                  </span>
+                  <span className="max-w-full truncate">{shortLabel}</span>
+                </button>
+              );
+            })}
+
+            <button
+              type="button"
+              aria-label="Add transaction"
+              onClick={openAddTransaction}
+              className="motion-crisp flex min-h-11 min-w-0 flex-col items-center justify-center gap-1 rounded-lg px-0.5 py-1.5 text-[11px] leading-tight font-medium tracking-tight text-foreground hover:opacity-90"
+            >
+              <span className="inline-flex h-7 w-11 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-xs">
+                <Plus
+                  className="h-5 w-5 shrink-0"
+                  strokeWidth={2.25}
+                  aria-hidden="true"
+                />
+              </span>
+              <span className="max-w-full truncate">Add</span>
+            </button>
+
+            {NAV_ITEMS.filter(
+              (item) => item.id === "accounts" || item.id === "budgets",
+            ).map(({ id, shortLabel, Icon }) => {
+              const active = activeTab === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  aria-current={active ? "page" : undefined}
+                  onClick={() => switchTab(id)}
+                  className={`motion-crisp flex min-h-11 min-w-0 flex-col items-center justify-center gap-1 rounded-lg px-0.5 py-1.5 text-[11px] leading-tight tracking-tight ${
+                    active
+                      ? "font-semibold text-primary-text"
+                      : "font-medium text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  <span
+                    className={`motion-crisp inline-flex h-7 w-11 items-center justify-center rounded-full ${
+                      active ? "bg-primary-wash text-primary-text" : "bg-transparent"
+                    }`}
+                  >
+                    <Icon
+                      className="h-5 w-5 shrink-0"
+                      strokeWidth={active ? 2.25 : ICON_STROKE_WIDTH}
+                      aria-hidden="true"
+                    />
+                  </span>
                   <span className="max-w-full truncate">{shortLabel}</span>
                 </button>
               );
@@ -890,7 +958,7 @@ export function App() {
             }}
             className="motion-crisp inline-flex min-h-11 min-w-11 shrink-0 items-center rounded-md pr-2 text-foreground hover:opacity-85"
           >
-            <PaymarginLogo variant="full" className="block h-6 w-[106px] shrink-0 sm:h-7 sm:w-[123px]" />
+            <PaymarginLogo variant="full" className="block h-6 w-[98px] shrink-0 sm:h-7 sm:w-[114px]" />
             <span className="sr-only">{BRAND.name}</span>
           </button>
 
