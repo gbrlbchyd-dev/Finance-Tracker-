@@ -1,3 +1,5 @@
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { serve } from "@hono/node-server";
 import { createApp } from "./app.js";
 import { loadEnv } from "./config/env.js";
@@ -9,6 +11,7 @@ import { checkDatabaseHealth, createDatabasePool } from "./db/pool.js";
 import { createPgSlice5Repository } from "./db/slice5-repository.js";
 import { deriveEncryptionKey } from "./lib/crypto.js";
 import { createLogger } from "./lib/logger.js";
+import { hasBuiltWebApp } from "./lib/static-web.js";
 
 const logger = createLogger();
 const env = loadEnv();
@@ -19,9 +22,25 @@ const ledgerRepo = createPgLedgerRepository(pool);
 const dashboardRepo = createPgDashboardRepository(pool);
 const slice5Repo = createPgSlice5Repository(pool);
 
+const webDistDir = path.resolve(
+  fileURLToPath(new URL("../../web/dist", import.meta.url)),
+);
+const staticWebEnabled = hasBuiltWebApp(webDistDir);
+
+const additionalAllowedOrigins: string[] = [];
+const renderExternalUrl = process.env.RENDER_EXTERNAL_URL?.trim();
+if (renderExternalUrl) {
+  try {
+    additionalAllowedOrigins.push(new URL(renderExternalUrl).origin);
+  } catch {
+    logger.warn("Ignoring invalid RENDER_EXTERNAL_URL value");
+  }
+}
+
 const app = createApp({
   checkDatabase: () => checkDatabaseHealth(pool),
   logger,
+  webDistDir,
   auth: {
     authRepo,
     onboardingRepo,
@@ -29,6 +48,7 @@ const app = createApp({
     dashboardRepo,
     slice5Repo,
     frontendOrigin: env.FRONTEND_ORIGIN,
+    additionalAllowedOrigins,
     cookieSecure: env.COOKIE_SECURE,
     sessionTtlHours: env.SESSION_TTL_HOURS,
     totpEncryptionKey: deriveEncryptionKey(env.TOTP_ENCRYPTION_KEY),
@@ -45,6 +65,7 @@ const server = serve(
       port: info.port,
       nodeEnv: env.NODE_ENV,
       nodeVersion: process.version,
+      staticWebEnabled,
     });
   },
 );

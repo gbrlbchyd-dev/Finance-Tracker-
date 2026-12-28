@@ -18,7 +18,7 @@ Managed with `pnpm@12.21.0` workspaces on Node.js `22`:
 - **`apps/api`** — Node.js 22 + Hono + TypeScript + Zod + `argon2` (`argon2id`) + zero-dependency RFC 6238 TOTP 2FA + PostgreSQL (`pg`).
 - **`apps/web`** — React 19 + Vite + TypeScript + Tailwind CSS v4 + shadcn/ui foundation, mobile-first editorial UI with system/light/dark mode.
 - **`supabase/migrations/0001_init.sql`** — Versioned PostgreSQL schema covering `users`, `sessions`, `recovery_codes`, `accounts`, `categories`, `transactions`, `recurring_bills`, and `budgets`.
-- **`render.yaml`** — Render Blueprint deploying `finance-tracker-api` (Node Web Service, `plan: free`, `region: singapore`, `healthCheckPath: /api/health`) and `finance-tracker-web` (Static Site with SPA rewrite and security headers).
+- **`render.yaml`** — Render Blueprint deploying `finance-tracker-api` (single-origin Node Web Service, `plan: free`, `region: singapore`, `healthCheckPath: /api/health`) serving both `/api/*` and the built React SPA (`apps/web/dist`).
 
 ---
 
@@ -70,25 +70,20 @@ Managed with `pnpm@12.21.0` workspaces on Node.js `22`:
 
 ## Render Deployment (`render.yaml`)
 
-1. Push to GitHub and create a **Blueprint** on Render pointing to this repository.
-2. Fill in the `sync: false` environment variables:
-   - `finance-tracker-api`: `DATABASE_URL`, `FRONTEND_ORIGIN` (e.g. `https://<your-web>.onrender.com`). `TOTP_ENCRYPTION_KEY` is generated automatically via `generateValue: true`.
-   - `finance-tracker-web`: leave `VITE_API_BASE_URL` empty when using the recommended same-origin `/api/*` rewrite.
-3. **Important (`SameSite=Lax` cookies on `*.onrender.com`):** Because `onrender.com` is on the Public Suffix List, `web.onrender.com` and `api.onrender.com` are cross-site. Configure these **Rewrite** rules in Render Dashboard → `finance-tracker-web` → **Redirects/Rewrites** (and uncomment the matching rule in `render.yaml` with your real API hostname if Blueprint-managed):
+1. Push to GitHub and deploy **`finance-tracker-api`** as a single Node.js Web Service (`plan: free`, `region: singapore`, `healthCheckPath: /api/health`).
+2. Build Command: `pnpm install --frozen-lockfile && pnpm run build` (compiles `packages/shared`, `apps/api`, and `apps/web/dist`). Start Command: `node apps/api/dist/index.js`.
+3. When `apps/web/dist/index.html` exists, Hono serves the React SPA and static assets directly on the same origin as `/api/*` with split CSP headers (`default-src 'none'` on `/api/*`, tight web CSP on HTML/assets), eliminating any Static Site rewrite proxy, CORS issues, or `*.onrender.com` cross-site cookie blocking.
+4. Set environment variables on `finance-tracker-api`:
+   - `DATABASE_URL` (Supabase Session pooler IPv4 `:5432`)
+   - `TOTP_ENCRYPTION_KEY` (generated automatically via Blueprint `generateValue: true`)
+   - `FRONTEND_ORIGIN` (set to your exact service URL `https://<your-api>.onrender.com`; Render's `RENDER_EXTERNAL_URL` is also automatically included in the exact-origin allowlist)
+5. Note: Render free-tier web services sleep after inactivity; the frontend surfaces an honest wake-up indicator on slow initial loads.
 
-   | Order | Source | Destination | Action |
-   | :--- | :--- | :--- | :--- |
-   | 1 (top) | `/api/*` | `https://<your-api-hostname>.onrender.com/api/*` | **Rewrite** |
-   | 2 (bottom) | `/*` | `/index.html` | **Rewrite** |
+### Troubleshooting Live Auth & Hosting
 
-   If deploying cross-origin with `VITE_API_BASE_URL`, append the API origin to `connect-src` in `render.yaml`'s `Content-Security-Policy` header.
-4. Note: Render free-tier web services sleep after inactivity; the frontend surfaces an honest wake-up indicator on slow initial loads.
-
-### Troubleshooting Live Auth & Proxy Errors
-
-- **`API_PROXY_MISCONFIGURED` ("The app received a web page instead of API data"):** `GET /api/health` on the web origin returned `200 text/html` (`index.html`) instead of JSON. Confirm the `/api/*` rule exists, uses **`Rewrite`** (not `Redirect`), includes `/*` on both `Source` and `Destination` (`/api/*` → `https://<api>.onrender.com/api/*`), and sits **above** `/*` → `/index.html`.
-- **`ORIGIN_MISMATCH` (`403`):** Set `FRONTEND_ORIGIN` on `finance-tracker-api` to the exact web origin `https://<web>.onrender.com` (no trailing slash).
-- **`NETWORK_ERROR`:** Keep `VITE_API_BASE_URL` unset/blank when using the same-origin `/api/*` rewrite, then trigger **Manual Deploy → Clear build cache & deploy** on `finance-tracker-web`.
+- **`API_PROXY_MISCONFIGURED` ("The app received a web page instead of API data"):** Ensure you are visiting the single-origin Node Web Service URL (not a legacy static site without a working proxy).
+- **`ORIGIN_MISMATCH` (`403`):** Set `FRONTEND_ORIGIN` on `finance-tracker-api` to the exact browser origin `https://<your-service>.onrender.com` (no trailing slash).
+- **`NETWORK_ERROR`:** Confirm `VITE_API_BASE_URL` was empty/unset during `pnpm run build` so requests stay same-origin (`/api/*`).
 
 ---
 
