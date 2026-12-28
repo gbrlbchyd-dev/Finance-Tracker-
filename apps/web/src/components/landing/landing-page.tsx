@@ -1,12 +1,16 @@
 import {
+  BRAND,
   calculateSafeToSpend,
   formatMinor,
   type SafeToSpendBill,
 } from "@finance-tracker/shared";
-import { ArrowRight, Check } from "lucide-react";
+import { ArrowLeftRight, ArrowRight, Check, Scale, ShieldCheck } from "lucide-react";
 import { useState } from "react";
 import type { ServerConnectionStatus } from "@/components/auth/auth-screen";
 import { Button } from "@/components/ui/button";
+import { ICON_STROKE_WIDTH } from "@/components/ui/icons";
+
+type SpecimenCurrency = "PHP" | "USD" | "JPY";
 
 interface SpecimenBill extends SafeToSpendBill {
   id: string;
@@ -15,61 +19,138 @@ interface SpecimenBill extends SafeToSpendBill {
   detail: string;
 }
 
-const SPECIMEN_CURRENCY = "PHP";
-const SPECIMEN_LIQUID_MINOR = 4_250_000; // ₱42,500.00
+interface SpecimenPreset {
+  currency: SpecimenCurrency;
+  liquidBalanceMinor: number;
+  bills: ReadonlyArray<SpecimenBill>;
+}
+
 const SPECIMEN_PAYDAY_ISO = "2027-01-15";
 
-const SPECIMEN_BILLS: ReadonlyArray<SpecimenBill> = [
-  {
-    id: "rent",
-    label: "Apartment rent",
-    dueLabel: "Jan 5",
-    detail: "Recurring monthly",
-    amountMinor: 1_400_000,
-    nextDueDate: "2027-01-05",
-    status: "active",
+const SPECIMEN_PRESETS: Record<SpecimenCurrency, SpecimenPreset> = {
+  PHP: {
+    currency: "PHP",
+    liquidBalanceMinor: 4_250_000, // ₱42,500.00
+    bills: [
+      {
+        id: "rent",
+        label: "Apartment rent",
+        dueLabel: "Jan 5",
+        detail: "Recurring monthly",
+        amountMinor: 1_400_000,
+        nextDueDate: "2027-01-05",
+        status: "active",
+      },
+      {
+        id: "internet",
+        label: "Home fiber",
+        dueLabel: "Jan 10",
+        detail: "Recurring monthly",
+        amountMinor: 169_900,
+        nextDueDate: "2027-01-10",
+        status: "active",
+      },
+      {
+        id: "phone",
+        label: "Phone installment",
+        dueLabel: "Jan 12",
+        detail: "3 of 12 left",
+        amountMinor: 245_000,
+        nextDueDate: "2027-01-12",
+        status: "active",
+      },
+    ],
   },
-  {
-    id: "internet",
-    label: "Home fiber",
-    dueLabel: "Jan 10",
-    detail: "Recurring monthly",
-    amountMinor: 169_900,
-    nextDueDate: "2027-01-10",
-    status: "active",
+  USD: {
+    currency: "USD",
+    liquidBalanceMinor: 245_000, // $2,450.00
+    bills: [
+      {
+        id: "rent",
+        label: "Apartment rent",
+        dueLabel: "Jan 5",
+        detail: "Recurring monthly",
+        amountMinor: 95_000,
+        nextDueDate: "2027-01-05",
+        status: "active",
+      },
+      {
+        id: "internet",
+        label: "Home fiber",
+        dueLabel: "Jan 10",
+        detail: "Recurring monthly",
+        amountMinor: 6_500,
+        nextDueDate: "2027-01-10",
+        status: "active",
+      },
+      {
+        id: "phone",
+        label: "Phone installment",
+        dueLabel: "Jan 12",
+        detail: "3 of 12 left",
+        amountMinor: 12_000,
+        nextDueDate: "2027-01-12",
+        status: "active",
+      },
+    ],
   },
-  {
-    id: "phone",
-    label: "Phone installment",
-    dueLabel: "Jan 12",
-    detail: "3 of 12 left",
-    amountMinor: 245_000,
-    nextDueDate: "2027-01-12",
-    status: "active",
+  JPY: {
+    currency: "JPY",
+    liquidBalanceMinor: 185_000, // ¥185,000 (0-decimal ISO 4217 currency)
+    bills: [
+      {
+        id: "rent",
+        label: "Apartment rent",
+        dueLabel: "Jan 5",
+        detail: "Recurring monthly",
+        amountMinor: 68_000,
+        nextDueDate: "2027-01-05",
+        status: "active",
+      },
+      {
+        id: "internet",
+        label: "Home fiber",
+        dueLabel: "Jan 10",
+        detail: "Recurring monthly",
+        amountMinor: 5_500,
+        nextDueDate: "2027-01-10",
+        status: "active",
+      },
+      {
+        id: "phone",
+        label: "Phone installment",
+        dueLabel: "Jan 12",
+        detail: "3 of 12 left",
+        amountMinor: 9_800,
+        nextDueDate: "2027-01-12",
+        status: "active",
+      },
+    ],
   },
-];
+};
 
-const PRINCIPLES: ReadonlyArray<{
-  index: string;
-  title: string;
-  body: string;
-}> = [
+const SPECIMEN_CURRENCIES: ReadonlyArray<SpecimenCurrency> = ["PHP", "USD", "JPY"];
+
+const PRINCIPLES = [
   {
     index: "01",
+    Icon: Scale,
     title: "Exact integer minor-unit math",
     body: "Balances, bills, and transfers are stored as whole integer minor units with ISO 4217 precision—including 0-decimal currencies like JPY—so totals never drift by a fraction.",
   },
   {
     index: "02",
+    Icon: ArrowLeftRight,
     title: "Paired transfers & finite installments",
     body: "Moving money between your own wallets records linked outgoing and incoming entries excluded from monthly cashflow. Paying an installment steps down the remaining count atomically.",
   },
   {
     index: "03",
+    Icon: ShieldCheck,
     title: "Private & portable by design",
     body: "No bank passwords or scraping. Sessions stay server-side in HttpOnly cookies, optional TOTP 2FA waits until you are ready, and full JSON or CSV backups export in one click.",
   },
-];
+] as const;
 
 const SETUP_STEPS: ReadonlyArray<{
   step: string;
@@ -108,9 +189,12 @@ export function LandingPage({
   onGetStarted,
   onSignIn,
 }: LandingPageProps) {
+  const [currency, setCurrency] = useState<SpecimenCurrency>("PHP");
   const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(
-    () => new Set(SPECIMEN_BILLS.map((bill) => bill.id)),
+    () => new Set(SPECIMEN_PRESETS.PHP.bills.map((bill) => bill.id)),
   );
+
+  const preset = SPECIMEN_PRESETS[currency];
 
   const toggleBill = (billId: string): void => {
     setSelectedIds((prev) => {
@@ -125,14 +209,28 @@ export function LandingPage({
   };
 
   const result = calculateSafeToSpend({
-    liquidBalanceMinor: SPECIMEN_LIQUID_MINOR,
+    liquidBalanceMinor: preset.liquidBalanceMinor,
     nextPaydayDate: SPECIMEN_PAYDAY_ISO,
-    upcomingBills: SPECIMEN_BILLS.map((bill) => ({
+    upcomingBills: preset.bills.map((bill) => ({
       amountMinor: bill.amountMinor,
       nextDueDate: bill.nextDueDate,
       status: selectedIds.has(bill.id) ? "active" : "paused",
     })),
   });
+
+  const reservedPct =
+    result.liquidBalanceMinor > 0
+      ? Math.min(
+          100,
+          Math.max(
+            0,
+            Math.round(
+              (result.reservedBillsMinor / result.liquidBalanceMinor) * 100,
+            ),
+          ),
+        )
+      : 0;
+  const safePct = 100 - reservedPct;
 
   return (
     <div className="space-y-14 pb-24 sm:space-y-16 sm:pb-6">
@@ -140,7 +238,7 @@ export function LandingPage({
       <section aria-labelledby="landing-heading" className="space-y-8 pt-2 sm:pt-4">
         <div className="space-y-5">
           <p className="tabular-mono text-xs font-medium tracking-widest uppercase text-muted-foreground">
-            Safe-to-Spend personal ledger
+            {BRAND.name} · {BRAND.tagline}
           </p>
           <h1
             id="landing-heading"
@@ -157,7 +255,7 @@ export function LandingPage({
           <div className="flex flex-wrap items-center gap-3 pt-1">
             <Button type="button" onClick={onGetStarted}>
               Start your ledger
-              <ArrowRight className="h-4 w-4" aria-hidden="true" />
+              <ArrowRight className="h-4 w-4" strokeWidth={ICON_STROKE_WIDTH} aria-hidden="true" />
             </Button>
             <Button type="button" variant="outline" onClick={onSignIn}>
               Sign in
@@ -177,7 +275,7 @@ export function LandingPage({
           {serverStatus === "error" && (
             <div
               role="status"
-              className="reveal-discrete max-w-md space-y-2 border-l-2 border-warning pl-3 text-xs text-foreground"
+              className="reveal-discrete max-w-md space-y-2 border-l-2 border-warning bg-warning-wash py-2.5 pr-3 pl-3 text-xs text-foreground"
             >
               <p className="font-medium">API connection issue</p>
               <p className="text-muted-foreground">
@@ -203,18 +301,45 @@ export function LandingPage({
         >
           <figcaption
             id="specimen-caption"
-            className="flex flex-wrap items-baseline justify-between gap-2 pb-4"
+            className="flex flex-wrap items-center justify-between gap-3 pb-4"
           >
-            <span className="tabular-mono text-xs font-medium tracking-wider uppercase text-muted-foreground">
-              Example ledger · {SPECIMEN_CURRENCY}
-            </span>
-            <span className="tabular-mono text-xs text-muted-foreground">
-              Next payday {SPECIMEN_PAYDAY_ISO}
-            </span>
+            <div className="space-y-0.5">
+              <span className="tabular-mono block text-xs font-medium tracking-wider uppercase text-muted-foreground">
+                Example ledger · {currency}
+              </span>
+              <span className="tabular-mono block text-xs text-muted-foreground">
+                Next payday {SPECIMEN_PAYDAY_ISO}
+              </span>
+            </div>
+
+            <div
+              role="group"
+              aria-label="Preview currency"
+              className="inline-flex rounded-md border border-border-control bg-background p-0.5"
+            >
+              {SPECIMEN_CURRENCIES.map((code) => {
+                const active = currency === code;
+                return (
+                  <button
+                    key={code}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => setCurrency(code)}
+                    className={
+                      active
+                        ? "motion-crisp motion-spring tabular-mono min-h-11 min-w-11 rounded-[5px] bg-primary px-2.5 text-xs font-medium text-primary-foreground motion-safe:active:scale-[0.96]"
+                        : "motion-crisp motion-spring tabular-mono min-h-11 min-w-11 rounded-[5px] px-2.5 text-xs font-medium text-muted-foreground hover:text-foreground motion-safe:active:scale-[0.96]"
+                    }
+                  >
+                    {code}
+                  </button>
+                );
+              })}
+            </div>
           </figcaption>
 
           <div className="space-y-4">
-            <div className="space-y-1">
+            <div className="space-y-2">
               <p className="text-xs font-medium text-muted-foreground">
                 Safe to spend
               </p>
@@ -222,15 +347,55 @@ export function LandingPage({
                 aria-live="polite"
                 className="tabular-mono text-4xl font-semibold tracking-tight text-foreground sm:text-5xl"
               >
-                {formatMinor(result.safeToSpendMinor, SPECIMEN_CURRENCY)}
+                {formatMinor(result.safeToSpendMinor, currency)}
               </p>
+
+              {/* Proportional allocation strip paired with explicit tabular legend */}
+              <div className="space-y-1.5 pt-1">
+                <div
+                  role="img"
+                  aria-label={`Safe margin ${safePct} percent, reserved bills ${reservedPct} percent of liquid balance`}
+                  className="flex h-1.5 w-full overflow-hidden rounded-full bg-muted"
+                >
+                  <div
+                    className="motion-crisp h-full bg-primary"
+                    style={{ width: `${safePct}%` }}
+                  />
+                  <div
+                    className="motion-crisp h-full bg-warning"
+                    style={{ width: `${reservedPct}%` }}
+                  />
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+                  <span className="inline-flex items-center gap-1.5">
+                    <span
+                      className="inline-block h-2 w-2 rounded-[2px] bg-primary"
+                      aria-hidden="true"
+                    />
+                    Safe margin{" "}
+                    <span className="tabular-mono font-medium text-foreground">
+                      {safePct}%
+                    </span>
+                  </span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <span
+                      className="inline-block h-2 w-2 rounded-[2px] bg-warning"
+                      aria-hidden="true"
+                    />
+                    Reserved{" "}
+                    <span className="tabular-mono font-medium text-foreground">
+                      {reservedPct}%
+                    </span>
+                  </span>
+                </div>
+              </div>
             </div>
 
             <dl className="grid grid-cols-2 gap-4 border-t border-border pt-4 text-sm sm:gap-8">
               <div>
                 <dt className="text-xs text-muted-foreground">Liquid balance</dt>
                 <dd className="tabular-mono mt-0.5 font-medium text-foreground">
-                  {formatMinor(result.liquidBalanceMinor, SPECIMEN_CURRENCY)}
+                  {formatMinor(result.liquidBalanceMinor, currency)}
                 </dd>
               </div>
               <div>
@@ -238,7 +403,7 @@ export function LandingPage({
                   Reserved bills ({result.dueBillsCount})
                 </dt>
                 <dd className="tabular-mono mt-0.5 font-medium text-foreground">
-                  −{formatMinor(result.reservedBillsMinor, SPECIMEN_CURRENCY)}
+                  −{formatMinor(result.reservedBillsMinor, currency)}
                 </dd>
               </div>
             </dl>
@@ -248,7 +413,7 @@ export function LandingPage({
                 Toggle sample bills due before payday:
               </p>
               <ul className="divide-y divide-border border-t border-b border-border">
-                {SPECIMEN_BILLS.map((bill) => {
+                {preset.bills.map((bill) => {
                   const checked = selectedIds.has(bill.id);
                   return (
                     <li key={bill.id}>
@@ -263,11 +428,13 @@ export function LandingPage({
                             aria-hidden="true"
                             className={
                               checked
-                                ? "inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-[4px] border border-primary bg-primary text-primary-foreground"
-                                : "inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-[4px] border border-border bg-background"
+                                ? "motion-spring inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-[4px] border border-primary bg-primary text-primary-foreground"
+                                : "motion-spring inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-[4px] border border-border-control bg-background"
                             }
                           >
-                            {checked && <Check className="h-3.5 w-3.5" />}
+                            {checked && (
+                              <Check className="h-3.5 w-3.5" strokeWidth={2.25} />
+                            )}
                           </span>
                           <span className="min-w-0">
                             <span
@@ -291,7 +458,7 @@ export function LandingPage({
                               : "tabular-mono shrink-0 text-muted-foreground line-through"
                           }
                         >
-                          {formatMinor(bill.amountMinor, SPECIMEN_CURRENCY)}
+                          {formatMinor(bill.amountMinor, currency)}
                         </span>
                       </button>
                     </li>
@@ -312,24 +479,34 @@ export function LandingPage({
           Built like a calm accounting book
         </h2>
         <ol className="divide-y divide-border border-t border-b border-border">
-          {PRINCIPLES.map((item) => (
-            <li
-              key={item.index}
-              className="scroll-reveal grid grid-cols-1 gap-2 py-5 sm:grid-cols-[3rem_1fr] sm:gap-4"
-            >
-              <span className="tabular-mono text-xs font-medium text-muted-foreground sm:pt-1">
-                {item.index}
-              </span>
-              <div className="space-y-1">
-                <h3 className="text-base font-medium text-foreground">
-                  {item.title}
-                </h3>
-                <p className="max-w-[60ch] text-sm leading-relaxed text-muted-foreground">
-                  {item.body}
-                </p>
-              </div>
-            </li>
-          ))}
+          {PRINCIPLES.map((item) => {
+            const Icon = item.Icon;
+            return (
+              <li
+                key={item.index}
+                className="scroll-reveal grid grid-cols-1 gap-2 py-5 sm:grid-cols-[3.5rem_1fr] sm:gap-4"
+              >
+                <span className="inline-flex items-center gap-2 text-muted-foreground sm:flex-col sm:items-start sm:gap-1.5 sm:pt-0.5">
+                  <span className="tabular-mono text-xs font-medium">
+                    {item.index}
+                  </span>
+                  <Icon
+                    className="h-4 w-4 text-primary-text"
+                    strokeWidth={ICON_STROKE_WIDTH}
+                    aria-hidden="true"
+                  />
+                </span>
+                <div className="space-y-1">
+                  <h3 className="text-base font-medium text-foreground">
+                    {item.title}
+                  </h3>
+                  <p className="max-w-[60ch] text-sm leading-relaxed text-muted-foreground">
+                    {item.body}
+                  </p>
+                </div>
+              </li>
+            );
+          })}
         </ol>
       </section>
 
@@ -370,7 +547,7 @@ export function LandingPage({
           </p>
           <Button type="button" onClick={onGetStarted}>
             Create your account
-            <ArrowRight className="h-4 w-4" aria-hidden="true" />
+            <ArrowRight className="h-4 w-4" strokeWidth={ICON_STROKE_WIDTH} aria-hidden="true" />
           </Button>
         </div>
 

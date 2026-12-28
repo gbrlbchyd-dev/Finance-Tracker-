@@ -271,6 +271,7 @@ describe("auth & optional TOTP 2FA routes", () => {
     });
     expect(setupRes.status).toBe(200);
     const setup = TotpSetupResponseSchema.parse(await setupRes.json());
+    expect(setup.issuer).toBe("Paymargin");
     const totpCode = generateTotpCode(setup.secret, fixedNow);
 
     const verifyRes = await app.request("/api/auth/2fa/verify", {

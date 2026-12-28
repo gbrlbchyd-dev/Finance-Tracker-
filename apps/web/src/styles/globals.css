@@ -11,33 +11,35 @@
     color-scheme: light;
   }
 
-  /* Warm paper (light) raw tokens */
+  /* Warm paper (light) + Sanzo Wada Combination No. 199 */
   --bg-light: #f6f5f1;
   --surface-light: #ffffff;
   --muted-light: #eeede8;
   --border-light: #e2dfd7;
+  --border-control-light: #8e8575;
   --ink-light: #141413;
   --muted-ink-light: #57534e;
-  --accent-light: #1d4ed8;
-  --accent-text-light: #1d4ed8;
+  --accent-light: #1c4286; /* Deep Lyons Blue — 9.66:1 on #fff, 8.86:1 on #f6f5f1 */
+  --accent-text-light: #1c4286;
   --accent-fg-light: #ffffff;
-  --danger-light: #b91c1c;
-  --warn-light: #92400e;
+  --danger-light: #ab544d; /* Ochre Red — 5.11:1 on #fff, 4.69:1 on #f6f5f1 */
+  --warn-light: #806e4b; /* Light Brownish Olive — 4.94:1 on #fff, 4.53:1 on #f6f5f1 */
   --scrollbar-track-light: #eeede8;
   --scrollbar-thumb-light: #6b675f;
 
-  /* True neutral zinc (dark) raw tokens */
+  /* True neutral zinc (dark) + luminous No. 199 companions */
   --bg-dark: #0e0e10;
   --surface-dark: #16161a;
   --muted-dark: #1f1f24;
   --border-dark: #26262c;
+  --border-control-dark: #6b6b76;
   --ink-dark: #f4f4f5;
   --muted-ink-dark: #a1a1aa;
-  --accent-dark: #2563eb;
-  --accent-text-dark: #60a5fa;
+  --accent-dark: #2f5eb8; /* 6.15:1 with #fff text */
+  --accent-text-dark: #7ca4f0; /* 7.24:1 on #16161a, 7.74:1 on #0e0e10 */
   --accent-fg-dark: #ffffff;
-  --danger-dark: #f87171;
-  --warn-dark: #fbbf24;
+  --danger-dark: #e88b83; /* 7.26:1 on #16161a */
+  --warn-dark: #d4be8a; /* 9.91:1 on #16161a */
   --scrollbar-track-dark: #16161a;
   --scrollbar-thumb-dark: #71717a;
 
@@ -46,6 +48,7 @@
   --surface: var(--surface-light);
   --muted: var(--muted-light);
   --border: var(--border-light);
+  --border-control: var(--border-control-light);
   --foreground: var(--ink-light);
   --muted-foreground: var(--muted-ink-light);
   --primary: var(--accent-light);
@@ -62,6 +65,7 @@
     --surface: var(--surface-dark);
     --muted: var(--muted-dark);
     --border: var(--border-dark);
+    --border-control: var(--border-control-dark);
     --foreground: var(--ink-dark);
     --muted-foreground: var(--muted-ink-dark);
     --primary: var(--accent-dark);
@@ -79,6 +83,7 @@
     --surface: light-dark(var(--surface-light), var(--surface-dark));
     --muted: light-dark(var(--muted-light), var(--muted-dark));
     --border: light-dark(var(--border-light), var(--border-dark));
+    --border-control: light-dark(var(--border-control-light), var(--border-control-dark));
     --foreground: light-dark(var(--ink-light), var(--ink-dark));
     --muted-foreground: light-dark(var(--muted-ink-light), var(--muted-ink-dark));
     --primary: light-dark(var(--accent-light), var(--accent-dark));
@@ -91,8 +96,24 @@
     --scrollbar-thumb: light-dark(var(--scrollbar-thumb-light), var(--scrollbar-thumb-dark));
   }
 
+  /* Soft semantic washes (color-mix in oklab avoids Chromium oklch neutral tint bug) */
+  --primary-wash: var(--muted);
+  --warning-wash: var(--muted);
+  --destructive-wash: var(--muted);
+
+  @supports (color: color-mix(in oklab, red, white)) {
+    --primary-wash: color-mix(in oklab, var(--primary) 9%, var(--surface));
+    --warning-wash: color-mix(in oklab, var(--warning) 12%, var(--surface));
+    --destructive-wash: color-mix(in oklab, var(--destructive) 10%, var(--surface));
+  }
+
   --motion-duration: 150ms;
   --motion-ease: cubic-bezier(0.2, 0, 0, 1);
+  --motion-spring: cubic-bezier(0.2, 0, 0, 1);
+
+  @supports (transition-timing-function: linear(0, 1)) {
+    --motion-spring: linear(0, 0.34 14%, 0.78 32%, 1.03 56%, 1.01 76%, 1);
+  }
 
   accent-color: var(--primary);
   scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
@@ -106,19 +127,28 @@
   --color-surface: var(--surface);
   --color-muted: var(--muted);
   --color-border: var(--border);
+  --color-border-control: var(--border-control);
   --color-foreground: var(--foreground);
   --color-muted-foreground: var(--muted-foreground);
   --color-primary: var(--primary);
   --color-primary-text: var(--primary-text);
   --color-primary-foreground: var(--primary-foreground);
+  --color-primary-wash: var(--primary-wash);
   --color-destructive: var(--destructive);
+  --color-destructive-wash: var(--destructive-wash);
   --color-warning: var(--warning);
+  --color-warning-wash: var(--warning-wash);
   --color-ring: var(--ring);
 }
 
 @layer base {
   * {
     border-color: var(--border);
+  }
+
+  ::selection {
+    background-color: var(--primary);
+    color: var(--primary-foreground);
   }
 
   body {
@@ -163,8 +193,15 @@
   transition-timing-function: var(--motion-ease);
 }
 
+.motion-spring {
+  transition-property: scale;
+  transition-duration: 240ms;
+  transition-timing-function: var(--motion-spring);
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .motion-crisp {
+  .motion-crisp,
+  .motion-spring {
     transition-duration: 0ms;
   }
 }
@@ -336,4 +373,63 @@
 
 .budget-progress[data-tone="over"]::-moz-progress-bar {
   background-color: var(--destructive);
+}
+
+/* Primary navigation sliding underline via CSS Anchor Positioning */
+.nav-tabs {
+  position: relative;
+}
+
+@supports (position-anchor: --active-tab) {
+  .nav-tabs [data-active="true"] {
+    anchor-name: --active-tab;
+  }
+
+  .nav-tabs::before {
+    content: "";
+    position: absolute;
+    position-anchor: --active-tab;
+    inset-inline-start: anchor(left);
+    inset-inline-end: anchor(right);
+    inset-block-end: 0;
+    height: 2px;
+    background-color: var(--primary);
+    pointer-events: none;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .nav-tabs::before {
+      transition: inset 180ms var(--motion-ease);
+    }
+  }
+}
+
+@supports not (position-anchor: --active-tab) {
+  .nav-tabs::before {
+    content: none;
+  }
+
+  .nav-tabs [data-active="true"] {
+    border-block-end: 2px solid var(--primary);
+  }
+}
+
+/* Windows Forced Colors (High Contrast) support */
+@media (forced-colors: active) {
+  .nav-tabs::before {
+    background-color: CanvasText;
+  }
+
+  .nav-tabs [data-active="true"] {
+    border-block-end-color: CanvasText;
+  }
+
+  .wake-rail::after {
+    background-color: Highlight;
+  }
+
+  .budget-progress::-webkit-progress-value,
+  .budget-progress::-moz-progress-bar {
+    background-color: Highlight;
+  }
 }

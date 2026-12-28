@@ -11,6 +11,7 @@ import {
 import { Plus, Trash2 } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
+import { ACCOUNT_TYPE_ICONS, ICON_STROKE_WIDTH } from "@/components/ui/icons";
 import { Input } from "@/components/ui/input";
 import {
   ApiClientError,
@@ -31,7 +32,7 @@ const ACCOUNT_TYPES: ReadonlyArray<{ value: AccountType; label: string }> = [
 ];
 
 const SELECT_CLASS =
-  "motion-crisp min-h-11 w-full rounded-md border border-border bg-surface px-3 py-2 text-base text-foreground";
+  "motion-crisp min-h-11 w-full rounded-md border border-border-control bg-surface px-3 py-2 text-base text-foreground";
 
 export interface AccountsViewProps {
   defaultCurrency: string;
@@ -319,17 +320,25 @@ export function AccountsView({
           <ul className="divide-y divide-border border-t border-b border-border">
             {accounts.map((account) => {
               const isConfirming = confirmDeleteAccountId === account.id;
+              const AccountIcon = ACCOUNT_TYPE_ICONS[account.type];
               return (
                 <li key={account.id} className="py-4 space-y-3">
                   <div className="flex flex-wrap items-baseline justify-between gap-2">
-                    <div>
-                      <p className="text-base font-medium text-foreground">
-                        {account.name}
-                      </p>
-                      <p className="text-xs text-muted-foreground">
-                        {account.type.replace("_", " ")} · {account.currency} ·{" "}
-                        {account.isLiquid ? "liquid" : "excluded from Safe-to-Spend"}
-                      </p>
+                    <div className="flex items-start gap-2.5">
+                      <AccountIcon
+                        className="mt-1 h-4 w-4 shrink-0 text-muted-foreground"
+                        strokeWidth={ICON_STROKE_WIDTH}
+                        aria-hidden="true"
+                      />
+                      <div>
+                        <p className="text-base font-medium text-foreground">
+                          {account.name}
+                        </p>
+                        <p className="text-xs text-muted-foreground">
+                          {account.type.replace("_", " ")} · {account.currency} ·{" "}
+                          {account.isLiquid ? "liquid" : "excluded from Safe-to-Spend"}
+                        </p>
+                      </div>
                     </div>
                     <p className="tabular-mono text-lg font-semibold text-foreground">
                       {formatMinor(account.currentBalanceMinor, account.currency)}

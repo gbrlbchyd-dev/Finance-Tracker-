@@ -1,3 +1,5 @@
+export { BRAND } from "./brand.js";
+
 export {
   CURRENCY_MINOR_UNITS,
   CurrencyCodeSchema,

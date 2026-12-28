@@ -1,0 +1,16 @@
+{
+  "name": "Paymargin",
+  "short_name": "Paymargin",
+  "description": "Calm, multi-device personal finance tracker centered on your Safe-to-Spend margin before payday.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f6f5f1",
+  "theme_color": "#1c4286",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}

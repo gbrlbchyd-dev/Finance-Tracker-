@@ -477,7 +477,7 @@ describe("Slice 5 budgets, export, and security headers", () => {
     });
     expect(jsonRes.status).toBe(200);
     expect(jsonRes.headers.get("content-disposition")).toContain(
-      "finance-tracker-backup-2026-12-27.json",
+      "paymargin-backup-2026-12-27.json",
     );
     expect(jsonRes.headers.get("cache-control")).toBe("no-store");
     expect(jsonRes.headers.get("permissions-policy")).toContain("camera=()");
@@ -502,7 +502,7 @@ describe("Slice 5 budgets, export, and security headers", () => {
     expect(csvRes.status).toBe(200);
     expect(csvRes.headers.get("content-type")).toBe("text/csv; charset=utf-8");
     expect(csvRes.headers.get("content-disposition")).toContain(
-      "finance-tracker-transactions-2026-12-27.csv",
+      "paymargin-transactions-2026-12-27.csv",
     );
     const csvText = await csvRes.text();
     // Neutralized formula cell prefixed with single quote and RFC 4180 escaped

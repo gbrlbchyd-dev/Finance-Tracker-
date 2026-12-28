@@ -1,13 +1,14 @@
-import type {
-  Account,
-  BudgetsListResponse,
-  CashflowSummary,
-  Category,
-  DashboardSummaryResponse,
-  MeResponse,
-  OnboardingCompleteResponse,
-  RecurringBill,
-  Transaction,
+import {
+  BRAND,
+  type Account,
+  type BudgetsListResponse,
+  type CashflowSummary,
+  type Category,
+  type DashboardSummaryResponse,
+  type MeResponse,
+  type OnboardingCompleteResponse,
+  type RecurringBill,
+  type Transaction,
 } from "@finance-tracker/shared";
 import { LogOut, ShieldCheck, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -17,6 +18,7 @@ import {
   type ServerConnectionStatus,
 } from "@/components/auth/auth-screen";
 import { TwoFactorPanel } from "@/components/auth/two-factor-panel";
+import { BrandMark } from "@/components/brand/brand-mark";
 import { BudgetsSection } from "@/components/budgets/budgets-section";
 import { DashboardView } from "@/components/dashboard/dashboard-view";
 import { LandingPage } from "@/components/landing/landing-page";
@@ -361,12 +363,29 @@ export function App() {
     <div className="min-h-dvh bg-background text-foreground">
       <div className="mx-auto flex min-h-dvh w-full max-w-2xl flex-col px-5 py-6 sm:px-8 sm:py-10">
         <header className="flex flex-wrap items-center justify-between gap-3 border-b pb-4">
-          <div>
-            <p className="text-sm font-semibold tracking-tight text-foreground">
-              Finance Tracker
-            </p>
-            <p className="text-xs text-muted-foreground">Safe-to-Spend ledger</p>
-          </div>
+          <button
+            type="button"
+            onClick={() => {
+              if (sessionState.kind === "signed_in") {
+                if (!sessionState.session.needsOnboarding) {
+                  switchTab("overview");
+                }
+              } else {
+                openLanding();
+              }
+            }}
+            className="motion-crisp inline-flex min-h-11 items-center gap-2.5 rounded-md pr-2 text-left hover:opacity-85"
+          >
+            <BrandMark className="h-7 w-7 shrink-0 text-foreground" />
+            <span>
+              <span className="block text-sm font-semibold tracking-tight text-foreground">
+                {BRAND.name}
+              </span>
+              <span className="block text-xs text-muted-foreground">
+                {BRAND.tagline}
+              </span>
+            </span>
+          </button>
 
           <div className="flex items-center gap-2">
             {sessionState.kind === "signed_out" && unauthView === "landing" && (
@@ -380,7 +399,7 @@ export function App() {
             )}
 
             <details className="relative">
-              <summary className="motion-crisp inline-flex min-h-11 cursor-pointer list-none items-center rounded-md border border-border bg-surface px-3 text-sm font-medium text-foreground hover:bg-muted">
+              <summary className="motion-crisp inline-flex min-h-11 cursor-pointer list-none items-center rounded-md border border-border-control bg-surface px-3 text-sm font-medium text-foreground hover:bg-muted">
                 Appearance
               </summary>
               <fieldset className="mt-2 flex flex-wrap gap-1 border-t border-border pt-2 sm:absolute sm:right-0 sm:z-10 sm:mt-1 sm:w-56 sm:rounded-md sm:border sm:bg-surface sm:p-2">
@@ -502,7 +521,7 @@ export function App() {
                 {!sessionState.session.user.totpEnabled && !bannerDismissed && (
                   <aside
                     aria-label="Security recommendation"
-                    className="flex flex-wrap items-start justify-between gap-4 border-l-2 border-primary bg-surface py-3 pr-3 pl-4"
+                    className="flex flex-wrap items-start justify-between gap-4 border-l-2 border-primary bg-primary-wash py-3 pr-3 pl-4"
                   >
                     <div className="flex items-start gap-3">
                       <ShieldCheck
@@ -545,7 +564,7 @@ export function App() {
 
                 <nav
                   aria-label="Primary"
-                  className="grid grid-cols-4 border-b border-border"
+                  className="nav-tabs grid grid-cols-4 border-b border-border"
                 >
                   {(
                     [
@@ -560,12 +579,13 @@ export function App() {
                       <button
                         key={tab.id}
                         type="button"
+                        data-active={active ? "true" : undefined}
                         aria-current={active ? "page" : undefined}
                         onClick={() => switchTab(tab.id)}
                         className={
                           active
-                            ? "motion-crisp min-h-11 border-b-2 border-primary pb-2 text-sm font-medium text-foreground"
-                            : "motion-crisp min-h-11 border-b-2 border-transparent pb-2 text-sm font-medium text-muted-foreground hover:text-foreground"
+                            ? "motion-crisp min-h-11 pb-2 text-sm font-medium text-foreground"
+                            : "motion-crisp min-h-11 pb-2 text-sm font-medium text-muted-foreground hover:text-foreground"
                         }
                       >
                         {tab.label}
@@ -673,7 +693,7 @@ export function App() {
 
         <footer className="border-t pt-4 text-xs text-muted-foreground">
           <p>
-            Safe-to-Spend · Recurring bills · Budgets · Portable backups
+            {BRAND.name} · Safe-to-Spend · Recurring bills · Budgets · Portable backups
           </p>
         </footer>
       </div>
