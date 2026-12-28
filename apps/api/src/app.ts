@@ -6,6 +6,7 @@ import type { LedgerRepository } from "./lib/ledger-types.js";
 import type { Logger } from "./lib/logger.js";
 import type { OnboardingRepository } from "./lib/onboarding-types.js";
 import type { Slice5Repository } from "./lib/slice5-types.js";
+import { hasBuiltWebApp, registerStaticWebRoutes } from "./lib/static-web.js";
 import {
   createCorsMiddleware,
   createOriginGuardMiddleware,
@@ -38,6 +39,7 @@ export interface AuthAppConfig {
   dashboardRepo?: DashboardRepository;
   slice5Repo?: Slice5Repository;
   frontendOrigin: string;
+  additionalAllowedOrigins?: readonly string[];
   cookieSecure: boolean;
   sessionTtlHours: number;
   totpEncryptionKey: Buffer;
@@ -53,6 +55,7 @@ export interface AppDependencies {
   checkDatabase: () => Promise<DatabaseHealthResult>;
   logger: Logger;
   auth?: AuthAppConfig;
+  webDistDir?: string;
 }
 
 export function createApp(deps: AppDependencies): Hono<{
@@ -64,26 +67,34 @@ export function createApp(deps: AppDependencies): Hono<{
   app.use("*", createRequestLoggerMiddleware(deps.logger));
 
   if (deps.auth) {
-    app.use("/api/*", createCorsMiddleware(deps.auth.frontendOrigin));
+    const allowedOrigins = [
+      deps.auth.frontendOrigin,
+      ...(deps.auth.additionalAllowedOrigins ?? []),
+    ];
+    app.use("/api/*", createCorsMiddleware(allowedOrigins));
     app.use(
       "/api/*",
       createOriginGuardMiddleware({
-        allowedOrigin: deps.auth.frontendOrigin,
+        allowedOrigin: allowedOrigins,
         cookieSecure: deps.auth.cookieSecure,
       }),
     );
   }
 
-  app.get("/", (c) =>
-    c.json(
-      {
-        service: "finance-tracker-api",
-        status: "ok",
-        health: "/api/health",
-      },
-      200,
-    ),
-  );
+  const serveStaticWeb = hasBuiltWebApp(deps.webDistDir);
+
+  if (!serveStaticWeb) {
+    app.get("/", (c) =>
+      c.json(
+        {
+          service: "finance-tracker-api",
+          status: "ok",
+          health: "/api/health",
+        },
+        200,
+      ),
+    );
+  }
 
   app.route(
     "/api/health",
@@ -195,6 +206,10 @@ export function createApp(deps: AppDependencies): Hono<{
         }),
       );
     }
+  }
+
+  if (serveStaticWeb && deps.webDistDir) {
+    registerStaticWebRoutes(app, deps.webDistDir);
   }
 
   app.notFound(createNotFoundHandler());

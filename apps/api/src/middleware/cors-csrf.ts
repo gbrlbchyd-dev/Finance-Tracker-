@@ -5,10 +5,26 @@ import { getSessionCookieName } from "../lib/cookies.js";
 
 const STATE_CHANGING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
-export function createCorsMiddleware(allowedOrigin: string): MiddlewareHandler {
-  const normalizedAllowed = new URL(allowedOrigin).origin;
+function normalizeAllowedOrigins(
+  input: string | readonly string[],
+): Set<string> {
+  const list = typeof input === "string" ? [input] : input;
+  const origins = new Set<string>();
+  for (const raw of list) {
+    const parsed = parseOrigin(raw);
+    if (parsed) {
+      origins.add(parsed);
+    }
+  }
+  return origins;
+}
+
+export function createCorsMiddleware(
+  allowedOrigin: string | readonly string[],
+): MiddlewareHandler {
+  const allowedSet = normalizeAllowedOrigins(allowedOrigin);
   return cors({
-    origin: (origin) => (origin === normalizedAllowed ? origin : null),
+    origin: (origin) => (allowedSet.has(origin) ? origin : null),
     allowMethods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allowHeaders: ["Content-Type", "Accept"],
     exposeHeaders: ["X-Request-Id", "Retry-After"],
@@ -27,13 +43,13 @@ function parseOrigin(rawUrl: string): string | null {
 
 /**
  * CSRF mitigation supplementing SameSite=Lax cookies: verifies Origin (or
- * Referer fallback) matches FRONTEND_ORIGIN on state-changing requests.
+ * Referer fallback) matches an explicitly allowed origin on state-changing requests.
  */
 export function createOriginGuardMiddleware(options: {
-  allowedOrigin: string;
+  allowedOrigin: string | readonly string[];
   cookieSecure: boolean;
 }): MiddlewareHandler {
-  const normalizedAllowed = new URL(options.allowedOrigin).origin;
+  const allowedSet = normalizeAllowedOrigins(options.allowedOrigin);
   const sessionCookieName = getSessionCookieName(options.cookieSecure);
 
   return async (c, next) => {
@@ -44,7 +60,8 @@ export function createOriginGuardMiddleware(options: {
 
     const originHeader = c.req.header("origin");
     if (originHeader) {
-      if (parseOrigin(originHeader) !== normalizedAllowed) {
+      const origin = parseOrigin(originHeader);
+      if (!origin || !allowedSet.has(origin)) {
         throw new AppError({
           statusCode: 403,
           code: "ORIGIN_MISMATCH",
@@ -57,7 +74,8 @@ export function createOriginGuardMiddleware(options: {
 
     const refererHeader = c.req.header("referer");
     if (refererHeader) {
-      if (parseOrigin(refererHeader) !== normalizedAllowed) {
+      const refererOrigin = parseOrigin(refererHeader);
+      if (!refererOrigin || !allowedSet.has(refererOrigin)) {
         throw new AppError({
           statusCode: 403,
           code: "ORIGIN_MISMATCH",
