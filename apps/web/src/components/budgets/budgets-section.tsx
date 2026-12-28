@@ -281,11 +281,13 @@ export function BudgetsSection({
           >
             Monthly budgets
           </h1>
-          <p className="tabular-mono text-xs text-muted-foreground">
-            {month} ·{" "}
-            {budgetsData && budgets.length > 0
-              ? `${formatMinor(budgetsData.totalSpentMinor, currency)} of ${formatMinor(budgetsData.totalLimitMinor, currency)} spent`
-              : `Track spending limits in ${currency}`}
+          <p className="tabular-mono flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-muted-foreground">
+            <span>{month}</span>
+            <span>
+              {budgetsData && budgets.length > 0
+                ? `${formatMinor(budgetsData.totalSpentMinor, currency)} of ${formatMinor(budgetsData.totalLimitMinor, currency)} spent`
+                : `Limits in ${currency}`}
+            </span>
           </p>
         </div>
 
@@ -535,18 +537,22 @@ export function BudgetsSection({
                   </div>
 
                   <p
-                    className={
+                    className={`tabular-mono flex items-baseline gap-x-2 text-sm font-medium ${
                       isOver
-                        ? "tabular-mono text-sm font-medium text-destructive"
+                        ? "text-destructive"
                         : isNear
-                          ? "tabular-mono text-sm font-medium text-warning"
-                          : "tabular-mono text-sm font-medium text-foreground"
-                    }
+                          ? "text-warning"
+                          : "text-foreground"
+                    }`}
                   >
-                    {isOver
-                      ? `${formatMinor(Math.abs(budget.remainingMinor), currency)} over`
-                      : `${formatMinor(budget.remainingMinor, currency)} left`}{" "}
-                    · {budget.utilizationPct}%
+                    <span>
+                      {isOver
+                        ? `${formatMinor(Math.abs(budget.remainingMinor), currency)} over`
+                        : `${formatMinor(budget.remainingMinor, currency)} left`}
+                    </span>
+                    <span className="text-xs text-muted-foreground">
+                      {budget.utilizationPct}%
+                    </span>
                   </p>
                 </div>
 

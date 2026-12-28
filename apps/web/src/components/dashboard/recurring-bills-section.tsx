@@ -590,7 +590,7 @@ export function RecurringBillsSection({
                         </span>
                       )}
                     </div>
-                    <p className="tabular-mono text-xs text-muted-foreground">
+                    <p className="tabular-mono flex flex-wrap gap-x-2.5 gap-y-0.5 text-xs text-muted-foreground">
                       <span
                         className={
                           countdown.tone === "danger"
@@ -602,9 +602,8 @@ export function RecurringBillsSection({
                       >
                         {countdown.label}
                       </span>
-                      {" · "}
-                      {bill.nextDueDate}
-                      {bill.accountName ? ` · ${bill.accountName}` : ""}
+                      <span>{bill.nextDueDate}</span>
+                      {bill.accountName && <span>{bill.accountName}</span>}
                     </p>
                   </div>
 
@@ -984,7 +983,7 @@ export function RecurringBillsSection({
                     htmlFor={`pay-category-${bill.id}`}
                     className="block text-xs font-medium text-foreground"
                   >
-                    Category (optional — counts toward Budgets)
+                    Category (optional, counts toward Budgets)
                   </label>
                   <select
                     id={`pay-category-${bill.id}`}
@@ -1055,9 +1054,9 @@ export function RecurringBillsSection({
               >
                 <div className="space-y-0.5">
                   <p className="font-medium text-muted-foreground">{bill.name}</p>
-                  <p className="tabular-mono text-xs text-muted-foreground">
-                    {bill.status === "completed" ? "Completed" : "Paused"} ·{" "}
-                    {formatMinor(bill.amountMinor, currency)}
+                  <p className="tabular-mono flex flex-wrap gap-x-2.5 text-xs text-muted-foreground">
+                    <span>{bill.status === "completed" ? "Completed" : "Paused"}</span>
+                    <span>{formatMinor(bill.amountMinor, currency)}</span>
                   </p>
                 </div>
                 <div className="flex items-center gap-1">

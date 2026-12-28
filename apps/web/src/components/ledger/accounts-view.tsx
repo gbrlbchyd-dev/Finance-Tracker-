@@ -418,20 +418,19 @@ export function AccountsView({
                 >
                   <div className="flex flex-wrap items-start justify-between gap-2">
                     <div className="flex items-start gap-2.5">
-                      <span className="mt-0.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-muted text-foreground">
-                        <AccountIcon
-                          className="h-4 w-4"
-                          strokeWidth={ICON_STROKE_WIDTH}
-                          aria-hidden="true"
-                        />
-                      </span>
+                      <AccountIcon
+                        className="mt-1 h-4 w-4 shrink-0 text-muted-foreground"
+                        strokeWidth={ICON_STROKE_WIDTH}
+                        aria-hidden="true"
+                      />
                       <div>
                         <p className="text-base font-medium text-foreground">
                           {account.name}
                         </p>
-                        <p className="text-xs text-muted-foreground">
-                          {account.type.replace("_", " ")} · {account.currency} ·{" "}
-                          {account.isLiquid ? "liquid" : "excluded"}
+                        <p className="flex flex-wrap gap-x-2.5 text-xs text-muted-foreground">
+                          <span>{account.type.replace("_", " ")}</span>
+                          <span className="tabular-mono">{account.currency}</span>
+                          <span>{account.isLiquid ? "liquid" : "excluded"}</span>
                         </p>
                       </div>
                     </div>
@@ -573,10 +572,10 @@ export function AccountsView({
                   key={cat.id}
                   className="flex min-h-11 items-center justify-between gap-2 py-2"
                 >
-                  <span className="text-sm text-foreground">
-                    {cat.name}{" "}
+                  <span className="flex items-baseline gap-x-2 text-sm text-foreground">
+                    <span>{cat.name}</span>
                     <span className="text-xs text-muted-foreground">
-                      · {cat.kind}
+                      {cat.kind}
                     </span>
                   </span>
                   <button

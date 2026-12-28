@@ -214,8 +214,9 @@ export function TwoFactorPanel({
               <p className="tabular-mono break-all rounded-md border border-border bg-surface px-3 py-2 text-sm select-all">
                 {setupData.secret}
               </p>
-              <p className="text-xs text-muted-foreground">
-                Account: {setupData.accountName} · Issuer: {setupData.issuer}
+              <p className="flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-muted-foreground">
+                <span>Account: {setupData.accountName}</span>
+                <span>Issuer: {setupData.issuer}</span>
               </p>
             </div>
             <div className="space-y-1.5">

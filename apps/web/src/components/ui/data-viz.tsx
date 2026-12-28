@@ -146,11 +146,11 @@ export function SegmentedShareBar({
               />
               <span className="truncate text-foreground">{seg.label}</span>
             </span>
-            <span className="tabular-mono shrink-0 text-muted-foreground">
+            <span className="tabular-mono flex shrink-0 items-baseline gap-x-2 text-muted-foreground">
               <span className="font-medium text-foreground">
                 {formatMinor(seg.valueMinor, currency)}
-              </span>{" "}
-              · {seg.sharePct}%
+              </span>
+              <span>{seg.sharePct}%</span>
             </span>
           </li>
         ))}

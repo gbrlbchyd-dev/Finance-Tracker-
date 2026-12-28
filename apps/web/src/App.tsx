@@ -39,7 +39,7 @@ import { TransactionsView } from "@/components/ledger/transactions-view";
 import { OnboardingFlow } from "@/components/onboarding/onboarding-flow";
 import { DataExportPanel } from "@/components/security/data-export-panel";
 import { ProfilePreferencesPanel } from "@/components/security/profile-preferences-panel";
-import { TrustFooterLinks } from "@/components/security/trust-dialogs";
+import { AppFooter, LandingFooter } from "@/components/layout/footers";
 import { Button } from "@/components/ui/button";
 import { ICON_STROKE_WIDTH } from "@/components/ui/icons";
 import { AccountMenu } from "@/components/ui/account-menu";
@@ -630,13 +630,11 @@ export function App() {
                   <PaymarginLogo variant="full" className="block h-6 w-[106px] shrink-0 sm:h-7 sm:w-[123px]" />
                   <span className="sr-only">{BRAND.name} — Overview</span>
                 </button>
-                <div className="hidden items-center gap-2.5 text-xs text-muted-foreground lg:flex">
+                <div className="hidden items-center gap-3 text-xs text-muted-foreground lg:flex">
                   <span className="tabular-mono rounded-md border border-border bg-surface px-2.5 py-1 text-foreground">
                     {paydayText}
                   </span>
-                  <span>
-                    {user.defaultCurrency} · Safe-to-Spend workspace
-                  </span>
+                  <span className="tabular-mono">{user.defaultCurrency}</span>
                 </div>
               </div>
 
@@ -793,9 +791,10 @@ export function App() {
                     >
                       Security & preferences
                     </h1>
-                    <p className="tabular-mono text-xs text-muted-foreground">
-                      {user.email} · {user.defaultCurrency} · Next payday{" "}
-                      {user.payCycleNextDate ?? "not set"}
+                    <p className="tabular-mono flex flex-wrap gap-x-4 gap-y-0.5 text-xs text-muted-foreground">
+                      <span>{user.email}</span>
+                      <span>{user.defaultCurrency}</span>
+                      <span>Next payday {user.payCycleNextDate ?? "not set"}</span>
                     </p>
                   </div>
                   <ProfilePreferencesPanel
@@ -824,17 +823,10 @@ export function App() {
             </div>
           </main>
 
-          <footer className="mx-auto w-full max-w-6xl border-t border-border px-4 py-4 pb-24 text-xs text-muted-foreground sm:px-6 lg:px-8 lg:pb-4">
-            <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-              <p>
-                {BRAND.name} · Safe-to-Spend · Recurring bills · Budgets · Portable backups
-              </p>
-              <TrustFooterLinks
-                isAuthenticated
-                onOpenSecuritySettings={() => switchTab("security")}
-              />
-            </div>
-          </footer>
+          <AppFooter
+            isAuthenticated
+            onOpenSecuritySettings={() => switchTab("security")}
+          />
         </div>
 
         {/* Mobile bottom navigation bar (Fitts's Law: >= 44px touch targets) */}
@@ -1061,18 +1053,14 @@ export function App() {
             )}
         </main>
 
-        <footer
-          className={`border-t border-border pt-4 text-xs text-muted-foreground ${
-            isLanding ? "pb-20 sm:pb-0" : ""
-          }`}
-        >
-          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-            <p>
-              {BRAND.name} · Safe-to-Spend · Recurring bills · Budgets · Portable backups
-            </p>
-            <TrustFooterLinks />
-          </div>
-        </footer>
+        {isLanding ? (
+          <LandingFooter
+            onOpenSignIn={() => openAuth("login")}
+            onOpenCreateAccount={() => openAuth("register")}
+          />
+        ) : (
+          <AppFooter withBottomNavClearance={false} />
+        )}
       </div>
     </div>
   );

@@ -38,7 +38,7 @@ function formatPaydayLabel(
   }
   if (daysUntilPayday < 0) {
     const past = Math.abs(daysUntilPayday);
-    return `Payday ${payCycleNextDate} (${past}d ago — update in Security)`;
+    return `Payday ${payCycleNextDate} (${past}d ago). Update in Security.`;
   }
   if (daysUntilPayday === 0) {
     return `Payday is today (${payCycleNextDate})`;
@@ -99,7 +99,7 @@ function InteractiveCashflowChart({
             Cashflow ({currency})
           </h2>
           <p className="text-xs text-muted-foreground">
-            Last 6 months · Select or focus a month to inspect · Transfers excluded
+            Last 6 months, transfers excluded. Select a month to inspect.
           </p>
         </div>
 
@@ -474,7 +474,7 @@ export function DashboardView({
             <span className="tabular-mono text-foreground">
               {summary.excludedLiquidCurrencies
                 .map((item) => formatMinor(item.balanceMinor, item.currency))
-                .join(" · ")}
+                .join(", ")}
             </span>
           </p>
         )}
@@ -494,8 +494,9 @@ export function DashboardView({
               >
                 Monthly spending limit
               </h2>
-              <p className="tabular-mono text-xs text-muted-foreground">
-                {summary.month} · {budgetCurrency}
+              <p className="tabular-mono flex gap-x-2 text-xs text-muted-foreground">
+                <span>{summary.month}</span>
+                <span>{budgetCurrency}</span>
               </p>
             </div>
             <Button type="button" variant="ghost" size="sm" onClick={onGoToBudgets}>
@@ -520,7 +521,7 @@ export function DashboardView({
             />
           ) : (
             <p className="text-xs text-muted-foreground">
-              Set monthly category limits in Budgets to track spending pace with hatched progress indicators.
+              Add a monthly budget to track spending limits here.
             </p>
           )}
         </section>
@@ -599,9 +600,9 @@ export function DashboardView({
                           <span className="block truncate font-medium text-foreground">
                             {acc.name}
                           </span>
-                          <span className="block text-xs text-muted-foreground">
-                            {acc.currency}
-                            {acc.isLiquid ? "" : " · Excluded"}
+                          <span className="flex flex-wrap gap-x-2 text-xs text-muted-foreground">
+                            <span className="tabular-mono">{acc.currency}</span>
+                            {!acc.isLiquid && <span>Excluded</span>}
                           </span>
                         </span>
                       </span>
@@ -640,7 +641,7 @@ export function DashboardView({
 
           {recentFive.length === 0 ? (
             <p className="border-t border-border pt-4 text-xs text-muted-foreground">
-              No transactions recorded for {summary.month} yet.
+              No entries for {summary.month}.
             </p>
           ) : (
             <ul className="divide-y divide-border border-t border-border">
@@ -673,8 +674,9 @@ export function DashboardView({
                         <p className="truncate font-medium text-foreground">
                           {label}
                         </p>
-                        <p className="tabular-mono text-xs text-muted-foreground">
-                          {tx.occurredOn} · {tx.accountName}
+                        <p className="tabular-mono flex flex-wrap gap-x-2 text-xs text-muted-foreground">
+                          <span>{tx.occurredOn}</span>
+                          <span>{tx.accountName}</span>
                         </p>
                       </div>
                     </div>
