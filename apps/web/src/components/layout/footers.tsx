@@ -1,5 +1,6 @@
 import { BRAND } from "@finance-tracker/shared";
 import { useState } from "react";
+import { PaymarginLogo } from "@/components/brand/brand-mark";
 import {
   TrustDialogs,
   type TrustDialogKind,
@@ -155,14 +156,15 @@ export function LandingFooter({
         </nav>
       </div>
 
-      {/* Tier 2: Oversized architectural wordmark (pure HTML/CSS typography) */}
+      {/* Tier 2: Oversized architectural brand logo */}
       <div
         aria-hidden="true"
         className="mt-10 overflow-x-clip py-2 select-none sm:mt-12 sm:py-4"
       >
-        <p className="font-sans text-[clamp(3.25rem,14vw,10rem)] leading-[0.9] font-semibold tracking-[-0.04em] text-foreground">
-          {BRAND.name}
-        </p>
+        <PaymarginLogo
+          variant="full"
+          className="block aspect-[132/30] h-auto w-full text-foreground"
+        />
       </div>
 
       {/* Tier 3: Bottom legal bar */}
