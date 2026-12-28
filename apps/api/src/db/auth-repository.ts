@@ -9,7 +9,7 @@ import type {
 interface RawUserRow {
   id: string;
   email: string;
-  password_hash: string;
+  password_hash: string | null;
   default_currency: string;
   pay_cycle_next_date: string | null;
   onboarding_completed_at: Date | null;
@@ -70,6 +70,94 @@ export function createPgAuthRepository(pool: DatabasePool): AuthRepository {
         throw new Error("Failed to insert user record");
       }
       return mapUserRow(row);
+    },
+
+    async findOrCreateGoogleUser({
+      providerUserId,
+      email,
+    }): Promise<{ user: UserRecord; isNew: boolean }> {
+      const normalizedEmail = email.trim().toLowerCase();
+      const client = await pool.connect();
+      try {
+        await client.query("BEGIN");
+
+        const existingLink = await client.query<RawUserRow>(
+          `
+          SELECT
+            u.id,
+            u.email,
+            u.password_hash,
+            u.default_currency,
+            TO_CHAR(u.pay_cycle_next_date, 'YYYY-MM-DD') AS pay_cycle_next_date,
+            u.onboarding_completed_at,
+            u.totp_secret_encrypted,
+            u.totp_enabled,
+            u.created_at,
+            u.updated_at
+          FROM oauth_identities oi
+          INNER JOIN users u ON u.id = oi.user_id
+          WHERE oi.provider = 'google' AND oi.provider_user_id = $1
+          LIMIT 1
+          `,
+          [providerUserId],
+        );
+        const linkedRow = existingLink.rows[0];
+        if (linkedRow) {
+          await client.query("COMMIT");
+          return { user: mapUserRow(linkedRow), isNew: false };
+        }
+
+        const existingUser = await client.query<RawUserRow>(
+          `
+          SELECT ${USER_SELECT_COLUMNS}
+          FROM users
+          WHERE lower(email) = lower($1)
+          LIMIT 1
+          `,
+          [normalizedEmail],
+        );
+        const emailRow = existingUser.rows[0];
+        if (emailRow) {
+          await client.query(
+            `
+            INSERT INTO oauth_identities (user_id, provider, provider_user_id, email)
+            VALUES ($1, 'google', $2, $3)
+            ON CONFLICT DO NOTHING
+            `,
+            [emailRow.id, providerUserId, normalizedEmail],
+          );
+          await client.query("COMMIT");
+          return { user: mapUserRow(emailRow), isNew: false };
+        }
+
+        const insertedUser = await client.query<RawUserRow>(
+          `
+          INSERT INTO users (email, password_hash)
+          VALUES ($1, NULL)
+          RETURNING ${USER_SELECT_COLUMNS}
+          `,
+          [normalizedEmail],
+        );
+        const newRow = insertedUser.rows[0];
+        if (!newRow) {
+          throw new Error("Failed to insert Google user record");
+        }
+        await client.query(
+          `
+          INSERT INTO oauth_identities (user_id, provider, provider_user_id, email)
+          VALUES ($1, 'google', $2, $3)
+          `,
+          [newRow.id, providerUserId, normalizedEmail],
+        );
+
+        await client.query("COMMIT");
+        return { user: mapUserRow(newRow), isNew: true };
+      } catch (error) {
+        await client.query("ROLLBACK");
+        throw error;
+      } finally {
+        client.release();
+      }
     },
 
     async findUserByEmail(email): Promise<UserRecord | null> {
@@ -146,6 +234,12 @@ export function createPgAuthRepository(pool: DatabasePool): AuthRepository {
 
     async deleteSession(idHash): Promise<void> {
       await pool.query("DELETE FROM sessions WHERE id = $1", [idHash]);
+    },
+
+    async pruneExpiredSessions(now): Promise<void> {
+      await pool.query("DELETE FROM sessions WHERE expires_at <= $1", [
+        now.toISOString(),
+      ]);
     },
 
     async setPendingTotpSecret(userId, encryptedSecret): Promise<void> {

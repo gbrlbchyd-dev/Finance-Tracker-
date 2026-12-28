@@ -1,5 +1,7 @@
 import {
+  AuthProvidersResponseSchema,
   BRAND,
+  GoogleMfaVerifyRequestSchema,
   LoginRequestSchema,
   LoginResponseSchema,
   MeResponseSchema,
@@ -11,6 +13,7 @@ import {
   TotpVerifyResponseSchema,
 } from "@finance-tracker/shared";
 import { Hono } from "hono";
+import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import {
   toAuthenticatedUser,
   type AuthRepository,
@@ -32,6 +35,14 @@ import {
   verifyPassword,
 } from "../lib/crypto.js";
 import { AppError } from "../lib/errors.js";
+import {
+  buildGoogleAuthorizeUrl,
+  createDefaultGoogleOAuthVerifier,
+  generateOAuthNonce,
+  generateOAuthState,
+  generatePkcePair,
+  type GoogleOAuthOptions,
+} from "../lib/google-oauth.js";
 import type { Logger } from "../lib/logger.js";
 import {
   buildOtpauthUri,
@@ -48,12 +59,32 @@ import {
 import { createRateLimiter } from "../middleware/rate-limit.js";
 import type { AppVariables } from "../middleware/request-logger.js";
 
+const OAUTH_STATE_COOKIE = "pm_oauth_state";
+const OAUTH_MFA_COOKIE = "pm_oauth_mfa";
+const OAUTH_COOKIE_PATH = "/api/auth/google";
+const OAUTH_STATE_MAX_AGE_SECONDS = 600;
+const OAUTH_MFA_MAX_AGE_SECONDS = 300;
+
+interface OAuthStatePayload {
+  state: string;
+  codeVerifier: string;
+  nonce: string;
+  issuedAt: number;
+}
+
+interface OAuthMfaPayload {
+  userId: string;
+  issuedAt: number;
+}
+
 export interface AuthRouteOptions {
   authRepo: AuthRepository;
   logger: Logger;
   cookieSecure: boolean;
   sessionTtlHours: number;
   totpEncryptionKey: Buffer;
+  frontendOrigin?: string;
+  googleOAuth?: GoogleOAuthOptions;
   issuer?: string;
   now?: () => number;
   rateLimitMax?: {
@@ -134,6 +165,17 @@ export function createAuthRoutes(
   const now = options.now ?? Date.now;
   const maxAgeSeconds = options.sessionTtlHours * 3600;
   const issuer = options.issuer ?? BRAND.totpIssuer;
+  const frontendBase = (options.frontendOrigin ?? "").replace(/\/+$/, "");
+
+  const googleVerifier = options.googleOAuth
+    ? options.googleOAuth.verifier ??
+      createDefaultGoogleOAuthVerifier({
+        clientId: options.googleOAuth.clientId,
+        clientSecret: options.googleOAuth.clientSecret,
+        redirectUri: options.googleOAuth.redirectUri,
+        now,
+      })
+    : null;
 
   const registerLimiter = createRateLimiter({
     keyPrefix: "auth:register",
@@ -153,6 +195,12 @@ export function createAuthRoutes(
     windowMs: 15 * 60 * 1000,
     now,
   });
+  const googleStartLimiter = createRateLimiter({
+    keyPrefix: "auth:google:start",
+    max: 20,
+    windowMs: 15 * 60 * 1000,
+    now,
+  });
 
   const requireAuth = createSessionAuthMiddleware({
     authRepo: options.authRepo,
@@ -160,16 +208,245 @@ export function createAuthRoutes(
     now,
   });
 
-  const issueSession = async (c: Parameters<typeof setSessionCookie>[0], userId: string): Promise<void> => {
+  const issueSession = async (
+    c: Parameters<typeof setSessionCookie>[0],
+    userId: string,
+  ): Promise<void> => {
     const rawToken = generateSessionToken();
     const idHash = hashSessionToken(rawToken);
     const expiresAt = new Date(now() + maxAgeSeconds * 1000);
     await options.authRepo.createSession({ idHash, userId, expiresAt });
+    void options.authRepo.pruneExpiredSessions?.(new Date(now())).catch(() => undefined);
     setSessionCookie(c, rawToken, {
       secure: options.cookieSecure,
       maxAgeSeconds,
     });
   };
+
+  const oauthCookieAttrs = {
+    httpOnly: true,
+    secure: options.cookieSecure,
+    sameSite: "Lax" as const,
+    path: OAUTH_COOKIE_PATH,
+  };
+
+  const redirectToFrontend = (c: Parameters<typeof setSessionCookie>[0], suffix: string) =>
+    c.redirect(`${frontendBase}${suffix}`, 302);
+
+  router.get("/providers", (c) => {
+    c.header("Cache-Control", "no-store");
+    const payload = AuthProvidersResponseSchema.parse({
+      google: Boolean(options.googleOAuth && googleVerifier),
+    });
+    return c.json(payload, 200);
+  });
+
+  router.get("/google/start", googleStartLimiter.middleware, (c) => {
+    c.header("Cache-Control", "no-store");
+    if (!options.googleOAuth || !googleVerifier) {
+      throw new AppError({
+        statusCode: 404,
+        code: "PROVIDER_DISABLED",
+        message: "Google sign-in is not configured on this server.",
+      });
+    }
+
+    const { codeVerifier, codeChallenge } = generatePkcePair();
+    const state = generateOAuthState();
+    const nonce = generateOAuthNonce();
+    const payload: OAuthStatePayload = {
+      state,
+      codeVerifier,
+      nonce,
+      issuedAt: now(),
+    };
+
+    const sealed = encryptSecret(
+      JSON.stringify(payload),
+      options.totpEncryptionKey,
+    );
+    setCookie(c, OAUTH_STATE_COOKIE, sealed, {
+      ...oauthCookieAttrs,
+      maxAge: OAUTH_STATE_MAX_AGE_SECONDS,
+    });
+
+    const authorizeUrl = buildGoogleAuthorizeUrl({
+      clientId: options.googleOAuth.clientId,
+      redirectUri: options.googleOAuth.redirectUri,
+      state,
+      nonce,
+      codeChallenge,
+    });
+    return c.redirect(authorizeUrl, 302);
+  });
+
+  router.get("/google/callback", async (c) => {
+    c.header("Cache-Control", "no-store");
+    const sealedState = getCookie(c, OAUTH_STATE_COOKIE);
+    deleteCookie(c, OAUTH_STATE_COOKIE, oauthCookieAttrs);
+
+    if (!options.googleOAuth || !googleVerifier) {
+      return redirectToFrontend(c, "/?auth_error=google_disabled");
+    }
+
+    const providerError = c.req.query("error");
+    if (providerError) {
+      return redirectToFrontend(c, "/?auth_error=google_cancelled");
+    }
+
+    const code = c.req.query("code")?.trim();
+    const returnedState = c.req.query("state")?.trim();
+    if (!sealedState || !code || !returnedState) {
+      return redirectToFrontend(c, "/?auth_error=google_state_invalid");
+    }
+
+    let statePayload: OAuthStatePayload;
+    try {
+      statePayload = JSON.parse(
+        decryptSecret(sealedState, options.totpEncryptionKey),
+      ) as OAuthStatePayload;
+    } catch {
+      return redirectToFrontend(c, "/?auth_error=google_state_invalid");
+    }
+
+    const stateAgeMs = now() - statePayload.issuedAt;
+    if (
+      typeof statePayload.state !== "string" ||
+      !constantTimeEqual(statePayload.state, returnedState) ||
+      stateAgeMs < 0 ||
+      stateAgeMs > OAUTH_STATE_MAX_AGE_SECONDS * 1000
+    ) {
+      return redirectToFrontend(c, "/?auth_error=google_state_invalid");
+    }
+
+    let profile: Awaited<
+      ReturnType<typeof googleVerifier.exchangeCodeAndVerify>
+    >;
+    try {
+      profile = await googleVerifier.exchangeCodeAndVerify({
+        code,
+        codeVerifier: statePayload.codeVerifier,
+        expectedNonce: statePayload.nonce,
+      });
+    } catch {
+      options.logger.warn("Google OAuth verification failed", {
+        requestId: c.get("requestId"),
+      });
+      return redirectToFrontend(c, "/?auth_error=google_failed");
+    }
+
+    if (!profile.emailVerified) {
+      return redirectToFrontend(c, "/?auth_error=google_email_unverified");
+    }
+
+    const { user, isNew } = await options.authRepo.findOrCreateGoogleUser({
+      providerUserId: profile.sub,
+      email: profile.email,
+    });
+
+    if (user.totpEnabled) {
+      const mfaPayload: OAuthMfaPayload = { userId: user.id, issuedAt: now() };
+      const sealedMfa = encryptSecret(
+        JSON.stringify(mfaPayload),
+        options.totpEncryptionKey,
+      );
+      setCookie(c, OAUTH_MFA_COOKIE, sealedMfa, {
+        ...oauthCookieAttrs,
+        maxAge: OAUTH_MFA_MAX_AGE_SECONDS,
+      });
+      return redirectToFrontend(c, "/?auth=google_mfa");
+    }
+
+    await issueSession(c, user.id);
+    options.logger.info(
+      isNew ? "User registered via Google" : "User signed in via Google",
+      {
+        requestId: c.get("requestId"),
+        userId: user.id,
+      },
+    );
+    return redirectToFrontend(c, "/");
+  });
+
+  router.post("/google/mfa", twoFactorLimiter.middleware, async (c) => {
+    const body = await parseJsonBody(c, GoogleMfaVerifyRequestSchema);
+    const sealedMfa = getCookie(c, OAUTH_MFA_COOKIE);
+    if (!sealedMfa) {
+      throw new AppError({
+        statusCode: 401,
+        code: "MFA_SESSION_EXPIRED",
+        message: "Your Google sign-in expired. Please start again.",
+      });
+    }
+
+    let mfaPayload: OAuthMfaPayload;
+    try {
+      mfaPayload = JSON.parse(
+        decryptSecret(sealedMfa, options.totpEncryptionKey),
+      ) as OAuthMfaPayload;
+    } catch {
+      deleteCookie(c, OAUTH_MFA_COOKIE, oauthCookieAttrs);
+      throw new AppError({
+        statusCode: 401,
+        code: "MFA_SESSION_EXPIRED",
+        message: "Your Google sign-in expired. Please start again.",
+      });
+    }
+
+    const mfaAgeMs = now() - mfaPayload.issuedAt;
+    if (
+      typeof mfaPayload.userId !== "string" ||
+      mfaAgeMs < 0 ||
+      mfaAgeMs > OAUTH_MFA_MAX_AGE_SECONDS * 1000
+    ) {
+      deleteCookie(c, OAUTH_MFA_COOKIE, oauthCookieAttrs);
+      throw new AppError({
+        statusCode: 401,
+        code: "MFA_SESSION_EXPIRED",
+        message: "Your Google sign-in expired. Please start again.",
+      });
+    }
+
+    const user = await options.authRepo.findUserById(mfaPayload.userId);
+    if (!user || !user.totpEnabled) {
+      deleteCookie(c, OAUTH_MFA_COOKIE, oauthCookieAttrs);
+      throw new AppError({
+        statusCode: 401,
+        code: "MFA_SESSION_EXPIRED",
+        message: "Your Google sign-in expired. Please start again.",
+      });
+    }
+
+    const mfaOk = await verifySecondFactor({
+      authRepo: options.authRepo,
+      user,
+      totpCode: body.totpCode,
+      recoveryCode: body.recoveryCode,
+      encryptionKey: options.totpEncryptionKey,
+      nowMs: now(),
+    });
+    if (!mfaOk) {
+      throw new AppError({
+        statusCode: 401,
+        code: "INVALID_MFA_CODE",
+        message:
+          "That verification code wasn't right. Check your authenticator app or use a recovery code.",
+      });
+    }
+
+    deleteCookie(c, OAUTH_MFA_COOKIE, oauthCookieAttrs);
+    await issueSession(c, user.id);
+    options.logger.info("User signed in via Google with MFA", {
+      requestId: c.get("requestId"),
+      userId: user.id,
+    });
+
+    const payload = MeResponseSchema.parse({
+      user: toAuthenticatedUser(user),
+      needsOnboarding: !user.onboardingCompletedAt,
+    });
+    return c.json(payload, 200);
+  });
 
   router.post("/register", registerLimiter.middleware, async (c) => {
     const body = await parseJsonBody(c, RegisterRequestSchema);
@@ -210,7 +487,7 @@ export function createAuthRoutes(
     const body = await parseJsonBody(c, LoginRequestSchema);
     const user = await options.authRepo.findUserByEmail(body.email);
 
-    if (!user) {
+    if (!user || !user.passwordHash) {
       await verifyDummyPassword(body.password);
       throw new AppError({
         statusCode: 401,
@@ -369,13 +646,22 @@ export function createAuthRoutes(
       });
     }
 
-    const passwordValid = await verifyPassword(user.passwordHash, body.password);
-    if (!passwordValid) {
-      throw new AppError({
-        statusCode: 401,
-        code: "INVALID_CREDENTIALS",
-        message: "Your current password is incorrect.",
-      });
+    if (user.passwordHash !== null) {
+      if (!body.password || body.password.length === 0) {
+        throw new AppError({
+          statusCode: 400,
+          code: "PASSWORD_REQUIRED",
+          message: "Enter your current password to turn off two-factor authentication.",
+        });
+      }
+      const passwordValid = await verifyPassword(user.passwordHash, body.password);
+      if (!passwordValid) {
+        throw new AppError({
+          statusCode: 401,
+          code: "INVALID_CREDENTIALS",
+          message: "Your current password is incorrect.",
+        });
+      }
     }
 
     const mfaOk = await verifySecondFactor({

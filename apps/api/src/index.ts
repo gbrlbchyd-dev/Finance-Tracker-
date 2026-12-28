@@ -27,15 +27,42 @@ const webDistDir = path.resolve(
 );
 const staticWebEnabled = hasBuiltWebApp(webDistDir);
 
-const additionalAllowedOrigins: string[] = [];
+let renderExternalOrigin: string | undefined;
 const renderExternalUrl = process.env.RENDER_EXTERNAL_URL?.trim();
 if (renderExternalUrl) {
   try {
-    additionalAllowedOrigins.push(new URL(renderExternalUrl).origin);
+    renderExternalOrigin = new URL(renderExternalUrl).origin;
   } catch {
     logger.warn("Ignoring invalid RENDER_EXTERNAL_URL value");
   }
 }
+
+const canonicalAppOrigin =
+  staticWebEnabled &&
+  renderExternalOrigin &&
+  env.FRONTEND_ORIGIN.endsWith(".onrender.com")
+    ? renderExternalOrigin
+    : env.FRONTEND_ORIGIN;
+
+const additionalAllowedOrigins = [
+  ...new Set(
+    [env.FRONTEND_ORIGIN, renderExternalOrigin].filter(
+      (origin): origin is string =>
+        Boolean(origin) && origin !== canonicalAppOrigin,
+    ),
+  ),
+];
+
+const googleOAuth =
+  env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET
+    ? {
+        clientId: env.GOOGLE_CLIENT_ID,
+        clientSecret: env.GOOGLE_CLIENT_SECRET,
+        redirectUri:
+          env.GOOGLE_REDIRECT_URI ??
+          `${canonicalAppOrigin}/api/auth/google/callback`,
+      }
+    : undefined;
 
 const app = createApp({
   checkDatabase: () => checkDatabaseHealth(pool),
@@ -47,11 +74,12 @@ const app = createApp({
     ledgerRepo,
     dashboardRepo,
     slice5Repo,
-    frontendOrigin: env.FRONTEND_ORIGIN,
+    frontendOrigin: canonicalAppOrigin,
     additionalAllowedOrigins,
     cookieSecure: env.COOKIE_SECURE,
     sessionTtlHours: env.SESSION_TTL_HOURS,
     totpEncryptionKey: deriveEncryptionKey(env.TOTP_ENCRYPTION_KEY),
+    googleOAuth,
   },
 });
 

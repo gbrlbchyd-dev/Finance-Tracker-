@@ -4,6 +4,7 @@ import {
   minorToPlainDecimal,
   parseToMinor,
   type Account,
+  type Category,
   type DashboardUpcomingBill,
   type RecurringBill,
 } from "@finance-tracker/shared";
@@ -49,6 +50,7 @@ export interface RecurringBillsSectionProps {
   currency: string;
   asOfDate: string;
   accounts: Account[];
+  categories?: Category[];
   upcomingBills: DashboardUpcomingBill[];
   allBills: RecurringBill[];
   loading: boolean;
@@ -59,6 +61,7 @@ export function RecurringBillsSection({
   currency,
   asOfDate,
   accounts,
+  categories = [],
   upcomingBills,
   allBills,
   loading,
@@ -74,6 +77,7 @@ export function RecurringBillsSection({
   // Inline pay confirmation state
   const [payingBillId, setPayingBillId] = useState<string | null>(null);
   const [payAccountId, setPayAccountId] = useState("");
+  const [payCategoryId, setPayCategoryId] = useState("");
   const [payDate, setPayDate] = useState(() => asOfDate || getTodayIso());
   const [recordTx, setRecordTx] = useState(true);
 
@@ -91,6 +95,7 @@ export function RecurringBillsSection({
   const [notice, setNotice] = useState<string | null>(null);
 
   const matchingAccounts = accounts.filter((acc) => acc.currency === currency);
+  const expenseCategories = categories.filter((cat) => cat.kind === "expense");
   const hasForeignAccounts = accounts.length > matchingAccounts.length;
   const inactiveBills = allBills.filter((bill) => bill.status !== "active");
 
@@ -105,6 +110,7 @@ export function RecurringBillsSection({
       : undefined;
     const defaultAccount = linkedMatching ?? matchingAccounts[0]?.id ?? "";
     setPayAccountId(defaultAccount);
+    setPayCategoryId("");
     setPayDate(asOfDate || getTodayIso());
     setRecordTx(Boolean(defaultAccount));
   };
@@ -263,6 +269,7 @@ export function RecurringBillsSection({
     try {
       const result = await payRecurringBill(bill.id, {
         accountId: recordTx ? payAccountId : null,
+        categoryId: recordTx && payCategoryId ? payCategoryId : null,
         paidOn: payDate,
         recordTransaction: recordTx,
       });
@@ -813,6 +820,30 @@ export function RecurringBillsSection({
                         Record {formatMinor(bill.amountMinor, currency)} expense in ledger
                       </span>
                     </label>
+
+                    {recordTx && expenseCategories.length > 0 && (
+                      <div className="space-y-1">
+                        <label
+                          htmlFor={`pay-category-${bill.id}`}
+                          className="block text-xs font-medium text-foreground"
+                        >
+                          Category (optional — counts toward Budgets)
+                        </label>
+                        <select
+                          id={`pay-category-${bill.id}`}
+                          value={payCategoryId}
+                          onChange={(e) => setPayCategoryId(e.target.value)}
+                          className={SELECT_CLASS}
+                        >
+                          <option value="">Uncategorized</option>
+                          {expenseCategories.map((cat) => (
+                            <option key={cat.id} value={cat.id}>
+                              {cat.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
 
                     <div className="flex flex-wrap justify-end gap-2">
                       <Button

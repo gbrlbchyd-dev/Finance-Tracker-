@@ -46,10 +46,27 @@ export const AuthenticatedUserSchema = z.object({
   defaultCurrency: CurrencyCodeSchema,
   payCycleNextDate: IsoDateSchema.nullable(),
   totpEnabled: z.boolean(),
+  hasPassword: z.boolean().default(true),
   onboardingCompletedAt: z.string().datetime().nullable(),
   createdAt: z.string().datetime(),
 });
 export type AuthenticatedUser = z.infer<typeof AuthenticatedUserSchema>;
+
+export const AuthProvidersResponseSchema = z.object({
+  google: z.boolean(),
+});
+export type AuthProvidersResponse = z.infer<typeof AuthProvidersResponseSchema>;
+
+export const GoogleMfaVerifyRequestSchema = z
+  .object({
+    totpCode: TotpCodeSchema.optional(),
+    recoveryCode: RecoveryCodeSchema.optional(),
+  })
+  .refine(
+    (data) => Boolean(data.totpCode || data.recoveryCode),
+    "Enter a 6-digit authenticator code or a recovery code.",
+  );
+export type GoogleMfaVerifyRequest = z.infer<typeof GoogleMfaVerifyRequestSchema>;
 
 export const MeResponseSchema = z.object({
   user: AuthenticatedUserSchema,
@@ -91,7 +108,7 @@ export type TotpVerifyResponse = z.infer<typeof TotpVerifyResponseSchema>;
 
 export const TotpDisableRequestSchema = z
   .object({
-    password: z.string().min(1, "Enter your current password.").max(128),
+    password: z.string().max(128).optional(),
     totpCode: TotpCodeSchema.optional(),
     recoveryCode: RecoveryCodeSchema.optional(),
   })

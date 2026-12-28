@@ -43,3 +43,10 @@ services:
         generateValue: true
       - key: FRONTEND_ORIGIN
         sync: false
+      # Optional Google OAuth 2.0 / OIDC sign-in (leave unset to keep Google sign-in hidden):
+      # - key: GOOGLE_CLIENT_ID
+      #   sync: false
+      # - key: GOOGLE_CLIENT_SECRET
+      #   sync: false
+      # - key: GOOGLE_REDIRECT_URI   # Defaults to ${FRONTEND_ORIGIN}/api/auth/google/callback
+      #   sync: false

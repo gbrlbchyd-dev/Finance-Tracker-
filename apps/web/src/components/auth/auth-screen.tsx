@@ -4,6 +4,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
   ApiClientError,
+  completeGoogleMfa,
+  getGoogleAuthStartUrl,
   loginAccount,
   registerAccount,
 } from "@/lib/api";
@@ -14,6 +16,9 @@ export type ServerConnectionStatus = "idle" | "warming" | "ready" | "error";
 
 export interface AuthScreenProps {
   initialMode?: AuthMode;
+  googleEnabled?: boolean;
+  initialGoogleMfa?: boolean;
+  initialError?: string | null;
   serverStatus?: ServerConnectionStatus;
   serverError?: string | null;
   onRetryServer?: () => void;
@@ -21,8 +26,38 @@ export interface AuthScreenProps {
   onAuthenticated: (session: MeResponse) => void;
 }
 
+function GoogleMark() {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      className="h-4 w-4 shrink-0"
+      aria-hidden="true"
+    >
+      <path
+        fill="#4285F4"
+        d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
+      />
+      <path
+        fill="#34A853"
+        d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
+      />
+      <path
+        fill="#FBBC05"
+        d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z"
+      />
+      <path
+        fill="#EA4335"
+        d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"
+      />
+    </svg>
+  );
+}
+
 export function AuthScreen({
   initialMode = "login",
+  googleEnabled = false,
+  initialGoogleMfa = false,
+  initialError = null,
   serverStatus = "idle",
   serverError = null,
   onRetryServer,
@@ -35,6 +70,7 @@ export function AuthScreen({
   const [showPassword, setShowPassword] = useState(false);
 
   const [mfaRequired, setMfaRequired] = useState(false);
+  const [googleMfaMode, setGoogleMfaMode] = useState(initialGoogleMfa);
   const [useRecoveryCode, setUseRecoveryCode] = useState(false);
   const [totpCode, setTotpCode] = useState("");
   const [recoveryCode, setRecoveryCode] = useState("");
@@ -43,15 +79,18 @@ export function AuthScreen({
   const [touchedPassword, setTouchedPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [isSlow, setIsSlow] = useState(false);
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [errorMessage, setErrorMessage] = useState<string | null>(initialError);
   const [errorRequestId, setErrorRequestId] = useState<string | null>(null);
 
   useEffect(() => {
     setMode(initialMode);
     setMfaRequired(false);
-    setErrorMessage(null);
+    setGoogleMfaMode(initialGoogleMfa);
+    setErrorMessage(initialError);
     setErrorRequestId(null);
-  }, [initialMode]);
+  }, [initialMode, initialGoogleMfa, initialError]);
+
+  const inMfaStep = mfaRequired || googleMfaMode;
 
   const emailError =
     touchedEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())
@@ -68,6 +107,7 @@ export function AuthScreen({
   const switchMode = (next: AuthMode): void => {
     setMode(next);
     setMfaRequired(false);
+    setGoogleMfaMode(false);
     setUseRecoveryCode(false);
     setTotpCode("");
     setRecoveryCode("");
@@ -81,6 +121,34 @@ export function AuthScreen({
     event.preventDefault();
     setErrorMessage(null);
     setErrorRequestId(null);
+
+    if (googleMfaMode) {
+      setSubmitting(true);
+      setIsSlow(false);
+      try {
+        const session = await completeGoogleMfa(
+          useRecoveryCode
+            ? { recoveryCode: recoveryCode.trim() }
+            : { totpCode: totpCode.trim() },
+          { onSlowServer: () => setIsSlow(true) },
+        );
+        onAuthenticated(session);
+      } catch (error) {
+        if (error instanceof ApiClientError) {
+          setErrorMessage(error.message);
+          setErrorRequestId(error.requestId ?? null);
+        } else {
+          setErrorMessage(
+            "Could not reach the server. Please check your connection and try again.",
+          );
+        }
+      } finally {
+        setSubmitting(false);
+        setIsSlow(false);
+      }
+      return;
+    }
+
     setTouchedEmail(true);
     setTouchedPassword(true);
 
@@ -174,18 +242,18 @@ export function AuthScreen({
           tabIndex={-1}
           className="text-3xl font-semibold tracking-tight focus:outline-none"
         >
-          {mfaRequired
+          {inMfaStep
             ? "Two-factor check"
             : mode === "login"
               ? "Sign in"
               : "Create your account"}
         </h1>
         <p className="text-sm text-muted-foreground">
-          {mfaRequired
+          {inMfaStep
             ? "Enter the 6-digit code from your authenticator app or a recovery code."
             : mode === "login"
-              ? "See your Safe-to-Spend balance before payday."
-              : "No bank credentials required. You can turn on 2FA later in settings."}
+              ? "See what is left to spend safely before payday."
+              : "No bank logins required. You can turn on extra protection later."}
         </p>
       </div>
 
@@ -204,10 +272,10 @@ export function AuthScreen({
           role="status"
           className="space-y-2 border-l-2 border-warning pl-3 text-sm text-foreground"
         >
-          <p className="font-medium">API connection issue</p>
+          <p className="font-medium">Connection check paused</p>
           <p className="text-xs text-muted-foreground">
             {serverError ??
-              "The server did not respond to the health check. Check your connection or retry."}
+              "The server did not respond yet. Check your internet connection or try again."}
           </p>
           {onRetryServer && (
             <Button
@@ -216,13 +284,13 @@ export function AuthScreen({
               size="sm"
               onClick={onRetryServer}
             >
-              Retry check
+              Try again
             </Button>
           )}
         </div>
       )}
 
-      {!mfaRequired && (
+      {!inMfaStep && (
         <div
           className="grid grid-cols-2 border-b border-border"
           role="group"
@@ -255,8 +323,26 @@ export function AuthScreen({
         </div>
       )}
 
+      {!inMfaStep && googleEnabled && (
+        <div className="space-y-4">
+          <a
+            href={getGoogleAuthStartUrl()}
+            className="motion-crisp inline-flex min-h-11 w-full items-center justify-center gap-2.5 rounded-md border border-border-control bg-surface px-4 py-2 text-sm font-medium text-foreground hover:bg-muted"
+          >
+            <GoogleMark />
+            <span>Continue with Google</span>
+          </a>
+
+          <div className="flex items-center gap-3 text-xs text-muted-foreground">
+            <span className="h-px flex-1 bg-border" aria-hidden="true" />
+            <span>or continue with email</span>
+            <span className="h-px flex-1 bg-border" aria-hidden="true" />
+          </div>
+        </div>
+      )}
+
       <form onSubmit={handleSubmit} noValidate className="space-y-5">
-        {!mfaRequired ? (
+        {!inMfaStep ? (
           <>
             <div className="space-y-1.5">
               <label htmlFor="auth-email" className="block text-sm font-medium">
@@ -419,6 +505,7 @@ export function AuthScreen({
                 type="button"
                 onClick={() => {
                   setMfaRequired(false);
+                  setGoogleMfaMode(false);
                   setTotpCode("");
                   setRecoveryCode("");
                   setErrorMessage(null);
@@ -460,10 +547,12 @@ export function AuthScreen({
           {submitting
             ? isSlow
               ? "Waking up server…"
-              : mode === "login"
-                ? "Signing in…"
-                : "Creating account…"
-            : mfaRequired
+              : inMfaStep
+                ? "Verifying…"
+                : mode === "login"
+                  ? "Signing in…"
+                  : "Creating account…"
+            : inMfaStep
               ? "Verify and sign in"
               : mode === "login"
                 ? "Sign in"
@@ -472,7 +561,7 @@ export function AuthScreen({
       </form>
 
       <p className="border-t border-border pt-4 text-xs text-muted-foreground">
-        Encrypted in transit · Sessions stored server-side · No bank credentials required
+        Encrypted in transit · Private sign-in · No bank logins required
       </p>
     </section>
   );

@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { ApiClientError, downloadExportFile } from "@/lib/api";
 
 const SELECT_CLASS =
-  "motion-crisp min-h-11 w-full rounded-md border border-border bg-surface px-3 py-2 text-base text-foreground sm:w-56";
+  "motion-crisp min-h-11 w-full rounded-md border border-border-control bg-surface px-3 py-2 text-base text-foreground sm:w-56";
 
 const DATASET_OPTIONS: ReadonlyArray<{ value: ExportDataset; label: string }> = [
   { value: "transactions", label: "Transactions" },

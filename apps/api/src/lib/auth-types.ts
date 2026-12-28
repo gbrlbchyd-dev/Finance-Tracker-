@@ -3,7 +3,7 @@ import type { AuthenticatedUser } from "@finance-tracker/shared";
 export interface UserRecord {
   id: string;
   email: string;
-  passwordHash: string;
+  passwordHash: string | null;
   defaultCurrency: string;
   payCycleNextDate: string | null;
   onboardingCompletedAt: string | null;
@@ -27,8 +27,12 @@ export interface SessionWithUser {
 export interface AuthRepository {
   createUser(input: {
     email: string;
-    passwordHash: string;
+    passwordHash: string | null;
   }): Promise<UserRecord>;
+  findOrCreateGoogleUser(input: {
+    providerUserId: string;
+    email: string;
+  }): Promise<{ user: UserRecord; isNew: boolean }>;
   findUserByEmail(email: string): Promise<UserRecord | null>;
   findUserById(userId: string): Promise<UserRecord | null>;
   createSession(input: {
@@ -38,6 +42,7 @@ export interface AuthRepository {
   }): Promise<void>;
   findSessionWithUser(idHash: string): Promise<SessionWithUser | null>;
   deleteSession(idHash: string): Promise<void>;
+  pruneExpiredSessions?: (now: Date) => Promise<void>;
   setPendingTotpSecret(userId: string, encryptedSecret: string): Promise<void>;
   enableTotpWithRecoveryCodes(
     userId: string,
@@ -60,6 +65,7 @@ export function toAuthenticatedUser(record: UserRecord): AuthenticatedUser {
     defaultCurrency: record.defaultCurrency,
     payCycleNextDate: record.payCycleNextDate,
     totpEnabled: record.totpEnabled,
+    hasPassword: record.passwordHash !== null,
     onboardingCompletedAt: record.onboardingCompletedAt,
     createdAt: record.createdAt,
   };

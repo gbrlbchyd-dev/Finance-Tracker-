@@ -42,7 +42,12 @@ import { ProfilePreferencesPanel } from "@/components/security/profile-preferenc
 import { Button } from "@/components/ui/button";
 import { ICON_STROKE_WIDTH } from "@/components/ui/icons";
 import {
+  ThemePreferenceSelector,
+  ThemeToggleButton,
+} from "@/components/ui/theme-toggle";
+import {
   ApiClientError,
+  fetchAuthProviders,
   fetchDashboardSummary,
   fetchMe,
   listAccounts,
@@ -96,11 +101,13 @@ const NAV_ITEMS: ReadonlyArray<{
   { id: "security", label: "Security", shortLabel: "Security", Icon: ShieldCheck },
 ];
 
-const THEME_OPTIONS: ReadonlyArray<{ value: ThemePreference; label: string }> = [
-  { value: "system", label: "System" },
-  { value: "light", label: "Light" },
-  { value: "dark", label: "Dark" },
-];
+const OAUTH_ERROR_MESSAGES: Record<string, string> = {
+  google_disabled: "Google sign-in is not turned on yet. Please use email and password.",
+  google_cancelled: "Google sign-in was cancelled. No changes were made.",
+  google_state_invalid: "That sign-in attempt expired or was invalid. Please try again.",
+  google_email_unverified: "Please verify your email address with Google before signing in.",
+  google_failed: "We could not finish signing in with Google. Please try again.",
+};
 
 const EMPTY_SUMMARY: CashflowSummary = {
   incomeMinor: 0,
@@ -163,22 +170,30 @@ export function App() {
   const [openTxFormTrigger, setOpenTxFormTrigger] = useState(0);
   const [unauthView, setUnauthView] = useState<UnauthView>("landing");
   const [authMode, setAuthMode] = useState<AuthMode>("login");
+  const [googleEnabled, setGoogleEnabled] = useState(false);
+  const [initialGoogleMfa, setInitialGoogleMfa] = useState(false);
+  const [initialAuthError, setInitialAuthError] = useState<string | null>(null);
   const [serverStatus, setServerStatus] = useState<ServerConnectionStatus>("idle");
   const [serverError, setServerError] = useState<string | null>(null);
   const [twoFactorOpen, setTwoFactorOpen] = useState(false);
   const warmupAbortRef = useRef<AbortController | null>(null);
 
-  // Ledger & dashboard state
+  // Ledger & module-filtered state
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [summary, setSummary] = useState<CashflowSummary>(EMPTY_SUMMARY);
-  const [dashboardSummary, setDashboardSummary] =
-    useState<DashboardSummaryResponse | null>(null);
   const [recurringBills, setRecurringBills] = useState<RecurringBill[]>([]);
   const [budgetsData, setBudgetsData] = useState<BudgetsListResponse | null>(
     null,
   );
+  // Overview state pinned to current month and unfiltered across accounts
+  const [overviewSummary, setOverviewSummary] =
+    useState<DashboardSummaryResponse | null>(null);
+  const [overviewBudgets, setOverviewBudgets] =
+    useState<BudgetsListResponse | null>(null);
+  const [recentTransactions, setRecentTransactions] = useState<Transaction[]>([]);
+
   const [month, setMonth] = useState<string>(() => getCurrentMonthIso());
   const [filterAccountId, setFilterAccountId] = useState("");
   const [ledgerLoading, setLedgerLoading] = useState(false);
@@ -189,29 +204,66 @@ export function App() {
       setLedgerLoading(true);
       setLedgerError(null);
       try {
+        const currentMonth = getCurrentMonthIso();
+        const effectiveMonth = targetMonth || currentMonth;
         const asOf = getLocalDateIso();
-        const [accRes, catRes, txRes, dashRes, billsRes, budgetsRes] =
-          await Promise.all([
-            listAccounts(),
-            listCategories(),
-            listTransactions({
-              month: targetMonth || undefined,
-              accountId: targetAccountId || undefined,
-            }),
-            fetchDashboardSummary({
-              month: targetMonth || undefined,
-              asOf,
-            }),
-            listRecurringBills(),
-            listBudgets(targetMonth || getCurrentMonthIso()),
-          ]);
+        const isCurrentMonth = effectiveMonth === currentMonth;
+
+        const [
+          accRes,
+          catRes,
+          txRes,
+          dashRes,
+          billsRes,
+          budgetsRes,
+          overviewTxRes,
+          overviewBudgetsRes,
+        ] = await Promise.all([
+          listAccounts(),
+          listCategories(),
+          listTransactions({
+            month: effectiveMonth,
+            accountId: targetAccountId || undefined,
+          }),
+          fetchDashboardSummary({
+            month: currentMonth,
+            asOf,
+          }),
+          listRecurringBills(),
+          listBudgets(effectiveMonth),
+          isCurrentMonth && !targetAccountId
+            ? Promise.resolve(null)
+            : listTransactions({ month: currentMonth }),
+          isCurrentMonth
+            ? Promise.resolve(null)
+            : listBudgets(currentMonth),
+        ]);
+
         setAccounts(accRes.accounts);
         setCategories(catRes.categories);
-        setTransactions(txRes.transactions);
-        setSummary(txRes.summary);
-        setDashboardSummary(dashRes);
         setRecurringBills(billsRes.bills);
+        setOverviewSummary(dashRes);
+        setOverviewBudgets(overviewBudgetsRes ?? budgetsRes);
+        setRecentTransactions((overviewTxRes ?? txRes).transactions);
         setBudgetsData(budgetsRes);
+
+        const hasStaleAccountFilter =
+          Boolean(targetAccountId) &&
+          !accRes.accounts.some((acc) => acc.id === targetAccountId);
+        if (hasStaleAccountFilter) {
+          setFilterAccountId("");
+          if (isCurrentMonth && overviewTxRes) {
+            setTransactions(overviewTxRes.transactions);
+            setSummary(overviewTxRes.summary);
+          } else {
+            const unfilteredRes = await listTransactions({ month: effectiveMonth });
+            setTransactions(unfilteredRes.transactions);
+            setSummary(unfilteredRes.summary);
+          }
+        } else {
+          setTransactions(txRes.transactions);
+          setSummary(txRes.summary);
+        }
       } catch (err) {
         setLedgerError(
           err instanceof ApiClientError
@@ -306,7 +358,32 @@ export function App() {
   );
 
   useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const authParam = params.get("auth");
+    const authErrorParam = params.get("auth_error");
+    if (authParam === "google_mfa") {
+      setInitialGoogleMfa(true);
+      setAuthMode("login");
+      setUnauthView("auth");
+      window.history.replaceState({}, "", window.location.pathname);
+    } else if (authErrorParam) {
+      setInitialAuthError(
+        OAUTH_ERROR_MESSAGES[authErrorParam] ??
+          "We could not finish signing in with Google. Please try again.",
+      );
+      setAuthMode("login");
+      setUnauthView("auth");
+      window.history.replaceState({}, "", window.location.pathname);
+    }
+
     const controller = new AbortController();
+    fetchAuthProviders({ signal: controller.signal })
+      .then((providers) => {
+        if (!controller.signal.aborted) {
+          setGoogleEnabled(providers.google);
+        }
+      })
+      .catch(() => undefined);
     checkSession(controller.signal);
     return () => {
       controller.abort();
@@ -343,6 +420,8 @@ export function App() {
   };
 
   const openAuth = (mode: AuthMode): void => {
+    setInitialGoogleMfa(false);
+    setInitialAuthError(null);
     runViewTransition(() => {
       setAuthMode(mode);
       setUnauthView("auth");
@@ -350,6 +429,8 @@ export function App() {
   };
 
   const openLanding = (): void => {
+    setInitialGoogleMfa(false);
+    setInitialAuthError(null);
     runViewTransition(() => {
       setUnauthView("landing");
     }, "landing-heading");
@@ -384,13 +465,17 @@ export function App() {
       setCategories([]);
       setTransactions([]);
       setSummary(EMPTY_SUMMARY);
-      setDashboardSummary(null);
       setRecurringBills([]);
       setBudgetsData(null);
+      setOverviewSummary(null);
+      setOverviewBudgets(null);
+      setRecentTransactions([]);
       setTwoFactorOpen(false);
       setFilterAccountId("");
       setActiveTab("overview");
       setAuthMode("login");
+      setInitialGoogleMfa(false);
+      setInitialAuthError(null);
       setUnauthView("landing");
       runViewTransition(() => {
         setSessionState({ kind: "signed_out" });
@@ -430,35 +515,6 @@ export function App() {
     setBannerDismissed(true);
     persistBannerDismissed(userId);
   };
-
-  const renderAppearanceMenu = () => (
-    <details className="relative">
-      <summary className="motion-crisp inline-flex min-h-11 cursor-pointer list-none items-center rounded-md border border-border-control bg-surface px-3 text-sm font-medium text-foreground hover:bg-muted">
-        Appearance
-      </summary>
-      <fieldset className="mt-2 flex flex-wrap gap-1 border-t border-border pt-2 sm:absolute sm:right-0 sm:z-30 sm:mt-1 sm:w-56 sm:rounded-md sm:border sm:bg-surface sm:p-2">
-        <legend className="sr-only">Color theme</legend>
-        {THEME_OPTIONS.map((option) => {
-          const active = theme === option.value;
-          return (
-            <button
-              key={option.value}
-              type="button"
-              aria-pressed={active}
-              onClick={() => handleThemeChange(option.value)}
-              className={
-                active
-                  ? "motion-crisp min-h-11 flex-1 rounded-md bg-primary px-3 text-sm font-medium text-primary-foreground"
-                  : "motion-crisp min-h-11 flex-1 rounded-md px-3 text-sm font-medium text-muted-foreground hover:bg-muted hover:text-foreground"
-              }
-            >
-              {option.label}
-            </button>
-          );
-        })}
-      </fieldset>
-    </details>
-  );
 
   // Authenticated, onboarded workspace shell (collapsible desktop rail + mobile bottom bar)
   if (sessionState.kind === "signed_in" && !sessionState.session.needsOnboarding) {
@@ -569,7 +625,7 @@ export function App() {
                   onClick={() => switchTab("overview")}
                   className="motion-crisp inline-flex min-h-11 items-center rounded-md text-foreground hover:opacity-85 lg:hidden"
                 >
-                  <PaymarginLogo variant="full" />
+                  <PaymarginLogo variant="full" className="h-6 w-auto sm:h-7" />
                   <span className="sr-only">{BRAND.name} — Overview</span>
                 </button>
                 <div className="hidden items-center gap-2.5 text-xs text-muted-foreground lg:flex">
@@ -592,7 +648,7 @@ export function App() {
                   <span className="hidden sm:inline">Add transaction</span>
                   <span className="sm:hidden">Add</span>
                 </Button>
-                {renderAppearanceMenu()}
+                <ThemeToggleButton theme={theme} onChange={handleThemeChange} />
                 <Button
                   type="button"
                   variant="outline"
@@ -664,16 +720,18 @@ export function App() {
 
               {activeTab === "overview" && (
                 <DashboardView
-                  summary={dashboardSummary}
+                  summary={overviewSummary}
                   allBills={recurringBills}
-                  budgetsData={budgetsData}
-                  recentTransactions={transactions}
+                  budgetsData={overviewBudgets}
+                  categories={categories}
+                  recentTransactions={recentTransactions}
                   loading={ledgerLoading}
                   onRefresh={() => loadLedger(month, filterAccountId)}
                   onGoToTransactions={openAddTransaction}
                   onViewAllTransactions={() => switchTab("transactions")}
                   onGoToAccounts={() => switchTab("accounts")}
                   onGoToBudgets={() => switchTab("budgets")}
+                  onGoToSecurity={() => switchTab("security")}
                   onInspectAccount={inspectAccount}
                 />
               )}
@@ -744,6 +802,10 @@ export function App() {
                       });
                       await loadLedger(month, filterAccountId);
                     }}
+                  />
+                  <ThemePreferenceSelector
+                    theme={theme}
+                    onChange={handleThemeChange}
                   />
                   <TwoFactorPanel
                     user={user}
@@ -819,7 +881,7 @@ export function App() {
             }}
             className="motion-crisp inline-flex min-h-11 items-center rounded-md pr-2 text-foreground hover:opacity-85"
           >
-            <PaymarginLogo variant="full" />
+            <PaymarginLogo variant="full" className="h-6 w-auto sm:h-7" />
             <span className="sr-only">{BRAND.name}</span>
           </button>
 
@@ -834,7 +896,7 @@ export function App() {
               </Button>
             )}
 
-            {renderAppearanceMenu()}
+            <ThemeToggleButton theme={theme} onChange={handleThemeChange} />
 
             {sessionState.kind === "signed_in" && (
               <Button
@@ -900,6 +962,9 @@ export function App() {
             <div className="my-auto">
               <AuthScreen
                 initialMode={authMode}
+                googleEnabled={googleEnabled}
+                initialGoogleMfa={initialGoogleMfa}
+                initialError={initialAuthError}
                 serverStatus={serverStatus}
                 serverError={serverError}
                 onRetryServer={() => runWarmUp()}
@@ -907,6 +972,8 @@ export function App() {
                 onAuthenticated={(session) => {
                   setServerStatus("ready");
                   setServerError(null);
+                  setInitialGoogleMfa(false);
+                  setInitialAuthError(null);
                   setBannerDismissed(isBannerDismissed(session.user.id));
                   runViewTransition(() => {
                     setSessionState({ kind: "signed_in", session });

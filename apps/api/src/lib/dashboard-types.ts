@@ -37,6 +37,7 @@ export interface DashboardRepository {
     userId: string;
     billId: string;
     accountId?: string | null;
+    categoryId?: string | null;
     paidOn: string;
     recordTransaction: boolean;
   }): Promise<{ bill: RecurringBill; transaction: Transaction | null } | null>;

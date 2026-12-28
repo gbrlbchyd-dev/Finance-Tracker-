@@ -10,7 +10,7 @@ import { Input } from "@/components/ui/input";
 import { ApiClientError, updateProfile } from "@/lib/api";
 
 const SELECT_CLASS =
-  "motion-crisp min-h-11 w-full rounded-md border border-border bg-surface px-3 py-2 text-base text-foreground";
+  "motion-crisp min-h-11 w-full rounded-md border border-border-control bg-surface px-3 py-2 text-base text-foreground";
 
 export interface ProfilePreferencesPanelProps {
   user: AuthenticatedUser;

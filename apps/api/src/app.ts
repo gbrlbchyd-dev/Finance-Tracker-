@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import type { DatabaseHealthResult } from "./db/pool.js";
 import type { AuthRepository } from "./lib/auth-types.js";
 import type { DashboardRepository } from "./lib/dashboard-types.js";
+import type { GoogleOAuthOptions } from "./lib/google-oauth.js";
 import type { LedgerRepository } from "./lib/ledger-types.js";
 import type { Logger } from "./lib/logger.js";
 import type { OnboardingRepository } from "./lib/onboarding-types.js";
@@ -43,6 +44,7 @@ export interface AuthAppConfig {
   cookieSecure: boolean;
   sessionTtlHours: number;
   totpEncryptionKey: Buffer;
+  googleOAuth?: GoogleOAuthOptions;
   now?: () => number;
   rateLimitMax?: {
     register?: number;
@@ -113,6 +115,8 @@ export function createApp(deps: AppDependencies): Hono<{
         cookieSecure: deps.auth.cookieSecure,
         sessionTtlHours: deps.auth.sessionTtlHours,
         totpEncryptionKey: deps.auth.totpEncryptionKey,
+        frontendOrigin: deps.auth.frontendOrigin,
+        googleOAuth: deps.auth.googleOAuth,
         now: deps.auth.now,
         rateLimitMax: deps.auth.rateLimitMax,
       }),

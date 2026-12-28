@@ -443,6 +443,35 @@ export function createPgDashboardRepository(
             });
           }
 
+          let resolvedCategoryId: string | null = null;
+          if (input.categoryId) {
+            const catRes = await client.query<{ id: string; kind: string }>(
+              `
+              SELECT id, kind
+              FROM categories
+              WHERE user_id = $1 AND id = $2
+              LIMIT 1
+              `,
+              [input.userId, input.categoryId],
+            );
+            const catRow = catRes.rows[0];
+            if (!catRow) {
+              throw new AppError({
+                statusCode: 404,
+                code: "CATEGORY_NOT_FOUND",
+                message: "The selected category was not found.",
+              });
+            }
+            if (catRow.kind !== "expense") {
+              throw new AppError({
+                statusCode: 400,
+                code: "CATEGORY_KIND_MISMATCH",
+                message: "Choose an expense category when paying a bill.",
+              });
+            }
+            resolvedCategoryId = catRow.id;
+          }
+
           const note = `Bill payment: ${existing.name}`.slice(0, 500);
           const txInsertRes = await client.query<{ id: string }>(
             `
@@ -455,12 +484,13 @@ export function createPgDashboardRepository(
               occurred_on,
               note
             )
-            VALUES ($1, $2, NULL, 'expense', $3::bigint, $4::date, $5)
+            VALUES ($1, $2, $3, 'expense', $4::bigint, $5::date, $6)
             RETURNING id
             `,
             [
               input.userId,
               resolvedAccountId,
+              resolvedCategoryId,
               existing.amount_minor,
               input.paidOn,
               note,

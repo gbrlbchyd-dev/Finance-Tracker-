@@ -24,7 +24,7 @@ const ACCOUNT_TYPE_OPTIONS: ReadonlyArray<{ value: AccountType; label: string }>
 ];
 
 const SELECT_CLASS =
-  "motion-crisp min-h-11 w-full rounded-md border border-border bg-surface px-3 py-2 text-base text-foreground";
+  "motion-crisp min-h-11 w-full rounded-md border border-border-control bg-surface px-3 py-2 text-base text-foreground";
 
 const getSuggestedDate = getLocalSuggestedDateIso;
 
@@ -245,7 +245,8 @@ export function OnboardingFlow({
       <div className="space-y-2">
         <h1
           id="onboarding-heading"
-          className="text-3xl font-semibold tracking-tight"
+          tabIndex={-1}
+          className="text-3xl font-semibold tracking-tight focus:outline-none"
         >
           {step === 1
             ? "Set your currency and next payday"
@@ -405,7 +406,7 @@ export function OnboardingFlow({
                   type="checkbox"
                   checked={isLiquid}
                   onChange={(e) => setIsLiquid(e.target.checked)}
-                  className="h-5 w-5 rounded border-border"
+                  className="h-5 w-5 rounded border-border-control"
                 />
                 <span>Include in Safe-to-Spend (liquid balance)</span>
               </label>

@@ -448,6 +448,23 @@ export function createPgLedgerRepository(pool: DatabasePool): LedgerRepository {
 
       const whereClause = conditions.join(" AND ");
 
+      const summaryConditions = [...conditions];
+      const summaryParams = [...filterParams];
+      if (!input.accountId) {
+        const userCurrencyRes = await pool.query<{ default_currency: string }>(
+          "SELECT default_currency FROM users WHERE id = $1 LIMIT 1",
+          [input.userId],
+        );
+        const defaultCurrency = userCurrencyRes.rows[0]?.default_currency
+          ?.trim()
+          .toUpperCase();
+        if (defaultCurrency) {
+          summaryParams.push(defaultCurrency);
+          summaryConditions.push(`a.currency = $${summaryParams.length}`);
+        }
+      }
+      const summaryWhereClause = summaryConditions.join(" AND ");
+
       const summaryRes = await pool.query<RawSummaryRow>(
         `
         SELECT
@@ -455,9 +472,10 @@ export function createPgLedgerRepository(pool: DatabasePool): LedgerRepository {
           COALESCE(SUM(t.amount_minor) FILTER (WHERE t.type = 'expense'), 0)::bigint AS expense_minor,
           COALESCE(SUM(t.amount_minor) FILTER (WHERE t.type = 'adjustment'), 0)::bigint AS adjustment_minor
         FROM transactions t
-        WHERE ${whereClause}
+        INNER JOIN accounts a ON a.id = t.account_id AND a.user_id = t.user_id
+        WHERE ${summaryWhereClause}
         `,
-        filterParams,
+        summaryParams,
       );
 
       const listParams = [...filterParams, input.limit, input.offset];

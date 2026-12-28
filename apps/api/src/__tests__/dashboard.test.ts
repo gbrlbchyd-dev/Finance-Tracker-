@@ -12,6 +12,7 @@ import {
   daysBetweenIsoDates,
   getRecentMonths,
   type Account,
+  type Category,
   type DashboardUpcomingBill,
   type RecurringBill,
   type Transaction,
@@ -41,6 +42,7 @@ function createHarness() {
   const users = new Map<string, UserRecord>();
   const sessions = new Map<string, { userId: string; expiresAt: string }>();
   const accounts = new Map<string, Account & { userId: string }>();
+  const categories = new Map<string, Category & { userId: string }>();
   const transactions = new Map<
     string,
     {
@@ -113,6 +115,30 @@ function createHarness() {
       };
       users.set(user.id, user);
       return user;
+    },
+    async findOrCreateGoogleUser({ email }) {
+      const normalized = email.toLowerCase();
+      const existing = [...users.values()].find(
+        (u) => u.email.toLowerCase() === normalized,
+      );
+      if (existing) {
+        return { user: existing, isNew: false };
+      }
+      const nowIso = new Date(FIXED_NOW_MS).toISOString();
+      const user: UserRecord = {
+        id: randomUUID(),
+        email: normalized,
+        passwordHash: null,
+        defaultCurrency: "PHP",
+        payCycleNextDate: "2027-01-15",
+        onboardingCompletedAt: nowIso,
+        totpSecretEncrypted: null,
+        totpEnabled: false,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+      users.set(user.id, user);
+      return { user, isNew: true };
     },
     async findUserByEmail(email) {
       return (
@@ -265,13 +291,34 @@ function createHarness() {
             message: `Choose a ${owner.defaultCurrency} account to pay this bill, or turn off recording a transaction.`,
           });
         }
+        let resolvedCategoryId: string | null = null;
+        let resolvedCategoryName: string | null = null;
+        if (input.categoryId) {
+          const cat = categories.get(input.categoryId);
+          if (!cat || cat.userId !== input.userId) {
+            throw new AppError({
+              statusCode: 404,
+              code: "CATEGORY_NOT_FOUND",
+              message: "The selected category was not found.",
+            });
+          }
+          if (cat.kind !== "expense") {
+            throw new AppError({
+              statusCode: 400,
+              code: "CATEGORY_KIND_MISMATCH",
+              message: "Choose an expense category when paying a bill.",
+            });
+          }
+          resolvedCategoryId = cat.id;
+          resolvedCategoryName = cat.name;
+        }
         const nowIso = new Date(FIXED_NOW_MS).toISOString();
         const txId = randomUUID();
         const tx = {
           id: txId,
           userId: input.userId,
           accountId: acc.id,
-          categoryId: null,
+          categoryId: resolvedCategoryId,
           type: "expense" as const,
           amountMinor: row.amountMinor,
           occurredOn: input.paidOn,
@@ -286,8 +333,8 @@ function createHarness() {
           accountId: tx.accountId,
           accountName: acc.name,
           accountCurrency: acc.currency,
-          categoryId: null,
-          categoryName: null,
+          categoryId: resolvedCategoryId,
+          categoryName: resolvedCategoryName,
           type: tx.type,
           amountMinor: tx.amountMinor,
           occurredOn: tx.occurredOn,
@@ -486,7 +533,28 @@ function createHarness() {
     });
   }
 
-  return { app, registerAndGetCookie, seedAccount, seedTransaction, transactions };
+  function seedCategory(
+    userId: string,
+    overrides: Partial<Category> = {},
+  ): Category {
+    const cat: Category & { userId: string } = {
+      id: randomUUID(),
+      userId,
+      name: overrides.name ?? "Utilities",
+      kind: overrides.kind ?? "expense",
+    };
+    categories.set(cat.id, cat);
+    return cat;
+  }
+
+  return {
+    app,
+    registerAndGetCookie,
+    seedAccount,
+    seedCategory,
+    seedTransaction,
+    transactions,
+  };
 }
 
 describe("Recurring bills & dashboard summary routes", () => {
@@ -917,5 +985,78 @@ describe("Recurring bills & dashboard summary routes", () => {
       "CURRENCY_MISMATCH",
     );
     expect(transactions.size).toBe(0);
+  });
+
+  it("attaches optional expense categoryId when paying a bill and rejects income categories", async () => {
+    const { app, registerAndGetCookie, seedAccount, seedCategory } =
+      createHarness();
+    const alice = await registerAndGetCookie("cat-bill@example.com");
+    const phpAcc = seedAccount(alice.userId, {
+      name: "GCash",
+      currency: "PHP",
+      openingBalanceMinor: 500_000,
+    });
+    const expenseCat = seedCategory(alice.userId, {
+      name: "Bills & Utilities",
+      kind: "expense",
+    });
+    const incomeCat = seedCategory(alice.userId, {
+      name: "Salary",
+      kind: "income",
+    });
+
+    const createRes = await app.request("/api/recurring-bills", {
+      method: "POST",
+      headers: {
+        Origin: ORIGIN,
+        Cookie: alice.cookie,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        name: "Electricity",
+        amountMinor: 250_000,
+        nextDueDate: "2027-01-05",
+      }),
+    });
+    const billId = RecurringBillResponseSchema.parse(await createRes.json()).bill
+      .id;
+
+    // Income category rejected
+    const badRes = await app.request(`/api/recurring-bills/${billId}/pay`, {
+      method: "POST",
+      headers: {
+        Origin: ORIGIN,
+        Cookie: alice.cookie,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        accountId: phpAcc.id,
+        categoryId: incomeCat.id,
+        recordTransaction: true,
+      }),
+    });
+    expect(badRes.status).toBe(400);
+    expect(ApiErrorResponseSchema.parse(await badRes.json()).error.code).toBe(
+      "CATEGORY_KIND_MISMATCH",
+    );
+
+    // Expense category accepted and persisted on ledger transaction
+    const okRes = await app.request(`/api/recurring-bills/${billId}/pay`, {
+      method: "POST",
+      headers: {
+        Origin: ORIGIN,
+        Cookie: alice.cookie,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        accountId: phpAcc.id,
+        categoryId: expenseCat.id,
+        recordTransaction: true,
+      }),
+    });
+    expect(okRes.status).toBe(200);
+    const paid = PayRecurringBillResponseSchema.parse(await okRes.json());
+    expect(paid.transaction?.categoryId).toBe(expenseCat.id);
+    expect(paid.transaction?.categoryName).toBe("Bills & Utilities");
   });
 });

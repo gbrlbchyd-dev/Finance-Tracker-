@@ -40,9 +40,9 @@ const PAYDAY_HORIZONS: ReadonlyArray<{
   paydayIso: string;
   note: string;
 }> = [
-  { id: "3d", label: "3d", paydayIso: "2027-01-06", note: "Jan 6" },
-  { id: "7d", label: "7d", paydayIso: "2027-01-11", note: "Jan 11" },
-  { id: "14d", label: "14d", paydayIso: "2027-01-15", note: "Jan 15" },
+  { id: "3d", label: "3 days", paydayIso: "2027-01-06", note: "Jan 6" },
+  { id: "7d", label: "7 days", paydayIso: "2027-01-11", note: "Jan 11" },
+  { id: "14d", label: "14 days", paydayIso: "2027-01-15", note: "Jan 15" },
 ];
 
 const SPECIMEN_PRESETS: Record<SpecimenCurrency, SpecimenPreset> = {
@@ -54,7 +54,7 @@ const SPECIMEN_PRESETS: Record<SpecimenCurrency, SpecimenPreset> = {
         id: "rent",
         label: "Apartment rent",
         dueLabel: "Jan 5",
-        detail: "Recurring monthly",
+        detail: "Monthly bill",
         amountMinor: 1_400_000,
         nextDueDate: "2027-01-05",
         status: "active",
@@ -63,7 +63,7 @@ const SPECIMEN_PRESETS: Record<SpecimenCurrency, SpecimenPreset> = {
         id: "internet",
         label: "Home fiber",
         dueLabel: "Jan 10",
-        detail: "Recurring monthly",
+        detail: "Monthly bill",
         amountMinor: 169_900,
         nextDueDate: "2027-01-10",
         status: "active",
@@ -95,7 +95,7 @@ const SPECIMEN_PRESETS: Record<SpecimenCurrency, SpecimenPreset> = {
         id: "rent",
         label: "Apartment rent",
         dueLabel: "Jan 5",
-        detail: "Recurring monthly",
+        detail: "Monthly bill",
         amountMinor: 95_000,
         nextDueDate: "2027-01-05",
         status: "active",
@@ -104,7 +104,7 @@ const SPECIMEN_PRESETS: Record<SpecimenCurrency, SpecimenPreset> = {
         id: "internet",
         label: "Home fiber",
         dueLabel: "Jan 10",
-        detail: "Recurring monthly",
+        detail: "Monthly bill",
         amountMinor: 6_500,
         nextDueDate: "2027-01-10",
         status: "active",
@@ -130,13 +130,13 @@ const SPECIMEN_PRESETS: Record<SpecimenCurrency, SpecimenPreset> = {
   },
   JPY: {
     currency: "JPY",
-    liquidBalanceMinor: 185_000, // ¥185,000 (0-decimal ISO 4217 currency)
+    liquidBalanceMinor: 185_000, // ¥185,000
     bills: [
       {
         id: "rent",
         label: "Apartment rent",
         dueLabel: "Jan 5",
-        detail: "Recurring monthly",
+        detail: "Monthly bill",
         amountMinor: 68_000,
         nextDueDate: "2027-01-05",
         status: "active",
@@ -145,7 +145,7 @@ const SPECIMEN_PRESETS: Record<SpecimenCurrency, SpecimenPreset> = {
         id: "internet",
         label: "Home fiber",
         dueLabel: "Jan 10",
-        detail: "Recurring monthly",
+        detail: "Monthly bill",
         amountMinor: 5_500,
         nextDueDate: "2027-01-10",
         status: "active",
@@ -177,20 +177,20 @@ const PRINCIPLES = [
   {
     index: "01",
     Icon: Scale,
-    title: "Exact integer minor-unit math",
-    body: "Balances, bills, and transfers are stored as whole integer minor units with ISO 4217 precision—including 0-decimal currencies like JPY—so totals never drift by a fraction.",
+    title: "Exact down to the last cent",
+    body: "Every balance, bill, and transfer is calculated as whole numbers—whether your currency uses decimals like PHP and USD or none like JPY—so your totals never drift from rounding.",
   },
   {
     index: "02",
     Icon: ArrowLeftRight,
-    title: "Paired transfers & finite installments",
-    body: "Moving money between your own wallets records linked outgoing and incoming entries excluded from monthly cashflow. Paying an installment steps down the remaining count atomically.",
+    title: "Clean transfers & installment countdowns",
+    body: "Moving money between your own wallets updates both balances without inflating your income or spending. Marking an installment paid automatically counts down what is left.",
   },
   {
     index: "03",
     Icon: ShieldCheck,
     title: "Private & portable by design",
-    body: "No bank passwords or scraping. Sessions stay server-side in HttpOnly cookies, optional TOTP 2FA waits until you are ready, and full JSON or CSV backups export in one click.",
+    body: "No bank logins required. Sign in with email or your Google account, add an optional authenticator app whenever you are ready, and download full backups in one click.",
   },
 ] as const;
 
@@ -201,18 +201,18 @@ const SETUP_STEPS: ReadonlyArray<{
 }> = [
   {
     step: "1",
-    title: "Payday & currency",
-    detail: "Set your ISO 4217 base currency and next payday date.",
+    title: "Currency & next payday",
+    detail: "Choose your main currency and when you get paid next.",
   },
   {
     step: "2",
-    title: "First wallet",
-    detail: "Add one cash, bank, or e-wallet starting balance.",
+    title: "First wallet or account",
+    detail: "Enter one cash, bank, or e-wallet starting balance.",
   },
   {
     step: "3",
     title: "Optional bill",
-    detail: "Reserve one upcoming bill now—or skip and add later.",
+    detail: "Set aside one upcoming bill now—or skip and add later.",
   },
 ];
 
@@ -281,7 +281,7 @@ export function LandingPage({
 
   return (
     <div className="space-y-14 pb-24 sm:space-y-16 sm:pb-6">
-      {/* Tier 1: Editorial hero + interactive mini-dashboard preview */}
+      {/* Tier 1: Editorial hero + interactive calculator */}
       <section aria-labelledby="landing-heading" className="space-y-8 pt-2 sm:pt-4">
         <div className="max-w-2xl space-y-5">
           <p className="tabular-mono text-xs font-medium tracking-widest uppercase text-muted-foreground">
@@ -290,18 +290,18 @@ export function LandingPage({
           <h1
             id="landing-heading"
             tabIndex={-1}
-            className="text-[clamp(2rem,5vw,3.125rem)] leading-[1.08] font-semibold tracking-[-0.03em] text-foreground focus:outline-none"
+            className="text-[clamp(1.875rem,1.25rem+2.5vw,3rem)] leading-[1.08] font-semibold tracking-[-0.03em] text-foreground focus:outline-none"
           >
             Know what is safe to spend before payday.
           </h1>
           <p className="max-w-[54ch] text-base leading-relaxed text-muted-foreground">
-            Subtract upcoming bills and installments due before your next payday
-            from your liquid wallets—with exact integer math and no bank logins.
+            Automatically set aside money for bills and installments due before
+            your next payday—across cash, banks, and e-wallets, with no bank logins.
           </p>
 
           <div className="flex flex-wrap items-center gap-3 pt-1">
             <Button type="button" onClick={onGetStarted}>
-              Start your ledger
+              Get started free
               <ArrowRight className="h-4 w-4" strokeWidth={ICON_STROKE_WIDTH} aria-hidden="true" />
             </Button>
             <Button type="button" variant="outline" onClick={onSignIn}>
@@ -324,10 +324,10 @@ export function LandingPage({
               role="status"
               className="reveal-discrete max-w-md space-y-2 border-l-2 border-warning bg-warning-wash py-2.5 pr-3 pl-3 text-xs text-foreground"
             >
-              <p className="font-medium">API connection issue</p>
+              <p className="font-medium">Connection check paused</p>
               <p className="text-muted-foreground">
                 {serverError ??
-                  "The server did not respond to the health check yet."}
+                  "The server did not respond yet. Check your internet connection or try again."}
               </p>
               <Button
                 type="button"
@@ -335,13 +335,13 @@ export function LandingPage({
                 size="sm"
                 onClick={onRetryServer}
               >
-                Retry check
+                Try again
               </Button>
             </div>
           )}
         </div>
 
-        {/* Interactive mini-dashboard preview powered by real calculateSafeToSpend math */}
+        {/* Interactive example powered by real calculateSafeToSpend math */}
         <figure
           aria-labelledby="specimen-caption"
           className="panel-container rounded-lg border border-border bg-surface p-5 sm:p-6"
@@ -352,17 +352,17 @@ export function LandingPage({
           >
             <div className="space-y-0.5">
               <span className="tabular-mono block text-xs font-medium tracking-wider uppercase text-muted-foreground">
-                Interactive workspace preview · {currency}
+                Try how it works · {currency}
               </span>
               <span className="tabular-mono block text-xs text-muted-foreground">
-                Payday horizon: {activeHorizon?.note ?? "Jan 15"} ({paydayIso})
+                Next payday: {activeHorizon?.note ?? "Jan 15"} ({paydayIso})
               </span>
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
               <div
                 role="group"
-                aria-label="Payday horizon"
+                aria-label="Next payday in"
                 className="inline-flex rounded-md border border-border-control bg-background p-0.5"
               >
                 {PAYDAY_HORIZONS.map((item) => {
@@ -375,8 +375,8 @@ export function LandingPage({
                       onClick={() => setHorizonId(item.id)}
                       className={
                         active
-                          ? "motion-crisp tabular-mono min-h-11 min-w-11 rounded-[5px] bg-primary px-2.5 text-xs font-medium text-primary-foreground"
-                          : "motion-crisp tabular-mono min-h-11 min-w-11 rounded-[5px] px-2.5 text-xs font-medium text-muted-foreground hover:text-foreground"
+                          ? "motion-crisp min-h-11 rounded-[5px] bg-primary px-2.5 text-xs font-medium text-primary-foreground"
+                          : "motion-crisp min-h-11 rounded-[5px] px-2.5 text-xs font-medium text-muted-foreground hover:text-foreground"
                       }
                     >
                       {item.label}
@@ -387,7 +387,7 @@ export function LandingPage({
 
               <div
                 role="group"
-                aria-label="Preview currency"
+                aria-label="Example currency"
                 className="inline-flex rounded-md border border-border-control bg-background p-0.5"
               >
                 {SPECIMEN_CURRENCIES.map((code) => {
@@ -413,29 +413,31 @@ export function LandingPage({
           </figcaption>
 
           <div className="grid grid-cols-1 gap-6 pt-5 lg:grid-cols-12">
-            {/* Left column: Safe-to-Spend hero + interactive 6-month cashflow preview */}
-            <div className="space-y-6 lg:col-span-7">
+            {/* Left column: Safe-to-Spend hero + interactive 6-month chart */}
+            <div className="min-w-0 space-y-6 lg:col-span-7">
               <div className="space-y-3">
                 <p className="text-xs font-medium text-muted-foreground">
                   Safe to spend
                 </p>
                 <p
                   aria-live="polite"
-                  className="tabular-mono text-4xl font-semibold tracking-tight text-foreground sm:text-5xl"
+                  className="tabular-mono text-3xl font-semibold tracking-tight text-foreground sm:text-5xl"
                 >
                   {formatMinor(result.safeToSpendMinor, currency)}
                 </p>
 
-                <dl className="grid grid-cols-2 gap-4 border-t border-border pt-3 text-sm sm:gap-8">
+                <dl className="grid grid-cols-1 gap-3 border-t border-border pt-3 text-sm sm:grid-cols-2 sm:gap-8">
                   <div>
-                    <dt className="text-xs text-muted-foreground">Liquid balance</dt>
+                    <dt className="text-xs text-muted-foreground">
+                      Available cash &amp; wallets
+                    </dt>
                     <dd className="tabular-mono mt-0.5 font-medium text-foreground">
                       {formatMinor(result.liquidBalanceMinor, currency)}
                     </dd>
                   </div>
                   <div>
                     <dt className="text-xs text-muted-foreground">
-                      Reserved bills ({result.dueBillsCount})
+                      Set aside for bills ({result.dueBillsCount})
                     </dt>
                     <dd className="tabular-mono mt-0.5 font-medium text-foreground">
                       −{formatMinor(result.reservedBillsMinor, currency)}
@@ -444,11 +446,11 @@ export function LandingPage({
                 </dl>
               </div>
 
-              {/* Interactive cashflow mini-bars */}
+              {/* Interactive income vs. spending mini-bars */}
               <div className="space-y-3 border-t border-border pt-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <p className="text-xs font-medium text-foreground">
-                    6-month cashflow sample
+                    6-month income vs. spending
                   </p>
                   <div className="flex items-center gap-3 text-xs text-muted-foreground">
                     <span className="inline-flex items-center gap-1.5">
@@ -463,76 +465,78 @@ export function LandingPage({
                         className="inline-block h-2.5 w-2.5 rounded-[2px] bg-warning"
                         aria-hidden="true"
                       />
-                      Expenses
+                      Spending
                     </span>
                   </div>
                 </div>
 
-                <div
-                  role="group"
-                  aria-label="Inspect monthly cashflow sample"
-                  className="grid grid-cols-6 gap-2 border-b border-border pt-1 pb-2"
-                >
-                  {preset.cashflow.map((point, index) => {
-                    const isSelected = index === selectedMonthIndex;
-                    const incomePct = Math.max(
-                      8,
-                      Math.round((point.incomeMinor / maxChartVal) * 100),
-                    );
-                    const expensePct = Math.max(
-                      8,
-                      Math.round((point.expenseMinor / maxChartVal) * 100),
-                    );
-                    return (
-                      <button
-                        key={point.month}
-                        type="button"
-                        aria-pressed={isSelected}
-                        onClick={() => setSelectedMonthIndex(index)}
-                        onMouseEnter={() => setSelectedMonthIndex(index)}
-                        className={`motion-crisp flex min-h-11 flex-col items-center justify-end gap-1.5 rounded-md px-1 pt-2 pb-1 ${
-                          isSelected ? "bg-muted/70" : "hover:bg-muted/40"
-                        }`}
-                      >
-                        <span
-                          aria-hidden="true"
-                          className="flex h-24 w-full max-w-10 items-end justify-center gap-1"
-                        >
-                          <span
-                            className={`motion-crisp w-1/2 rounded-t-[2px] ${
-                              isSelected ? "bar-hatched-primary" : "bg-primary/45"
-                            }`}
-                            style={{ height: `${incomePct}%` }}
-                          />
-                          <span
-                            className={`motion-crisp w-1/2 rounded-t-[2px] ${
-                              isSelected ? "bar-hatched-warning" : "bg-warning/45"
-                            }`}
-                            style={{ height: `${expensePct}%` }}
-                          />
-                        </span>
-                        <span
-                          className={`tabular-mono text-xs ${
-                            isSelected
-                              ? "font-semibold text-foreground"
-                              : "text-muted-foreground"
+                <div className="overflow-x-auto">
+                  <div
+                    role="group"
+                    aria-label="Inspect monthly income and spending example"
+                    className="grid min-w-[280px] grid-cols-6 gap-2 border-b border-border pt-1 pb-2"
+                  >
+                    {preset.cashflow.map((point, index) => {
+                      const isSelected = index === selectedMonthIndex;
+                      const incomePct = Math.max(
+                        8,
+                        Math.round((point.incomeMinor / maxChartVal) * 100),
+                      );
+                      const expensePct = Math.max(
+                        8,
+                        Math.round((point.expenseMinor / maxChartVal) * 100),
+                      );
+                      return (
+                        <button
+                          key={point.month}
+                          type="button"
+                          aria-pressed={isSelected}
+                          onClick={() => setSelectedMonthIndex(index)}
+                          onMouseEnter={() => setSelectedMonthIndex(index)}
+                          className={`motion-crisp flex min-h-11 flex-col items-center justify-end gap-1.5 rounded-md px-1 pt-2 pb-1 ${
+                            isSelected ? "bg-muted/70" : "hover:bg-muted/40"
                           }`}
                         >
-                          {point.month}
-                        </span>
-                      </button>
-                    );
-                  })}
+                          <span
+                            aria-hidden="true"
+                            className="flex h-24 w-full max-w-10 items-end justify-center gap-1"
+                          >
+                            <span
+                              className={`motion-crisp w-1/2 rounded-t-[2px] ${
+                                isSelected ? "bar-hatched-primary" : "bg-primary/45"
+                              }`}
+                              style={{ height: `${incomePct}%` }}
+                            />
+                            <span
+                              className={`motion-crisp w-1/2 rounded-t-[2px] ${
+                                isSelected ? "bar-hatched-warning" : "bg-warning/45"
+                              }`}
+                              style={{ height: `${expensePct}%` }}
+                            />
+                          </span>
+                          <span
+                            className={`tabular-mono text-xs ${
+                              isSelected
+                                ? "font-semibold text-foreground"
+                                : "text-muted-foreground"
+                            }`}
+                          >
+                            {point.month}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
 
                 {selectedPoint && (
                   <dl
                     aria-live="polite"
-                    className="grid grid-cols-3 gap-3 text-xs"
+                    className="grid grid-cols-1 gap-3 text-xs sm:grid-cols-3"
                   >
                     <div>
                       <dt className="text-muted-foreground">
-                        {selectedPoint.label} in
+                        {selectedPoint.label} income
                       </dt>
                       <dd className="tabular-mono mt-0.5 font-medium text-foreground">
                         {formatMinor(selectedPoint.incomeMinor, currency)}
@@ -540,7 +544,7 @@ export function LandingPage({
                     </div>
                     <div>
                       <dt className="text-muted-foreground">
-                        {selectedPoint.label} out
+                        {selectedPoint.label} spending
                       </dt>
                       <dd className="tabular-mono mt-0.5 font-medium text-foreground">
                         {formatMinor(selectedPoint.expenseMinor, currency)}
@@ -563,18 +567,18 @@ export function LandingPage({
               </div>
             </div>
 
-            {/* Right column: Payday Margin gauge + interactive bills toggle */}
-            <div className="space-y-5 border-t border-border pt-5 lg:col-span-5 lg:border-t-0 lg:border-l lg:pt-0 lg:pl-6">
+            {/* Right column: margin gauge + interactive bills checklist */}
+            <div className="min-w-0 space-y-5 border-t border-border pt-5 lg:col-span-5 lg:border-t-0 lg:border-l lg:pt-0 lg:pl-6">
               <PaydayMarginGauge
                 marginPct={safeMarginPct}
                 isNegative={result.safeToSpendMinor < 0}
-                subtitle="of liquid balance unreserved"
-                ariaLabel={`Payday margin ${Math.max(0, safeMarginPct)} percent unreserved`}
+                subtitle="left to spend freely"
+                ariaLabel={`${Math.max(0, safeMarginPct)} percent left to spend freely`}
               />
 
               <div className="border-t border-border pt-3">
                 <p className="pb-2 text-xs text-muted-foreground">
-                  Toggle bills due before {activeHorizon?.note ?? "Jan 15"}:
+                  Turn bills on or off to see what is due before {activeHorizon?.note ?? "Jan 15"}:
                 </p>
                 <ul className="divide-y divide-border border-t border-b border-border">
                   {preset.bills.map((bill) => {
@@ -639,7 +643,7 @@ export function LandingPage({
         </figure>
       </section>
 
-      {/* Tier 2: Numbered editorial index */}
+      {/* Tier 2: Plain-language product pillars */}
       <section aria-labelledby="principles-heading" className="space-y-4">
         <h2
           id="principles-heading"
@@ -679,7 +683,7 @@ export function LandingPage({
         </ol>
       </section>
 
-      {/* Tier 3: 3-step onboarding preview + trust cue */}
+      {/* Tier 3: 3-step onboarding preview */}
       <section
         aria-labelledby="setup-preview-heading"
         className="scroll-reveal space-y-5"
@@ -689,10 +693,10 @@ export function LandingPage({
             id="setup-preview-heading"
             className="text-lg font-semibold tracking-tight text-foreground"
           >
-            Ready in three quiet steps
+            Ready in three quick steps
           </h2>
           <p className="text-sm text-muted-foreground">
-            Every step can be changed later. No forced tours or mandatory 2FA wall.
+            Change anything later. No forced tours or setup walls.
           </p>
         </div>
 
@@ -712,7 +716,7 @@ export function LandingPage({
 
         <div className="hidden flex-wrap items-center justify-between gap-4 pt-1 sm:flex">
           <p className="text-xs text-muted-foreground">
-            Encrypted in transit · No bank credentials required · JSON/CSV export anytime
+            Encrypted in transit · No bank logins required · Download backups anytime
           </p>
           <Button type="button" onClick={onGetStarted}>
             Create your account
@@ -721,7 +725,7 @@ export function LandingPage({
         </div>
 
         <p className="text-xs text-muted-foreground sm:hidden">
-          Encrypted in transit · No bank credentials required · JSON/CSV export anytime
+          Encrypted in transit · No bank logins required · Download backups anytime
         </p>
       </section>
 

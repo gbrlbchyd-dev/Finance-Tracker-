@@ -22,8 +22,10 @@ export {
 } from "./health.js";
 
 export {
+  AuthProvidersResponseSchema,
   AuthenticatedUserSchema,
   EmailSchema,
+  GoogleMfaVerifyRequestSchema,
   LoginRequestSchema,
   LoginResponseSchema,
   MeResponseSchema,
@@ -37,7 +39,9 @@ export {
   TotpVerifyRequestSchema,
   TotpVerifyResponseSchema,
   UpdateProfileRequestSchema,
+  type AuthProvidersResponse,
   type AuthenticatedUser,
+  type GoogleMfaVerifyRequest,
   type LoginRequest,
   type LoginResponse,
   type MeResponse,

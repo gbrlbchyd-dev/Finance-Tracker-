@@ -100,6 +100,20 @@ export function TransactionsView({
     }
   }, [openFormTrigger]);
 
+  useEffect(() => {
+    if (accounts.length === 0) {
+      setAccountId("");
+      setToAccountId("");
+      return;
+    }
+    if (!accountId || !accounts.some((a) => a.id === accountId)) {
+      setAccountId(accounts[0]?.id ?? "");
+    }
+    if (!toAccountId || !accounts.some((a) => a.id === toAccountId)) {
+      setToAccountId(accounts[1]?.id ?? accounts[0]?.id ?? "");
+    }
+  }, [accounts, accountId, toAccountId]);
+
   const selectedAccount =
     accounts.find((a) => a.id === (accountId || accounts[0]?.id)) ?? accounts[0];
   const entryCurrency = selectedAccount?.currency ?? defaultCurrency;
@@ -464,21 +478,40 @@ export function TransactionsView({
             })}
           </div>
 
-          {isFiltered && (
-            <button
-              type="button"
-              onClick={() => {
-                setTypeFilter("all");
-                setSearchQuery("");
-              }}
-              className="motion-crisp min-h-11 px-2 text-xs font-medium text-primary-text underline-offset-4 hover:underline"
-            >
-              Reset filters ({filteredTransactions.length} of {transactions.length})
-            </button>
+          {(isFiltered || filterAccountId) && (
+            <div className="flex flex-wrap items-center gap-2">
+              {filterAccountId && (
+                <button
+                  type="button"
+                  onClick={() => onFilterAccountChange("")}
+                  className="motion-crisp inline-flex min-h-11 items-center gap-1.5 rounded-md border border-primary bg-primary-wash px-3 text-xs font-medium text-primary-text hover:bg-muted"
+                >
+                  <span>
+                    Showing:{" "}
+                    {accounts.find((a) => a.id === filterAccountId)?.name ??
+                      "Account"}
+                  </span>
+                  <X className="h-3.5 w-3.5" strokeWidth={ICON_STROKE_WIDTH} aria-hidden="true" />
+                  <span>Show all</span>
+                </button>
+              )}
+              {isFiltered && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTypeFilter("all");
+                    setSearchQuery("");
+                  }}
+                  className="motion-crisp min-h-11 px-2 text-xs font-medium text-primary-text underline-offset-4 hover:underline"
+                >
+                  Reset filters ({filteredTransactions.length} of {transactions.length})
+                </button>
+              )}
+            </div>
           )}
         </div>
 
-        <dl className="grid grid-cols-3 gap-4 border-t border-border pt-3">
+        <dl className="grid grid-cols-1 gap-3 border-t border-border pt-3 sm:grid-cols-3 sm:gap-4">
           <div>
             <dt className="text-xs text-muted-foreground">
               {isFiltered ? "Filtered income" : "Income"}
@@ -746,11 +779,11 @@ export function TransactionsView({
                     <tr className="motion-crisp hover:bg-muted/30">
                       <td
                         data-label="Date"
-                        className="tabular-mono whitespace-nowrap px-4 py-3 text-xs text-muted-foreground"
+                        className="tabular-mono px-4 py-3 text-xs text-muted-foreground sm:whitespace-nowrap"
                       >
                         {tx.occurredOn}
                       </td>
-                      <td data-label="Entry" className="px-4 py-3">
+                      <td data-label="Entry" className="min-w-0 px-4 py-3">
                         <div className="flex min-w-0 items-center gap-2">
                           <EntryIcon
                             className="h-4 w-4 shrink-0 text-muted-foreground"
@@ -758,7 +791,7 @@ export function TransactionsView({
                             aria-hidden="true"
                           />
                           <div className="min-w-0">
-                            <p className="truncate font-medium text-foreground">
+                            <p className="break-words font-medium text-foreground sm:truncate">
                               {entryLabel}
                             </p>
                             {(tx.categoryName || isTransfer) && (
@@ -771,7 +804,7 @@ export function TransactionsView({
                       </td>
                       <td
                         data-label="Account"
-                        className="whitespace-nowrap px-4 py-3 text-xs text-muted-foreground"
+                        className="min-w-0 break-words px-4 py-3 text-xs text-muted-foreground sm:whitespace-nowrap"
                       >
                         {tx.accountName}
                       </td>

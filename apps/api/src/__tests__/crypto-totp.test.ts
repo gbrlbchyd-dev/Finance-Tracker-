@@ -28,7 +28,8 @@ describe("crypto helpers", () => {
   it("rejects tampered ciphertext", () => {
     const key = deriveEncryptionKey("0123456789abcdef0123456789abcdef");
     const encrypted = encryptSecret("JBSWY3DPEHPK3PXP", key);
-    const tampered = `${encrypted.slice(0, -1)}A`;
+    const last = encrypted.at(-1);
+    const tampered = `${encrypted.slice(0, -1)}${last === "A" ? "B" : "A"}`;
 
     expect(() => decryptSecret(tampered, key)).toThrow();
   });

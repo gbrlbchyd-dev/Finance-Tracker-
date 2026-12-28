@@ -4,6 +4,31 @@ const BooleanStringSchema = z
   .enum(["true", "false"])
   .transform((value) => value === "true");
 
+const OptionalNonEmptyStringSchema = z
+  .string()
+  .optional()
+  .transform((value) => {
+    const trimmed = value?.trim();
+    return trimmed && trimmed.length > 0 ? trimmed : undefined;
+  });
+
+const OptionalUrlSchema = z
+  .string()
+  .optional()
+  .transform((value) => {
+    const trimmed = value?.trim();
+    return trimmed && trimmed.length > 0 ? trimmed : undefined;
+  })
+  .refine((value) => {
+    if (!value) return true;
+    try {
+      const parsed = new URL(value);
+      return parsed.protocol === "https:" || parsed.protocol === "http:";
+    } catch {
+      return false;
+    }
+  }, "GOOGLE_REDIRECT_URI must be a valid http(s) URL");
+
 const EnvSchema = z
   .object({
     NODE_ENV: z
@@ -34,6 +59,9 @@ const EnvSchema = z
       .string()
       .trim()
       .min(32, "TOTP_ENCRYPTION_KEY must be at least 32 characters"),
+    GOOGLE_CLIENT_ID: OptionalNonEmptyStringSchema,
+    GOOGLE_CLIENT_SECRET: OptionalNonEmptyStringSchema,
+    GOOGLE_REDIRECT_URI: OptionalUrlSchema,
   })
   .transform((data) => ({
     ...data,

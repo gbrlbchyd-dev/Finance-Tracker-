@@ -66,6 +66,29 @@ function createHarness() {
       users.set(user.id, user);
       return user;
     },
+    async findOrCreateGoogleUser({ email }) {
+      const normalized = email.toLowerCase();
+      for (const existing of users.values()) {
+        if (existing.email.toLowerCase() === normalized) {
+          return { user: existing, isNew: false };
+        }
+      }
+      const nowIso = new Date(FIXED_NOW_MS).toISOString();
+      const user: UserRecord = {
+        id: randomUUID(),
+        email: normalized,
+        passwordHash: null,
+        defaultCurrency: "PHP",
+        payCycleNextDate: "2027-01-15",
+        onboardingCompletedAt: nowIso,
+        totpSecretEncrypted: null,
+        totpEnabled: false,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+      users.set(user.id, user);
+      return { user, isNew: true };
+    },
     async findUserByEmail(email) {
       return (
         [...users.values()].find(

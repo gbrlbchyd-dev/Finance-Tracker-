@@ -20,6 +20,7 @@ function createTestLogger(): Logger {
 function createStubAuthRepo(): AuthRepository {
   return {
     createUser: vi.fn(),
+    findOrCreateGoogleUser: vi.fn(),
     findUserByEmail: vi.fn(async () => null),
     findUserById: vi.fn(async () => null),
     createSession: vi.fn(),
