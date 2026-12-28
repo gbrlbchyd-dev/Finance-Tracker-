@@ -2,8 +2,10 @@ import type {
   AuthenticatedUser,
   TotpSetupResponse,
 } from "@finance-tracker/shared";
+import { ChevronDown } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
+import { ICON_STROKE_WIDTH } from "@/components/ui/icons";
 import { Input } from "@/components/ui/input";
 import {
   ApiClientError,
@@ -25,6 +27,7 @@ export function TwoFactorPanel({
   open,
   onToggle,
 }: TwoFactorPanelProps) {
+  const [internalOpen, setInternalOpen] = useState(false);
   const [setupData, setSetupData] = useState<TotpSetupResponse | null>(null);
   const [verifyCode, setVerifyCode] = useState("");
   const [recoveryCodes, setRecoveryCodes] = useState<string[] | null>(null);
@@ -34,6 +37,16 @@ export function TwoFactorPanel({
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  const isOpen = open ?? internalOpen;
+
+  const handleDisclosureToggle = (): void => {
+    const next = !isOpen;
+    if (open === undefined) {
+      setInternalOpen(next);
+    }
+    onToggle?.(next);
+  };
 
   const handleStartSetup = async (): Promise<void> => {
     setBusy(true);
@@ -106,23 +119,52 @@ export function TwoFactorPanel({
   };
 
   return (
-    <details
-      className="border-t border-b border-border py-4"
-      open={open}
-      onToggle={(event) => {
-        if (onToggle) {
-          onToggle(event.currentTarget.open);
-        }
-      }}
+    <section
+      aria-labelledby="two-factor-heading"
+      className="border-t border-b border-border py-2"
     >
-      <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-4 text-sm font-medium text-foreground">
-        <span>Two-factor authentication (optional)</span>
-        <span className="tabular-mono text-xs text-muted-foreground">
-          {user.totpEnabled ? "enabled" : "off"}
+      <button
+        type="button"
+        aria-expanded={isOpen}
+        aria-controls="two-factor-panel-content"
+        onClick={handleDisclosureToggle}
+        className="motion-crisp flex min-h-11 w-full cursor-pointer items-center justify-between gap-3 rounded-md py-2 text-left text-foreground hover:bg-muted/60 sm:px-2"
+      >
+        <span className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
+          <span
+            id="two-factor-heading"
+            className="text-sm font-medium text-foreground"
+          >
+            Two-factor authentication (optional)
+          </span>
+          <span
+            className={
+              user.totpEnabled
+                ? "tabular-mono inline-flex items-center rounded border border-primary/40 bg-primary-wash px-1.5 py-0.5 text-[11px] font-medium text-primary-text"
+                : "tabular-mono inline-flex items-center rounded border border-border bg-muted px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground"
+            }
+          >
+            {user.totpEnabled ? "Enabled" : "Off"}
+          </span>
         </span>
-      </summary>
 
-      <div className="mt-4 space-y-4 border-t border-border pt-4">
+        <span className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-border-control bg-surface px-2.5 py-1 text-xs font-medium text-foreground">
+          <span>{user.totpEnabled ? "Manage" : "Set up"}</span>
+          <ChevronDown
+            className={`h-3.5 w-3.5 shrink-0 text-muted-foreground motion-safe:transition-transform motion-safe:duration-150 ${
+              isOpen ? "rotate-180" : ""
+            }`}
+            strokeWidth={ICON_STROKE_WIDTH}
+            aria-hidden="true"
+          />
+        </span>
+      </button>
+
+      {isOpen && (
+        <div
+          id="two-factor-panel-content"
+          className="mt-2 space-y-4 border-t border-border pt-4 pb-2"
+        >
         {message && (
           <p className="text-sm text-foreground" role="status">
             {message}
@@ -251,7 +293,8 @@ export function TwoFactorPanel({
             </Button>
           </form>
         )}
-      </div>
-    </details>
+        </div>
+      )}
+    </section>
   );
 }

@@ -626,7 +626,7 @@ export function App() {
                   onClick={() => switchTab("overview")}
                   className="motion-crisp inline-flex min-h-11 min-w-11 shrink-0 items-center rounded-md pr-1 text-foreground hover:opacity-85 lg:hidden"
                 >
-                  <PaymarginLogo variant="full" className="block h-6 w-auto shrink-0 sm:h-7" />
+                  <PaymarginLogo variant="full" className="block h-6 w-[106px] shrink-0 sm:h-7 sm:w-[123px]" />
                   <span className="sr-only">{BRAND.name} — Overview</span>
                 </button>
                 <div className="hidden items-center gap-2.5 text-xs text-muted-foreground lg:flex">
@@ -640,7 +640,7 @@ export function App() {
               </div>
 
               <div className="flex shrink-0 items-center gap-2">
-                {activeTab !== "overview" && (
+                {activeTab !== "overview" && activeTab !== "transactions" && (
                   <Button
                     type="button"
                     size="sm"
@@ -890,7 +890,7 @@ export function App() {
             }}
             className="motion-crisp inline-flex min-h-11 min-w-11 shrink-0 items-center rounded-md pr-2 text-foreground hover:opacity-85"
           >
-            <PaymarginLogo variant="full" className="block h-6 w-auto shrink-0 sm:h-7" />
+            <PaymarginLogo variant="full" className="block h-6 w-[106px] shrink-0 sm:h-7 sm:w-[123px]" />
             <span className="sr-only">{BRAND.name}</span>
           </button>
 

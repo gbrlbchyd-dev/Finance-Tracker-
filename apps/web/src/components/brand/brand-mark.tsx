@@ -24,11 +24,14 @@ export function PaymarginLogo({
   if (variant === "compact") {
     return (
       <svg
+        width={28}
+        height={28}
         viewBox="0 0 28 28"
         fill="none"
         xmlns="http://www.w3.org/2000/svg"
         preserveAspectRatio="xMidYMid meet"
-        className={className ?? "h-7 w-7 shrink-0"}
+        shapeRendering="geometricPrecision"
+        className={className ?? "block h-7 w-7 shrink-0"}
         {...a11yProps}
       >
         {!decorative && <title>{BRAND.name}</title>}
@@ -63,11 +66,14 @@ export function PaymarginLogo({
 
   return (
     <svg
+      width={132}
+      height={30}
       viewBox="0 0 132 30"
       fill="none"
       xmlns="http://www.w3.org/2000/svg"
       preserveAspectRatio="xMinYMid meet"
-      className={className ?? "block h-7 w-auto shrink-0"}
+      shapeRendering="geometricPrecision"
+      className={className ?? "block h-7 w-[123px] shrink-0"}
       {...a11yProps}
     >
       {!decorative && <title>{BRAND.name}</title>}
@@ -93,15 +99,15 @@ export function PaymarginLogo({
         strokeWidth="2.4"
         strokeLinecap="round"
       />
-      {/* y */}
+      {/* y (arms intersect exactly at 36.0, 20.8 to prevent lumpy double cap) */}
       <path
-        d="M31.6 11.8L35.9 20.8"
+        d="M31.8 11.8L36 20.8"
         stroke="currentColor"
         strokeWidth="2.4"
         strokeLinecap="round"
       />
       <path
-        d="M40.2 11.8L34.8 24.4Q34 26.1 32.3 26.1"
+        d="M40 11.8L34.4 24.4Q33.7 26.1 32.2 26.1"
         stroke="currentColor"
         strokeWidth="2.4"
         strokeLinecap="round"
