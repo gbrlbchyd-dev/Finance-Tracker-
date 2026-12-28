@@ -66,13 +66,20 @@ jobs:
           done
 
           echo "GET /api/health -> HTTP $HTTP_CODE"
+          CONTENT_TYPE="$(grep -i '^content-type:' "$HDR_FILE" | tail -n1 | tr -d '\r' || true)"
+          LOCATION="$(grep -i '^location:' "$HDR_FILE" | tail -n1 | tr -d '\r' || true)"
+          CACHE_HDR="$(grep -iE '^(cf-cache-status|age|x-cache|x-render-origin-server|rndr-id|server):' "$HDR_FILE" | tr '\r' ' ' | tr '\n' '|' || true)"
           if [ "$HTTP_CODE" != "200" ]; then
-            echo "::error::Expected HTTP 200 from /api/health, got $HTTP_CODE."
+            CB_HDR="$(mktemp)"
+            CB_CODE="$(curl -sS --max-time 75 -D "$CB_HDR" -o /dev/null -w "%{http_code}" "$TARGET_URL/api/health?canary_cb=$(date +%s)" || echo "000")"
+            CB_LOC="$(grep -i '^location:' "$CB_HDR" | tail -n1 | tr -d '\r' || true)"
+            CB_CT="$(grep -i '^content-type:' "$CB_HDR" | tail -n1 | tr -d '\r' || true)"
+            rm -f "$CB_HDR"
+            echo "::error::Expected HTTP 200 from /api/health, got $HTTP_CODE | $LOCATION | $CONTENT_TYPE | $CACHE_HDR | cache_bust=$CB_CODE ($CB_LOC $CB_CT)"
             cat "$BODY_FILE"
             exit 1
           fi
 
-          CONTENT_TYPE="$(grep -i '^content-type:' "$HDR_FILE" | tail -n1 | tr -d '\r' || true)"
           if ! echo "$CONTENT_TYPE" | grep -qi 'application/json'; then
             echo "::error::/api/health returned non-JSON Content-Type ($CONTENT_TYPE). Check that the /api/* rewrite rule sits ABOVE /* -> /index.html."
             head -c 400 "$BODY_FILE"
@@ -83,29 +90,36 @@ jobs:
           echo "Health check passed."
 
       - name: Check web security and CSP response headers
+        if: always() && steps.target.outcome == 'success'
         env:
           TARGET_URL: ${{ steps.target.outputs.url }}
         run: |
           HDR_FILE="$(mktemp)"
           trap 'rm -f "$HDR_FILE"' EXIT
-          curl -sS --max-time 30 -D "$HDR_FILE" -o /dev/null "$TARGET_URL/"
+          HTTP_CODE="$(curl -sS --max-time 30 -D "$HDR_FILE" -o /dev/null -w "%{http_code}" "$TARGET_URL/" || echo "000")"
+          echo "GET / -> HTTP $HTTP_CODE"
 
-          require_header() {
+          MISSING=""
+          check_header() {
             local pattern="$1"
             local label="$2"
             if ! grep -qiE "$pattern" "$HDR_FILE"; then
-              echo "::error::Missing or invalid security header: $label"
-              exit 1
+              MISSING="${MISSING}${label}; "
             fi
           }
 
-          require_header '^x-content-type-options:[[:space:]]*nosniff' 'X-Content-Type-Options: nosniff'
-          require_header '^x-frame-options:[[:space:]]*deny' 'X-Frame-Options: DENY'
-          require_header '^referrer-policy:[[:space:]]*strict-origin-when-cross-origin' 'Referrer-Policy: strict-origin-when-cross-origin'
-          require_header '^content-security-policy:' 'Content-Security-Policy'
+          check_header '^x-content-type-options:[[:space:]]*nosniff' 'X-Content-Type-Options'
+          check_header '^x-frame-options:[[:space:]]*deny' 'X-Frame-Options'
+          check_header '^referrer-policy:[[:space:]]*strict-origin-when-cross-origin' 'Referrer-Policy'
+          check_header '^content-security-policy:' 'Content-Security-Policy'
+          if [ -n "$MISSING" ]; then
+            echo "::error::GET / HTTP $HTTP_CODE missing headers: $MISSING"
+            exit 1
+          fi
           echo "Security header check passed."
 
       - name: Check negative POST /api/auth/login returns 401 INVALID_CREDENTIALS
+        if: always() && steps.target.outcome == 'success'
         env:
           TARGET_URL: ${{ steps.target.outputs.url }}
         run: |
@@ -120,14 +134,15 @@ jobs:
             -D "$HDR_FILE" -o "$BODY_FILE" -w "%{http_code}" \
             "$TARGET_URL/api/auth/login")"
 
+          CONTENT_TYPE="$(grep -i '^content-type:' "$HDR_FILE" | tail -n1 | tr -d '\r' || true)"
+          LOCATION="$(grep -i '^location:' "$HDR_FILE" | tail -n1 | tr -d '\r' || true)"
           echo "POST /api/auth/login (negative probe) -> HTTP $HTTP_CODE"
           if [ "$HTTP_CODE" != "401" ]; then
-            echo "::error::Expected HTTP 401 from negative login probe, got $HTTP_CODE."
-            cat "$BODY_FILE"
+            BODY_SNIP="$(head -c 200 "$BODY_FILE" | tr '\r\n' ' ')"
+            echo "::error::Expected HTTP 401 from negative login probe, got $HTTP_CODE | $LOCATION | $CONTENT_TYPE | body=$BODY_SNIP"
             exit 1
           fi
 
-          CONTENT_TYPE="$(grep -i '^content-type:' "$HDR_FILE" | tail -n1 | tr -d '\r' || true)"
           if ! echo "$CONTENT_TYPE" | grep -qi 'application/json'; then
             echo "::error::POST /api/auth/login returned non-JSON Content-Type ($CONTENT_TYPE)."
             exit 1
