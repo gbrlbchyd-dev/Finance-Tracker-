@@ -1,19 +1,19 @@
 <svg viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg">
   <style>
     .bg { fill: #f6f5f1; stroke: #e2dfd7; }
-    .tick { fill: #141413; }
-    .margin { fill: #1c4286; }
-    .reserved { fill: #806e4b; }
+    .pillar { fill: #141413; }
+    .beam { fill: #1c4286; }
+    .notch { fill: #806e4b; }
     @media (prefers-color-scheme: dark) {
       .bg { fill: #16161a; stroke: #26262c; }
-      .tick { fill: #f4f4f5; }
-      .margin { fill: #7ca4f0; }
-      .reserved { fill: #d4be8a; }
+      .pillar { fill: #f4f4f5; }
+      .beam { fill: #7ca4f0; }
+      .notch { fill: #d4be8a; }
     }
   </style>
   <rect class="bg" x="1" y="1" width="30" height="30" rx="7" stroke-width="1" />
-  <rect class="tick" x="6" y="7" width="2.5" height="18" rx="1.25" />
-  <rect class="tick" x="23.5" y="7" width="2.5" height="18" rx="1.25" />
-  <rect class="margin" x="10.5" y="11" width="11" height="5.5" rx="1.5" />
-  <rect class="reserved" x="10.5" y="18.5" width="6.5" height="2.5" rx="1.25" />
+  <rect class="pillar" x="6" y="9" width="3" height="14" rx="1.5" />
+  <rect class="beam" x="10.6" y="9" width="10.8" height="5" rx="1.6" />
+  <rect class="notch" x="14.5" y="15.8" width="3" height="7.2" rx="1.5" />
+  <rect class="pillar" x="23" y="9" width="3" height="14" rx="1.5" />
 </svg>

@@ -8,6 +8,7 @@ import { ArrowLeftRight, ArrowRight, Check, Scale, ShieldCheck } from "lucide-re
 import { useState } from "react";
 import type { ServerConnectionStatus } from "@/components/auth/auth-screen";
 import { Button } from "@/components/ui/button";
+import { PaydayMarginGauge } from "@/components/ui/data-viz";
 import { ICON_STROKE_WIDTH } from "@/components/ui/icons";
 
 type SpecimenCurrency = "PHP" | "USD" | "JPY";
@@ -19,13 +20,30 @@ interface SpecimenBill extends SafeToSpendBill {
   detail: string;
 }
 
+interface SpecimenCashflowPoint {
+  month: string;
+  label: string;
+  incomeMinor: number;
+  expenseMinor: number;
+}
+
 interface SpecimenPreset {
   currency: SpecimenCurrency;
   liquidBalanceMinor: number;
   bills: ReadonlyArray<SpecimenBill>;
+  cashflow: ReadonlyArray<SpecimenCashflowPoint>;
 }
 
-const SPECIMEN_PAYDAY_ISO = "2027-01-15";
+const PAYDAY_HORIZONS: ReadonlyArray<{
+  id: "3d" | "7d" | "14d";
+  label: string;
+  paydayIso: string;
+  note: string;
+}> = [
+  { id: "3d", label: "3d", paydayIso: "2027-01-06", note: "Jan 6" },
+  { id: "7d", label: "7d", paydayIso: "2027-01-11", note: "Jan 11" },
+  { id: "14d", label: "14d", paydayIso: "2027-01-15", note: "Jan 15" },
+];
 
 const SPECIMEN_PRESETS: Record<SpecimenCurrency, SpecimenPreset> = {
   PHP: {
@@ -60,6 +78,14 @@ const SPECIMEN_PRESETS: Record<SpecimenCurrency, SpecimenPreset> = {
         status: "active",
       },
     ],
+    cashflow: [
+      { month: "Jul", label: "July", incomeMinor: 4_600_000, expenseMinor: 3_150_000 },
+      { month: "Aug", label: "August", incomeMinor: 4_600_000, expenseMinor: 2_900_000 },
+      { month: "Sep", label: "September", incomeMinor: 4_850_000, expenseMinor: 3_420_000 },
+      { month: "Oct", label: "October", incomeMinor: 4_700_000, expenseMinor: 2_840_000 },
+      { month: "Nov", label: "November", incomeMinor: 5_100_000, expenseMinor: 3_250_000 },
+      { month: "Dec", label: "December", incomeMinor: 5_400_000, expenseMinor: 3_620_000 },
+    ],
   },
   USD: {
     currency: "USD",
@@ -93,6 +119,14 @@ const SPECIMEN_PRESETS: Record<SpecimenCurrency, SpecimenPreset> = {
         status: "active",
       },
     ],
+    cashflow: [
+      { month: "Jul", label: "July", incomeMinor: 380_000, expenseMinor: 245_000 },
+      { month: "Aug", label: "August", incomeMinor: 380_000, expenseMinor: 228_000 },
+      { month: "Sep", label: "September", incomeMinor: 395_000, expenseMinor: 274_000 },
+      { month: "Oct", label: "October", incomeMinor: 385_000, expenseMinor: 230_000 },
+      { month: "Nov", label: "November", incomeMinor: 410_000, expenseMinor: 262_000 },
+      { month: "Dec", label: "December", incomeMinor: 430_000, expenseMinor: 289_000 },
+    ],
   },
   JPY: {
     currency: "JPY",
@@ -125,6 +159,14 @@ const SPECIMEN_PRESETS: Record<SpecimenCurrency, SpecimenPreset> = {
         nextDueDate: "2027-01-12",
         status: "active",
       },
+    ],
+    cashflow: [
+      { month: "Jul", label: "July", incomeMinor: 285_000, expenseMinor: 196_000 },
+      { month: "Aug", label: "August", incomeMinor: 285_000, expenseMinor: 182_000 },
+      { month: "Sep", label: "September", incomeMinor: 298_000, expenseMinor: 215_000 },
+      { month: "Oct", label: "October", incomeMinor: 290_000, expenseMinor: 188_000 },
+      { month: "Nov", label: "November", incomeMinor: 312_000, expenseMinor: 204_000 },
+      { month: "Dec", label: "December", incomeMinor: 340_000, expenseMinor: 238_000 },
     ],
   },
 };
@@ -190,11 +232,16 @@ export function LandingPage({
   onSignIn,
 }: LandingPageProps) {
   const [currency, setCurrency] = useState<SpecimenCurrency>("PHP");
+  const [horizonId, setHorizonId] = useState<"3d" | "7d" | "14d">("14d");
+  const [selectedMonthIndex, setSelectedMonthIndex] = useState(5);
   const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(
     () => new Set(SPECIMEN_PRESETS.PHP.bills.map((bill) => bill.id)),
   );
 
   const preset = SPECIMEN_PRESETS[currency];
+  const activeHorizon =
+    PAYDAY_HORIZONS.find((item) => item.id === horizonId) ?? PAYDAY_HORIZONS[2];
+  const paydayIso = activeHorizon?.paydayIso ?? "2027-01-15";
 
   const toggleBill = (billId: string): void => {
     setSelectedIds((prev) => {
@@ -210,7 +257,7 @@ export function LandingPage({
 
   const result = calculateSafeToSpend({
     liquidBalanceMinor: preset.liquidBalanceMinor,
-    nextPaydayDate: SPECIMEN_PAYDAY_ISO,
+    nextPaydayDate: paydayIso,
     upcomingBills: preset.bills.map((bill) => ({
       amountMinor: bill.amountMinor,
       nextDueDate: bill.nextDueDate,
@@ -218,25 +265,25 @@ export function LandingPage({
     })),
   });
 
-  const reservedPct =
+  const safeMarginPct =
     result.liquidBalanceMinor > 0
-      ? Math.min(
-          100,
-          Math.max(
-            0,
-            Math.round(
-              (result.reservedBillsMinor / result.liquidBalanceMinor) * 100,
-            ),
-          ),
-        )
+      ? Math.round((result.safeToSpendMinor / result.liquidBalanceMinor) * 100)
       : 0;
-  const safePct = 100 - reservedPct;
+  const maxChartVal = preset.cashflow.reduce(
+    (max, pt) => Math.max(max, pt.incomeMinor, pt.expenseMinor),
+    1,
+  );
+  const selectedPoint =
+    preset.cashflow[selectedMonthIndex] ?? preset.cashflow[preset.cashflow.length - 1];
+  const selectedNetMinor = selectedPoint
+    ? selectedPoint.incomeMinor - selectedPoint.expenseMinor
+    : 0;
 
   return (
     <div className="space-y-14 pb-24 sm:space-y-16 sm:pb-6">
-      {/* Tier 1: Editorial hero + interactive Safe-to-Spend specimen */}
+      {/* Tier 1: Editorial hero + interactive mini-dashboard preview */}
       <section aria-labelledby="landing-heading" className="space-y-8 pt-2 sm:pt-4">
-        <div className="space-y-5">
+        <div className="max-w-2xl space-y-5">
           <p className="tabular-mono text-xs font-medium tracking-widest uppercase text-muted-foreground">
             {BRAND.name} · {BRAND.tagline}
           </p>
@@ -294,177 +341,299 @@ export function LandingPage({
           )}
         </div>
 
-        {/* Interactive specimen sheet (real calculateSafeToSpend integer math) */}
+        {/* Interactive mini-dashboard preview powered by real calculateSafeToSpend math */}
         <figure
           aria-labelledby="specimen-caption"
-          className="border-t border-b border-border bg-surface px-5 py-6 sm:px-7"
+          className="panel-container rounded-lg border border-border bg-surface p-5 sm:p-6"
         >
           <figcaption
             id="specimen-caption"
-            className="flex flex-wrap items-center justify-between gap-3 pb-4"
+            className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-4"
           >
             <div className="space-y-0.5">
               <span className="tabular-mono block text-xs font-medium tracking-wider uppercase text-muted-foreground">
-                Example ledger · {currency}
+                Interactive workspace preview · {currency}
               </span>
               <span className="tabular-mono block text-xs text-muted-foreground">
-                Next payday {SPECIMEN_PAYDAY_ISO}
+                Payday horizon: {activeHorizon?.note ?? "Jan 15"} ({paydayIso})
               </span>
             </div>
 
-            <div
-              role="group"
-              aria-label="Preview currency"
-              className="inline-flex rounded-md border border-border-control bg-background p-0.5"
-            >
-              {SPECIMEN_CURRENCIES.map((code) => {
-                const active = currency === code;
-                return (
-                  <button
-                    key={code}
-                    type="button"
-                    aria-pressed={active}
-                    onClick={() => setCurrency(code)}
-                    className={
-                      active
-                        ? "motion-crisp motion-spring tabular-mono min-h-11 min-w-11 rounded-[5px] bg-primary px-2.5 text-xs font-medium text-primary-foreground motion-safe:active:scale-[0.96]"
-                        : "motion-crisp motion-spring tabular-mono min-h-11 min-w-11 rounded-[5px] px-2.5 text-xs font-medium text-muted-foreground hover:text-foreground motion-safe:active:scale-[0.96]"
-                    }
-                  >
-                    {code}
-                  </button>
-                );
-              })}
+            <div className="flex flex-wrap items-center gap-2">
+              <div
+                role="group"
+                aria-label="Payday horizon"
+                className="inline-flex rounded-md border border-border-control bg-background p-0.5"
+              >
+                {PAYDAY_HORIZONS.map((item) => {
+                  const active = horizonId === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => setHorizonId(item.id)}
+                      className={
+                        active
+                          ? "motion-crisp tabular-mono min-h-11 min-w-11 rounded-[5px] bg-primary px-2.5 text-xs font-medium text-primary-foreground"
+                          : "motion-crisp tabular-mono min-h-11 min-w-11 rounded-[5px] px-2.5 text-xs font-medium text-muted-foreground hover:text-foreground"
+                      }
+                    >
+                      {item.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div
+                role="group"
+                aria-label="Preview currency"
+                className="inline-flex rounded-md border border-border-control bg-background p-0.5"
+              >
+                {SPECIMEN_CURRENCIES.map((code) => {
+                  const active = currency === code;
+                  return (
+                    <button
+                      key={code}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => setCurrency(code)}
+                      className={
+                        active
+                          ? "motion-crisp motion-spring tabular-mono min-h-11 min-w-11 rounded-[5px] bg-primary px-2.5 text-xs font-medium text-primary-foreground motion-safe:active:scale-[0.96]"
+                          : "motion-crisp motion-spring tabular-mono min-h-11 min-w-11 rounded-[5px] px-2.5 text-xs font-medium text-muted-foreground hover:text-foreground motion-safe:active:scale-[0.96]"
+                      }
+                    >
+                      {code}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           </figcaption>
 
-          <div className="space-y-4">
-            <div className="space-y-2">
-              <p className="text-xs font-medium text-muted-foreground">
-                Safe to spend
-              </p>
-              <p
-                aria-live="polite"
-                className="tabular-mono text-4xl font-semibold tracking-tight text-foreground sm:text-5xl"
-              >
-                {formatMinor(result.safeToSpendMinor, currency)}
-              </p>
-
-              {/* Proportional allocation strip paired with explicit tabular legend */}
-              <div className="space-y-1.5 pt-1">
-                <div
-                  role="img"
-                  aria-label={`Safe margin ${safePct} percent, reserved bills ${reservedPct} percent of liquid balance`}
-                  className="flex h-1.5 w-full overflow-hidden rounded-full bg-muted"
+          <div className="grid grid-cols-1 gap-6 pt-5 lg:grid-cols-12">
+            {/* Left column: Safe-to-Spend hero + interactive 6-month cashflow preview */}
+            <div className="space-y-6 lg:col-span-7">
+              <div className="space-y-3">
+                <p className="text-xs font-medium text-muted-foreground">
+                  Safe to spend
+                </p>
+                <p
+                  aria-live="polite"
+                  className="tabular-mono text-4xl font-semibold tracking-tight text-foreground sm:text-5xl"
                 >
-                  <div
-                    className="motion-crisp h-full bg-primary"
-                    style={{ width: `${safePct}%` }}
-                  />
-                  <div
-                    className="motion-crisp h-full bg-warning"
-                    style={{ width: `${reservedPct}%` }}
-                  />
-                </div>
-                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
-                  <span className="inline-flex items-center gap-1.5">
-                    <span
-                      className="inline-block h-2 w-2 rounded-[2px] bg-primary"
-                      aria-hidden="true"
-                    />
-                    Safe margin{" "}
-                    <span className="tabular-mono font-medium text-foreground">
-                      {safePct}%
+                  {formatMinor(result.safeToSpendMinor, currency)}
+                </p>
+
+                <dl className="grid grid-cols-2 gap-4 border-t border-border pt-3 text-sm sm:gap-8">
+                  <div>
+                    <dt className="text-xs text-muted-foreground">Liquid balance</dt>
+                    <dd className="tabular-mono mt-0.5 font-medium text-foreground">
+                      {formatMinor(result.liquidBalanceMinor, currency)}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-xs text-muted-foreground">
+                      Reserved bills ({result.dueBillsCount})
+                    </dt>
+                    <dd className="tabular-mono mt-0.5 font-medium text-foreground">
+                      −{formatMinor(result.reservedBillsMinor, currency)}
+                    </dd>
+                  </div>
+                </dl>
+              </div>
+
+              {/* Interactive cashflow mini-bars */}
+              <div className="space-y-3 border-t border-border pt-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-xs font-medium text-foreground">
+                    6-month cashflow sample
+                  </p>
+                  <div className="flex items-center gap-3 text-xs text-muted-foreground">
+                    <span className="inline-flex items-center gap-1.5">
+                      <span
+                        className="inline-block h-2.5 w-2.5 rounded-[2px] bg-primary"
+                        aria-hidden="true"
+                      />
+                      Income
                     </span>
-                  </span>
-                  <span className="inline-flex items-center gap-1.5">
-                    <span
-                      className="inline-block h-2 w-2 rounded-[2px] bg-warning"
-                      aria-hidden="true"
-                    />
-                    Reserved{" "}
-                    <span className="tabular-mono font-medium text-foreground">
-                      {reservedPct}%
+                    <span className="inline-flex items-center gap-1.5">
+                      <span
+                        className="inline-block h-2.5 w-2.5 rounded-[2px] bg-warning"
+                        aria-hidden="true"
+                      />
+                      Expenses
                     </span>
-                  </span>
+                  </div>
                 </div>
+
+                <div
+                  role="group"
+                  aria-label="Inspect monthly cashflow sample"
+                  className="grid grid-cols-6 gap-2 border-b border-border pt-1 pb-2"
+                >
+                  {preset.cashflow.map((point, index) => {
+                    const isSelected = index === selectedMonthIndex;
+                    const incomePct = Math.max(
+                      8,
+                      Math.round((point.incomeMinor / maxChartVal) * 100),
+                    );
+                    const expensePct = Math.max(
+                      8,
+                      Math.round((point.expenseMinor / maxChartVal) * 100),
+                    );
+                    return (
+                      <button
+                        key={point.month}
+                        type="button"
+                        aria-pressed={isSelected}
+                        onClick={() => setSelectedMonthIndex(index)}
+                        onMouseEnter={() => setSelectedMonthIndex(index)}
+                        className={`motion-crisp flex min-h-11 flex-col items-center justify-end gap-1.5 rounded-md px-1 pt-2 pb-1 ${
+                          isSelected ? "bg-muted/70" : "hover:bg-muted/40"
+                        }`}
+                      >
+                        <span
+                          aria-hidden="true"
+                          className="flex h-24 w-full max-w-10 items-end justify-center gap-1"
+                        >
+                          <span
+                            className={`motion-crisp w-1/2 rounded-t-[2px] ${
+                              isSelected ? "bar-hatched-primary" : "bg-primary/45"
+                            }`}
+                            style={{ height: `${incomePct}%` }}
+                          />
+                          <span
+                            className={`motion-crisp w-1/2 rounded-t-[2px] ${
+                              isSelected ? "bar-hatched-warning" : "bg-warning/45"
+                            }`}
+                            style={{ height: `${expensePct}%` }}
+                          />
+                        </span>
+                        <span
+                          className={`tabular-mono text-xs ${
+                            isSelected
+                              ? "font-semibold text-foreground"
+                              : "text-muted-foreground"
+                          }`}
+                        >
+                          {point.month}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {selectedPoint && (
+                  <dl
+                    aria-live="polite"
+                    className="grid grid-cols-3 gap-3 text-xs"
+                  >
+                    <div>
+                      <dt className="text-muted-foreground">
+                        {selectedPoint.label} in
+                      </dt>
+                      <dd className="tabular-mono mt-0.5 font-medium text-foreground">
+                        {formatMinor(selectedPoint.incomeMinor, currency)}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-muted-foreground">
+                        {selectedPoint.label} out
+                      </dt>
+                      <dd className="tabular-mono mt-0.5 font-medium text-foreground">
+                        {formatMinor(selectedPoint.expenseMinor, currency)}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-muted-foreground">Net</dt>
+                      <dd
+                        className={`tabular-mono mt-0.5 font-medium ${
+                          selectedNetMinor < 0
+                            ? "text-destructive"
+                            : "text-primary-text"
+                        }`}
+                      >
+                        {formatMinor(selectedNetMinor, currency)}
+                      </dd>
+                    </div>
+                  </dl>
+                )}
               </div>
             </div>
 
-            <dl className="grid grid-cols-2 gap-4 border-t border-border pt-4 text-sm sm:gap-8">
-              <div>
-                <dt className="text-xs text-muted-foreground">Liquid balance</dt>
-                <dd className="tabular-mono mt-0.5 font-medium text-foreground">
-                  {formatMinor(result.liquidBalanceMinor, currency)}
-                </dd>
-              </div>
-              <div>
-                <dt className="text-xs text-muted-foreground">
-                  Reserved bills ({result.dueBillsCount})
-                </dt>
-                <dd className="tabular-mono mt-0.5 font-medium text-foreground">
-                  −{formatMinor(result.reservedBillsMinor, currency)}
-                </dd>
-              </div>
-            </dl>
+            {/* Right column: Payday Margin gauge + interactive bills toggle */}
+            <div className="space-y-5 border-t border-border pt-5 lg:col-span-5 lg:border-t-0 lg:border-l lg:pt-0 lg:pl-6">
+              <PaydayMarginGauge
+                marginPct={safeMarginPct}
+                isNegative={result.safeToSpendMinor < 0}
+                subtitle="of liquid balance unreserved"
+                ariaLabel={`Payday margin ${Math.max(0, safeMarginPct)} percent unreserved`}
+              />
 
-            <div className="border-t border-border pt-3">
-              <p className="pb-2 text-xs text-muted-foreground">
-                Toggle sample bills due before payday:
-              </p>
-              <ul className="divide-y divide-border border-t border-b border-border">
-                {preset.bills.map((bill) => {
-                  const checked = selectedIds.has(bill.id);
-                  return (
-                    <li key={bill.id}>
-                      <button
-                        type="button"
-                        aria-pressed={checked}
-                        onClick={() => toggleBill(bill.id)}
-                        className="motion-crisp flex min-h-11 w-full items-center justify-between gap-3 py-2.5 text-left text-sm hover:bg-muted/50"
-                      >
-                        <span className="flex min-w-0 items-center gap-3">
-                          <span
-                            aria-hidden="true"
-                            className={
-                              checked
-                                ? "motion-spring inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-[4px] border border-primary bg-primary text-primary-foreground"
-                                : "motion-spring inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-[4px] border border-border-control bg-background"
-                            }
-                          >
-                            {checked && (
-                              <Check className="h-3.5 w-3.5" strokeWidth={2.25} />
-                            )}
-                          </span>
-                          <span className="min-w-0">
+              <div className="border-t border-border pt-3">
+                <p className="pb-2 text-xs text-muted-foreground">
+                  Toggle bills due before {activeHorizon?.note ?? "Jan 15"}:
+                </p>
+                <ul className="divide-y divide-border border-t border-b border-border">
+                  {preset.bills.map((bill) => {
+                    const checked = selectedIds.has(bill.id);
+                    const withinHorizon = bill.nextDueDate < paydayIso;
+                    return (
+                      <li key={bill.id}>
+                        <button
+                          type="button"
+                          aria-pressed={checked}
+                          onClick={() => toggleBill(bill.id)}
+                          className="motion-crisp flex min-h-11 w-full items-center justify-between gap-3 py-2.5 text-left text-sm hover:bg-muted/50"
+                        >
+                          <span className="flex min-w-0 items-center gap-2.5">
                             <span
+                              aria-hidden="true"
                               className={
-                                checked
-                                  ? "block truncate font-medium text-foreground"
-                                  : "block truncate font-medium text-muted-foreground line-through"
+                                checked && withinHorizon
+                                  ? "motion-spring inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-[4px] border border-primary bg-primary text-primary-foreground"
+                                  : checked
+                                    ? "motion-spring inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-[4px] border border-warning bg-warning-wash text-warning"
+                                    : "motion-spring inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-[4px] border border-border-control bg-background"
                               }
                             >
-                              {bill.label}
+                              {checked && (
+                                <Check className="h-3.5 w-3.5" strokeWidth={2.25} />
+                              )}
                             </span>
-                            <span className="block text-xs text-muted-foreground">
-                              {bill.detail} · Due {bill.dueLabel}
+                            <span className="min-w-0">
+                              <span
+                                className={
+                                  checked && withinHorizon
+                                    ? "block truncate font-medium text-foreground"
+                                    : "block truncate font-medium text-muted-foreground"
+                                }
+                              >
+                                {bill.label}
+                              </span>
+                              <span className="block text-xs text-muted-foreground">
+                                Due {bill.dueLabel}
+                                {!withinHorizon ? " · after payday" : ` · ${bill.detail}`}
+                              </span>
                             </span>
                           </span>
-                        </span>
-                        <span
-                          className={
-                            checked
-                              ? "tabular-mono shrink-0 font-medium text-foreground"
-                              : "tabular-mono shrink-0 text-muted-foreground line-through"
-                          }
-                        >
-                          {formatMinor(bill.amountMinor, currency)}
-                        </span>
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
+                          <span
+                            className={
+                              checked && withinHorizon
+                                ? "tabular-mono shrink-0 text-xs font-medium text-foreground"
+                                : "tabular-mono shrink-0 text-xs text-muted-foreground line-through"
+                            }
+                          >
+                            {formatMinor(bill.amountMinor, currency)}
+                          </span>
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
             </div>
           </div>
         </figure>
@@ -560,7 +729,7 @@ export function LandingPage({
       <div
         role="region"
         aria-label="Account actions"
-        className="fixed inset-x-0 bottom-0 z-20 flex gap-2 border-t border-border bg-background/95 px-4 py-3 backdrop-blur-sm sm:hidden"
+        className="safe-bottom-bar fixed inset-x-0 bottom-0 z-20 flex gap-2 border-t border-border bg-background/95 px-4 py-3 backdrop-blur-sm sm:hidden"
       >
         <Button type="button" className="flex-1" onClick={onGetStarted}>
           Start free

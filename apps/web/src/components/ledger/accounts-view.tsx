@@ -8,9 +8,10 @@ import {
   type Category,
   type CategoryKind,
 } from "@finance-tracker/shared";
-import { Plus, Trash2 } from "lucide-react";
+import { ArrowRight, Plus, Trash2 } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
+import { SegmentedShareBar } from "@/components/ui/data-viz";
 import { ACCOUNT_TYPE_ICONS, ICON_STROKE_WIDTH } from "@/components/ui/icons";
 import { Input } from "@/components/ui/input";
 import {
@@ -39,6 +40,7 @@ export interface AccountsViewProps {
   accounts: Account[];
   categories: Category[];
   loading: boolean;
+  onInspectAccount?: (accountId: string) => void;
   onRefresh: () => Promise<void>;
 }
 
@@ -47,6 +49,7 @@ export function AccountsView({
   accounts,
   categories,
   loading,
+  onInspectAccount,
   onRefresh,
 }: AccountsViewProps) {
   const [showAddForm, setShowAddForm] = useState(false);
@@ -63,14 +66,23 @@ export function AccountsView({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const liquidByCurrency = new Map<string, number>();
+  // Per-currency liquidity buckets (ISO 4217 — never mix distinct currencies)
+  const currencyBuckets = new Map<string, { liquid: number; excluded: number }>();
   for (const account of accounts) {
-    if (!account.isLiquid) continue;
-    liquidByCurrency.set(
-      account.currency,
-      (liquidByCurrency.get(account.currency) ?? 0) + account.currentBalanceMinor,
-    );
+    const bucket = currencyBuckets.get(account.currency) ?? {
+      liquid: 0,
+      excluded: 0,
+    };
+    if (account.isLiquid) {
+      bucket.liquid += account.currentBalanceMinor;
+    } else {
+      bucket.excluded += account.currentBalanceMinor;
+    }
+    currencyBuckets.set(account.currency, bucket);
   }
+  const sortedCurrencies = [...currencyBuckets.entries()].sort(([a], [b]) =>
+    a.localeCompare(b),
+  );
 
   const handleAddAccount = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault();
@@ -168,8 +180,8 @@ export function AccountsView({
   };
 
   return (
-    <div className="space-y-8">
-      <section aria-labelledby="accounts-heading" className="space-y-4">
+    <div className="space-y-6">
+      <section aria-labelledby="accounts-heading" className="space-y-5">
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div>
             <h1
@@ -177,7 +189,7 @@ export function AccountsView({
               tabIndex={-1}
               className="text-2xl font-semibold tracking-tight focus:outline-none"
             >
-              Accounts & wallets
+              Accounts &amp; wallets
             </h1>
             <p className="mt-1 text-sm text-muted-foreground">
               Balances are calculated from opening balance plus every ledger entry.
@@ -191,23 +203,60 @@ export function AccountsView({
               setError(null);
             }}
           >
-            <Plus className="h-4 w-4" aria-hidden="true" />
+            <Plus className="h-4 w-4" strokeWidth={ICON_STROKE_WIDTH} aria-hidden="true" />
             {showAddForm ? "Close" : "Add account"}
           </Button>
         </div>
 
-        {liquidByCurrency.size > 0 && (
-          <div className="flex flex-wrap gap-6 border-t border-b border-border py-3">
-            {[...liquidByCurrency.entries()].map(([curr, total]) => (
-              <div key={curr}>
-                <p className="text-xs text-muted-foreground">
-                  Liquid balance ({curr})
-                </p>
-                <p className="tabular-mono text-xl font-semibold text-foreground">
-                  {formatMinor(total, curr)}
-                </p>
-              </div>
-            ))}
+        {/* Per-currency liquidity overview */}
+        {sortedCurrencies.length > 0 && (
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+            {sortedCurrencies.map(([curr, bucket]) => {
+              const liquidWeight = Math.max(0, bucket.liquid);
+              const excludedWeight = Math.max(0, bucket.excluded);
+              const totalWeight = liquidWeight + excludedWeight;
+              const liquidPct =
+                totalWeight > 0
+                  ? Math.round((liquidWeight / totalWeight) * 100)
+                  : 0;
+              const excludedPct = totalWeight > 0 ? 100 - liquidPct : 0;
+
+              return (
+                <div
+                  key={curr}
+                  className="panel-container space-y-4 rounded-lg border border-border bg-surface p-5"
+                >
+                  <div className="flex items-baseline justify-between gap-2">
+                    <p className="text-xs font-medium tracking-wider uppercase text-muted-foreground">
+                      Liquidity split ({curr})
+                    </p>
+                    <p className="tabular-mono text-lg font-semibold text-foreground">
+                      {formatMinor(bucket.liquid, curr)}
+                    </p>
+                  </div>
+                  <SegmentedShareBar
+                    currency={curr}
+                    ariaLabel={`${curr} liquidity split: ${liquidPct} percent liquid, ${excludedPct} percent excluded`}
+                    segments={[
+                      {
+                        id: `${curr}-liquid`,
+                        label: "Liquid (Safe-to-Spend)",
+                        valueMinor: bucket.liquid,
+                        sharePct: liquidPct,
+                        tone: "primary",
+                      },
+                      {
+                        id: `${curr}-excluded`,
+                        label: "Excluded (credit / reserve)",
+                        valueMinor: bucket.excluded,
+                        sharePct: excludedPct,
+                        tone: "warning",
+                      },
+                    ]}
+                  />
+                </div>
+              );
+            })}
           </div>
         )}
 
@@ -218,7 +267,11 @@ export function AccountsView({
         )}
 
         {showAddForm && (
-          <form onSubmit={handleAddAccount} noValidate className="space-y-4 border-b border-border pb-6">
+          <form
+            onSubmit={handleAddAccount}
+            noValidate
+            className="space-y-4 rounded-lg border border-border bg-surface p-5"
+          >
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div className="space-y-1.5">
                 <label htmlFor="acc-name" className="block text-sm font-medium">
@@ -291,7 +344,7 @@ export function AccountsView({
                 type="checkbox"
                 checked={isLiquid}
                 onChange={(e) => setIsLiquid(e.target.checked)}
-                className="h-5 w-5 rounded border-border"
+                className="h-5 w-5 rounded border-border-control"
               />
               <span>Include in Safe-to-Spend (liquid balance)</span>
             </label>
@@ -305,7 +358,7 @@ export function AccountsView({
         {loading && accounts.length === 0 ? (
           <p className="py-6 text-sm text-muted-foreground">Loading accounts…</p>
         ) : accounts.length === 0 ? (
-          <div className="border-t border-b border-border py-8 text-center space-y-3">
+          <div className="space-y-3 rounded-lg border border-border bg-surface py-10 text-center">
             <p className="text-sm font-medium text-foreground">
               No accounts yet.
             </p>
@@ -317,42 +370,65 @@ export function AccountsView({
             </Button>
           </div>
         ) : (
-          <ul className="divide-y divide-border border-t border-b border-border">
+          <ul className="grid grid-cols-1 gap-4 md:grid-cols-2">
             {accounts.map((account) => {
               const isConfirming = confirmDeleteAccountId === account.id;
               const AccountIcon = ACCOUNT_TYPE_ICONS[account.type];
               return (
-                <li key={account.id} className="py-4 space-y-3">
-                  <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <li
+                  key={account.id}
+                  className="panel-container flex flex-col justify-between gap-4 rounded-lg border border-border bg-surface p-5"
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-2">
                     <div className="flex items-start gap-2.5">
-                      <AccountIcon
-                        className="mt-1 h-4 w-4 shrink-0 text-muted-foreground"
-                        strokeWidth={ICON_STROKE_WIDTH}
-                        aria-hidden="true"
-                      />
+                      <span className="mt-0.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-muted text-foreground">
+                        <AccountIcon
+                          className="h-4 w-4"
+                          strokeWidth={ICON_STROKE_WIDTH}
+                          aria-hidden="true"
+                        />
+                      </span>
                       <div>
                         <p className="text-base font-medium text-foreground">
                           {account.name}
                         </p>
                         <p className="text-xs text-muted-foreground">
                           {account.type.replace("_", " ")} · {account.currency} ·{" "}
-                          {account.isLiquid ? "liquid" : "excluded from Safe-to-Spend"}
+                          {account.isLiquid ? "liquid" : "excluded"}
                         </p>
                       </div>
                     </div>
-                    <p className="tabular-mono text-lg font-semibold text-foreground">
+                    <p
+                      className={`tabular-mono text-lg font-semibold ${
+                        account.currentBalanceMinor < 0
+                          ? "text-destructive"
+                          : "text-foreground"
+                      }`}
+                    >
                       {formatMinor(account.currentBalanceMinor, account.currency)}
                     </p>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2 border-t border-border pt-3">
+                    {onInspectAccount && (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => onInspectAccount(account.id)}
+                        disabled={busy}
+                      >
+                        View ledger
+                        <ArrowRight className="h-3.5 w-3.5" strokeWidth={ICON_STROKE_WIDTH} aria-hidden="true" />
+                      </Button>
+                    )}
+
                     <Button
                       variant="outline"
                       size="sm"
                       onClick={() => void handleToggleLiquid(account)}
                       disabled={busy}
                     >
-                      {account.isLiquid ? "Exclude from liquid" : "Include in liquid"}
+                      {account.isLiquid ? "Exclude" : "Include"}
                     </Button>
 
                     {!isConfirming ? (
@@ -361,9 +437,9 @@ export function AccountsView({
                         size="sm"
                         onClick={() => setConfirmDeleteAccountId(account.id)}
                         disabled={busy}
+                        aria-label={`Delete ${account.name}`}
                       >
-                        <Trash2 className="h-4 w-4" aria-hidden="true" />
-                        Delete
+                        <Trash2 className="h-4 w-4" strokeWidth={ICON_STROKE_WIDTH} aria-hidden="true" />
                       </Button>
                     ) : (
                       <div className="flex flex-wrap items-center gap-2">
@@ -397,7 +473,7 @@ export function AccountsView({
         )}
       </section>
 
-      <details className="border-t border-b border-border py-4">
+      <details className="rounded-lg border border-border bg-surface px-5 py-4">
         <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between text-sm font-medium text-foreground">
           <span>Categories (optional)</span>
           <span className="tabular-mono text-xs text-muted-foreground">
@@ -458,7 +534,7 @@ export function AccountsView({
                     disabled={busy}
                     className="motion-crisp inline-flex min-h-11 min-w-11 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-destructive"
                   >
-                    <Trash2 className="h-4 w-4" aria-hidden="true" />
+                    <Trash2 className="h-4 w-4" strokeWidth={ICON_STROKE_WIDTH} aria-hidden="true" />
                   </button>
                 </li>
               ))}

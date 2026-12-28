@@ -414,6 +414,112 @@
   }
 }
 
+/* Mobile bottom bar focus clearance (WCAG 2.4.11) and safe-area padding */
+@media (max-width: 1023px) {
+  html {
+    scroll-padding-bottom: calc(5.25rem + env(safe-area-inset-bottom, 0px));
+  }
+}
+
+.safe-bottom-bar {
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom, 0px));
+  padding-left: max(0.5rem, env(safe-area-inset-left, 0px));
+  padding-right: max(0.5rem, env(safe-area-inset-right, 0px));
+}
+
+/* Named CSS containers for panel-aware responsiveness */
+.panel-container {
+  container: panel / inline-size;
+}
+
+.ledger-table-container {
+  container: ledger-table / inline-size;
+}
+
+@container ledger-table (inline-size < 40rem) {
+  .ledger-table thead {
+    display: none;
+  }
+
+  .ledger-table,
+  .ledger-table tbody,
+  .ledger-table tr,
+  .ledger-table td {
+    display: block;
+    width: 100%;
+  }
+
+  .ledger-table tbody tr {
+    border-bottom: 1px solid var(--border);
+    padding: 0.75rem 1rem;
+  }
+
+  .ledger-table tbody tr:last-child {
+    border-bottom: none;
+  }
+
+  .ledger-table tbody td {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    padding: 0.25rem 0;
+    border-bottom: none;
+    text-align: right;
+  }
+
+  .ledger-table tbody td[data-label]::before {
+    content: attr(data-label);
+    color: var(--muted-foreground);
+    font-size: 0.75rem;
+    font-weight: 500;
+    text-align: left;
+    flex-shrink: 0;
+  }
+
+  .ledger-table tbody tr.ledger-row-expand td {
+    display: block;
+    text-align: left;
+    padding: 0;
+  }
+
+  .ledger-table tbody tr.ledger-row-expand td::before {
+    content: none;
+  }
+}
+
+/* Diagonal hatched bar fills (WCAG 1.4.1 non-color distinction; color-mix in oklab) */
+.bar-hatched-primary {
+  background-color: var(--primary);
+  background-image: repeating-linear-gradient(
+    -45deg,
+    var(--primary) 0 6px,
+    color-mix(in oklab, var(--primary) 72%, var(--surface)) 6px 10px
+  );
+}
+
+.bar-hatched-warning {
+  background-color: var(--warning);
+  background-image: repeating-linear-gradient(
+    -45deg,
+    var(--warning) 0 6px,
+    color-mix(in oklab, var(--warning) 72%, var(--surface)) 6px 10px
+  );
+}
+
+.bar-hatched-destructive {
+  background-color: var(--destructive);
+  background-image: repeating-linear-gradient(
+    -45deg,
+    var(--destructive) 0 6px,
+    color-mix(in oklab, var(--destructive) 72%, var(--surface)) 6px 10px
+  );
+}
+
+.margin-gauge-track {
+  stroke: var(--muted);
+}
+
 /* Windows Forced Colors (High Contrast) support */
 @media (forced-colors: active) {
   .nav-tabs::before {
@@ -431,5 +537,20 @@
   .budget-progress::-webkit-progress-value,
   .budget-progress::-moz-progress-bar {
     background-color: Highlight;
+  }
+
+  .bar-hatched-primary,
+  .bar-hatched-warning,
+  .bar-hatched-destructive {
+    background: Highlight;
+  }
+
+  .margin-gauge-track {
+    stroke: CanvasText;
+    opacity: 0.35;
+  }
+
+  .margin-gauge-fill {
+    stroke: Highlight;
   }
 }
