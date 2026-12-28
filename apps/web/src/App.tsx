@@ -39,6 +39,7 @@ import { TransactionsView } from "@/components/ledger/transactions-view";
 import { OnboardingFlow } from "@/components/onboarding/onboarding-flow";
 import { DataExportPanel } from "@/components/security/data-export-panel";
 import { ProfilePreferencesPanel } from "@/components/security/profile-preferences-panel";
+import { TrustFooterLinks } from "@/components/security/trust-dialogs";
 import { Button } from "@/components/ui/button";
 import { ICON_STROKE_WIDTH } from "@/components/ui/icons";
 import {
@@ -93,7 +94,7 @@ const NAV_ITEMS: ReadonlyArray<{
   {
     id: "transactions",
     label: "Transactions",
-    shortLabel: "Ledger",
+    shortLabel: "Transactions",
     Icon: ArrowLeftRight,
   },
   { id: "accounts", label: "Accounts", shortLabel: "Accounts", Icon: Wallet },
@@ -618,14 +619,14 @@ export function App() {
         {/* Main workspace column */}
         <div className="flex min-w-0 flex-1 flex-col">
           <header className="sticky top-0 z-20 border-b border-border bg-background/95 backdrop-blur-sm">
-            <div className="mx-auto flex min-h-16 w-full max-w-6xl flex-wrap items-center justify-between gap-2 px-4 py-2 sm:px-6 lg:px-8">
-              <div className="flex items-center gap-3">
+            <div className="mx-auto flex min-h-16 w-full max-w-6xl items-center justify-between gap-2 px-4 py-2 sm:px-6 lg:px-8">
+              <div className="flex min-w-0 items-center gap-3">
                 <button
                   type="button"
                   onClick={() => switchTab("overview")}
-                  className="motion-crisp inline-flex min-h-11 items-center rounded-md text-foreground hover:opacity-85 lg:hidden"
+                  className="motion-crisp inline-flex min-h-11 min-w-11 shrink-0 items-center rounded-md pr-1 text-foreground hover:opacity-85 lg:hidden"
                 >
-                  <PaymarginLogo variant="full" className="h-6 w-auto sm:h-7" />
+                  <PaymarginLogo variant="full" className="block h-6 w-auto shrink-0 sm:h-7" />
                   <span className="sr-only">{BRAND.name} — Overview</span>
                 </button>
                 <div className="hidden items-center gap-2.5 text-xs text-muted-foreground lg:flex">
@@ -638,16 +639,18 @@ export function App() {
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2">
-                <Button
-                  type="button"
-                  size="sm"
-                  onClick={openAddTransaction}
-                >
-                  <Plus className="h-4 w-4" strokeWidth={ICON_STROKE_WIDTH} aria-hidden="true" />
-                  <span className="hidden sm:inline">Add transaction</span>
-                  <span className="sm:hidden">Add</span>
-                </Button>
+              <div className="flex shrink-0 items-center gap-2">
+                {activeTab !== "overview" && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={openAddTransaction}
+                  >
+                    <Plus className="h-4 w-4" strokeWidth={ICON_STROKE_WIDTH} aria-hidden="true" />
+                    <span className="hidden sm:inline">Add transaction</span>
+                    <span className="sm:hidden">Add</span>
+                  </Button>
+                )}
                 <ThemeToggleButton theme={theme} onChange={handleThemeChange} />
                 <Button
                   type="button"
@@ -655,10 +658,10 @@ export function App() {
                   size="sm"
                   onClick={handleSignOut}
                   disabled={signingOut}
+                  aria-label="Sign out"
                 >
                   <LogOut className="h-4 w-4" strokeWidth={ICON_STROKE_WIDTH} aria-hidden="true" />
                   <span className="hidden sm:inline">Sign out</span>
-                  <span className="sr-only sm:hidden">Sign out</span>
                 </Button>
               </div>
             </div>
@@ -819,10 +822,16 @@ export function App() {
             </div>
           </main>
 
-          <footer className="mx-auto hidden w-full max-w-6xl border-t border-border px-4 py-4 text-xs text-muted-foreground sm:px-6 lg:block lg:px-8">
-            <p>
-              {BRAND.name} · Safe-to-Spend · Recurring bills · Budgets · Portable backups
-            </p>
+          <footer className="mx-auto w-full max-w-6xl border-t border-border px-4 py-4 pb-24 text-xs text-muted-foreground sm:px-6 lg:px-8 lg:pb-4">
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+              <p>
+                {BRAND.name} · Safe-to-Spend · Recurring bills · Budgets · Portable backups
+              </p>
+              <TrustFooterLinks
+                isAuthenticated
+                onOpenSecuritySettings={() => switchTab("security")}
+              />
+            </div>
           </footer>
         </div>
 
@@ -840,7 +849,7 @@ export function App() {
                   type="button"
                   aria-current={active ? "page" : undefined}
                   onClick={() => switchTab(id)}
-                  className={`motion-crisp flex min-h-11 flex-col items-center justify-center gap-0.5 border-t-2 px-1 pt-2 pb-1 text-[11px] font-medium ${
+                  className={`motion-crisp flex min-h-11 min-w-0 flex-col items-center justify-center gap-0.5 border-t-2 px-0.5 pt-2 pb-1 text-[10px] leading-tight font-medium tracking-[-0.01em] sm:text-[11px] ${
                     active
                       ? "border-primary text-primary-text"
                       : "border-transparent text-muted-foreground hover:text-foreground"
@@ -851,7 +860,7 @@ export function App() {
                     strokeWidth={ICON_STROKE_WIDTH}
                     aria-hidden="true"
                   />
-                  <span className="truncate">{shortLabel}</span>
+                  <span className="max-w-full truncate">{shortLabel}</span>
                 </button>
               );
             })}
@@ -867,11 +876,11 @@ export function App() {
   return (
     <div className="min-h-dvh bg-background text-foreground">
       <div
-        className={`mx-auto flex min-h-dvh w-full flex-col px-5 py-6 sm:px-8 sm:py-8 ${
+        className={`mx-auto flex min-h-dvh w-full flex-col px-4 py-5 sm:px-8 sm:py-8 ${
           isLanding ? "max-w-5xl" : "max-w-2xl"
         }`}
       >
-        <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-4">
+        <header className="flex items-center justify-between gap-2 border-b border-border pb-4">
           <button
             type="button"
             onClick={() => {
@@ -879,13 +888,13 @@ export function App() {
                 openLanding();
               }
             }}
-            className="motion-crisp inline-flex min-h-11 items-center rounded-md pr-2 text-foreground hover:opacity-85"
+            className="motion-crisp inline-flex min-h-11 min-w-11 shrink-0 items-center rounded-md pr-2 text-foreground hover:opacity-85"
           >
-            <PaymarginLogo variant="full" className="h-6 w-auto sm:h-7" />
+            <PaymarginLogo variant="full" className="block h-6 w-auto shrink-0 sm:h-7" />
             <span className="sr-only">{BRAND.name}</span>
           </button>
 
-          <div className="flex items-center gap-2">
+          <div className="flex shrink-0 items-center gap-2">
             {isLanding && (
               <Button
                 variant="outline"
@@ -904,9 +913,10 @@ export function App() {
                 size="sm"
                 onClick={handleSignOut}
                 disabled={signingOut}
+                aria-label="Sign out"
               >
                 <LogOut className="h-4 w-4" strokeWidth={ICON_STROKE_WIDTH} aria-hidden="true" />
-                Sign out
+                <span className="hidden sm:inline">Sign out</span>
               </Button>
             )}
           </div>
@@ -954,7 +964,6 @@ export function App() {
               serverError={serverError}
               onRetryServer={() => runWarmUp()}
               onGetStarted={() => openAuth("register")}
-              onSignIn={() => openAuth("login")}
             />
           )}
 
@@ -994,10 +1003,17 @@ export function App() {
             )}
         </main>
 
-        <footer className="border-t border-border pt-4 text-xs text-muted-foreground">
-          <p>
-            {BRAND.name} · Safe-to-Spend · Recurring bills · Budgets · Portable backups
-          </p>
+        <footer
+          className={`border-t border-border pt-4 text-xs text-muted-foreground ${
+            isLanding ? "pb-20 sm:pb-0" : ""
+          }`}
+        >
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+            <p>
+              {BRAND.name} · Safe-to-Spend · Recurring bills · Budgets · Portable backups
+            </p>
+            <TrustFooterLinks />
+          </div>
         </footer>
       </div>
     </div>

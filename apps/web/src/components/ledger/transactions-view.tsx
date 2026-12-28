@@ -697,7 +697,7 @@ export function TransactionsView({
       )}
 
       {loading && transactions.length === 0 ? (
-        <p className="py-6 text-sm text-muted-foreground">Loading ledger…</p>
+        <p className="py-6 text-sm text-muted-foreground">Loading transactions…</p>
       ) : transactions.length === 0 ? (
         <div className="space-y-3 rounded-lg border border-border bg-surface py-10 text-center">
           <p className="text-sm font-medium text-foreground">
@@ -1025,7 +1025,7 @@ export function TransactionsView({
                             <span className="text-xs font-medium text-destructive">
                               {isTransfer
                                 ? "Removes both sides of this paired transfer."
-                                : "Remove this ledger entry?"}
+                                : "Remove this transaction?"}
                             </span>
                             <div className="flex flex-wrap items-center gap-2">
                               <Button
