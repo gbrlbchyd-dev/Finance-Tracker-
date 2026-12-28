@@ -27,7 +27,8 @@ export function PaymarginLogo({
         viewBox="0 0 28 28"
         fill="none"
         xmlns="http://www.w3.org/2000/svg"
-        className={className ?? "h-7 w-7"}
+        preserveAspectRatio="xMidYMid meet"
+        className={className ?? "h-7 w-7 shrink-0"}
         {...a11yProps}
       >
         {!decorative && <title>{BRAND.name}</title>}
@@ -65,7 +66,8 @@ export function PaymarginLogo({
       viewBox="0 0 132 30"
       fill="none"
       xmlns="http://www.w3.org/2000/svg"
-      className={className ?? "h-7 w-auto"}
+      preserveAspectRatio="xMinYMid meet"
+      className={className ?? "block h-7 w-auto shrink-0"}
       {...a11yProps}
     >
       {!decorative && <title>{BRAND.name}</title>}

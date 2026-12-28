@@ -153,6 +153,7 @@
 
   body {
     margin: 0;
+    overflow-x: clip;
     background-color: var(--background);
     color: var(--foreground);
     font-family: var(--font-sans);
@@ -552,5 +553,45 @@
 
   .margin-gauge-fill {
     stroke: Highlight;
+  }
+}
+
+/* Native <dialog> modal / mobile bottom sheet */
+.editorial-dialog::backdrop {
+  background-color: rgba(14, 14, 16, 0.45);
+  backdrop-filter: blur(2px);
+}
+
+.editorial-dialog:not([open]) {
+  display: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .editorial-dialog[open] {
+    opacity: 1;
+    translate: 0 0;
+    transition-property: opacity, translate, display, overlay;
+    transition-duration: 180ms;
+    transition-timing-function: var(--motion-ease);
+    transition-behavior: allow-discrete;
+  }
+
+  .editorial-dialog[open]::backdrop {
+    opacity: 1;
+    transition-property: opacity, display, overlay;
+    transition-duration: 180ms;
+    transition-timing-function: var(--motion-ease);
+    transition-behavior: allow-discrete;
+  }
+
+  @starting-style {
+    .editorial-dialog[open] {
+      opacity: 0;
+      translate: 0 12px;
+    }
+
+    .editorial-dialog[open]::backdrop {
+      opacity: 0;
+    }
   }
 }

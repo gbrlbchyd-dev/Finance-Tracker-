@@ -533,6 +533,7 @@ export function DashboardView({
             categories={categories}
             upcomingBills={summary.upcomingBills}
             allBills={allBills}
+            recentTransactions={recentTransactions}
             loading={loading}
             onRefresh={onRefresh}
           />

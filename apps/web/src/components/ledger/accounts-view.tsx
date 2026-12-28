@@ -229,7 +229,7 @@ export function AccountsView({
               Accounts &amp; wallets
             </h1>
             <p className="mt-1 text-sm text-muted-foreground">
-              Balances are calculated from opening balance plus every ledger entry.
+              Balances are calculated from opening balance plus every transaction.
             </p>
           </div>
           <Button
@@ -454,7 +454,7 @@ export function AccountsView({
                         onClick={() => onInspectAccount(account.id)}
                         disabled={busy}
                       >
-                        View ledger
+                        View transactions
                         <ArrowRight className="h-3.5 w-3.5" strokeWidth={ICON_STROKE_WIDTH} aria-hidden="true" />
                       </Button>
                     )}

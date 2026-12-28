@@ -1,4 +1,5 @@
 import {
+  advanceDueDateByOneMonth,
   formatMinor,
   getCurrencyMinorUnits,
   minorToPlainDecimal,
@@ -7,10 +8,20 @@ import {
   type Category,
   type DashboardUpcomingBill,
   type RecurringBill,
+  type Transaction,
 } from "@finance-tracker/shared";
-import { Check, Pause, Pencil, Play, Plus, Trash2 } from "lucide-react";
+import {
+  AlertTriangle,
+  Check,
+  Pause,
+  Pencil,
+  Play,
+  Plus,
+  Trash2,
+} from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
+import { EditorialDialog } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import {
   ApiClientError,
@@ -53,6 +64,7 @@ export interface RecurringBillsSectionProps {
   categories?: Category[];
   upcomingBills: DashboardUpcomingBill[];
   allBills: RecurringBill[];
+  recentTransactions?: Transaction[];
   loading: boolean;
   onRefresh: () => Promise<void>;
 }
@@ -64,6 +76,7 @@ export function RecurringBillsSection({
   categories = [],
   upcomingBills,
   allBills,
+  recentTransactions = [],
   loading,
   onRefresh,
 }: RecurringBillsSectionProps) {
@@ -74,12 +87,16 @@ export function RecurringBillsSection({
   const [accountId, setAccountId] = useState("");
   const [installments, setInstallments] = useState("");
 
-  // Inline pay confirmation state
+  // Pay confirmation dialog/sheet state
   const [payingBillId, setPayingBillId] = useState<string | null>(null);
   const [payAccountId, setPayAccountId] = useState("");
   const [payCategoryId, setPayCategoryId] = useState("");
   const [payDate, setPayDate] = useState(() => asOfDate || getTodayIso());
   const [recordTx, setRecordTx] = useState(true);
+  const [payDialogError, setPayDialogError] = useState<string | null>(null);
+  const [sessionPaidToday, setSessionPaidToday] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
 
   // Inline edit state
   const [editingBillId, setEditingBillId] = useState<string | null>(null);
@@ -98,9 +115,29 @@ export function RecurringBillsSection({
   const expenseCategories = categories.filter((cat) => cat.kind === "expense");
   const hasForeignAccounts = accounts.length > matchingAccounts.length;
   const inactiveBills = allBills.filter((bill) => bill.status !== "active");
+  const todayIso = asOfDate || getTodayIso();
+  const activePayBill = payingBillId
+    ? upcomingBills.find((b) => b.id === payingBillId) ?? null
+    : null;
+
+  const isBillPaidOnDate = (bill: DashboardUpcomingBill, targetDate: string): boolean => {
+    const key = `${bill.id}:${targetDate}`;
+    if (sessionPaidToday.has(key)) {
+      return true;
+    }
+    const expectedNote = `Bill payment: ${bill.name}`.slice(0, 500);
+    return recentTransactions.some(
+      (tx) =>
+        tx.type === "expense" &&
+        tx.amountMinor === bill.amountMinor &&
+        tx.note === expectedNote &&
+        tx.occurredOn === targetDate,
+    );
+  };
 
   const openPayForm = (bill: DashboardUpcomingBill): void => {
     setError(null);
+    setPayDialogError(null);
     setNotice(null);
     setConfirmDeleteId(null);
     setEditingBillId(null);
@@ -111,7 +148,7 @@ export function RecurringBillsSection({
     const defaultAccount = linkedMatching ?? matchingAccounts[0]?.id ?? "";
     setPayAccountId(defaultAccount);
     setPayCategoryId("");
-    setPayDate(asOfDate || getTodayIso());
+    setPayDate(todayIso);
     setRecordTx(Boolean(defaultAccount));
   };
 
@@ -258,10 +295,11 @@ export function RecurringBillsSection({
 
   const handleConfirmPay = async (bill: DashboardUpcomingBill): Promise<void> => {
     setError(null);
+    setPayDialogError(null);
     setNotice(null);
 
     if (recordTx && !payAccountId) {
-      setError("Choose an account to record this payment, or uncheck recording.");
+      setPayDialogError("Choose an account to record this payment, or uncheck recording.");
       return;
     }
 
@@ -273,6 +311,11 @@ export function RecurringBillsSection({
         paidOn: payDate,
         recordTransaction: recordTx,
       });
+      setSessionPaidToday((prev) => {
+        const next = new Set(prev);
+        next.add(`${bill.id}:${payDate}`);
+        return next;
+      });
       setPayingBillId(null);
       if (result.bill.status === "completed") {
         setNotice(`Final installment paid for "${bill.name}". Marked completed.`);
@@ -283,7 +326,7 @@ export function RecurringBillsSection({
       }
       await onRefresh();
     } catch (err) {
-      setError(
+      setPayDialogError(
         err instanceof ApiClientError
           ? err.message
           : "Could not record bill payment.",
@@ -527,7 +570,6 @@ export function RecurringBillsSection({
         <ul className="divide-y divide-border border-t border-b border-border">
           {upcomingBills.map((bill) => {
             const countdown = formatDueCountdown(bill.daysUntilDue);
-            const isPaying = payingBillId === bill.id;
             const isEditing = editingBillId === bill.id;
             const isConfirmingDelete = confirmDeleteId === bill.id;
 
@@ -573,7 +615,7 @@ export function RecurringBillsSection({
                   </div>
                 </div>
 
-                {!isPaying && !isEditing ? (
+                {!isEditing ? (
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <Button
                       type="button"
@@ -647,7 +689,7 @@ export function RecurringBillsSection({
                       )}
                     </div>
                   </div>
-                ) : isEditing ? (
+                ) : (
                   <div className="space-y-3 border-l-2 border-primary bg-surface p-3">
                     <div className="grid gap-3 sm:grid-cols-2">
                       <div className="space-y-1">
@@ -756,121 +798,249 @@ export function RecurringBillsSection({
                       </Button>
                     </div>
                   </div>
-                ) : (
-                  <div className="space-y-3 border-l-2 border-primary bg-surface p-3">
-                    <div className="grid gap-3 sm:grid-cols-2">
-                      <div className="space-y-1">
-                        <label
-                          htmlFor={`pay-date-${bill.id}`}
-                          className="block text-xs font-medium text-foreground"
-                        >
-                          Date paid
-                        </label>
-                        <Input
-                          id={`pay-date-${bill.id}`}
-                          type="date"
-                          className="tabular-mono"
-                          value={payDate}
-                          onChange={(e) => setPayDate(e.target.value)}
-                        />
-                      </div>
-
-                      <div className="space-y-1">
-                        <label
-                          htmlFor={`pay-account-${bill.id}`}
-                          className="block text-xs font-medium text-foreground"
-                        >
-                          Paid from account ({currency})
-                        </label>
-                        <select
-                          id={`pay-account-${bill.id}`}
-                          value={payAccountId}
-                          disabled={!recordTx || matchingAccounts.length === 0}
-                          onChange={(e) => setPayAccountId(e.target.value)}
-                          className={SELECT_CLASS}
-                        >
-                          {matchingAccounts.length === 0 ? (
-                            <option value="">No {currency} accounts yet</option>
-                          ) : (
-                            matchingAccounts.map((acc) => (
-                              <option key={acc.id} value={acc.id}>
-                                {acc.name} ({formatMinor(acc.currentBalanceMinor, acc.currency)})
-                              </option>
-                            ))
-                          )}
-                        </select>
-                      </div>
-                    </div>
-
-                    {hasForeignAccounts && (
-                      <p className="text-xs text-muted-foreground">
-                        Only {currency} accounts can record this bill payment.
-                      </p>
-                    )}
-
-                    <label className="flex min-h-11 cursor-pointer items-center gap-2.5 text-xs text-foreground">
-                      <input
-                        type="checkbox"
-                        checked={recordTx}
-                        disabled={matchingAccounts.length === 0}
-                        onChange={(e) => setRecordTx(e.target.checked)}
-                        className="h-4 w-4 accent-primary"
-                      />
-                      <span>
-                        Record {formatMinor(bill.amountMinor, currency)} expense in ledger
-                      </span>
-                    </label>
-
-                    {recordTx && expenseCategories.length > 0 && (
-                      <div className="space-y-1">
-                        <label
-                          htmlFor={`pay-category-${bill.id}`}
-                          className="block text-xs font-medium text-foreground"
-                        >
-                          Category (optional — counts toward Budgets)
-                        </label>
-                        <select
-                          id={`pay-category-${bill.id}`}
-                          value={payCategoryId}
-                          onChange={(e) => setPayCategoryId(e.target.value)}
-                          className={SELECT_CLASS}
-                        >
-                          <option value="">Uncategorized</option>
-                          {expenseCategories.map((cat) => (
-                            <option key={cat.id} value={cat.id}>
-                              {cat.name}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                    )}
-
-                    <div className="flex flex-wrap justify-end gap-2">
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        disabled={busy}
-                        onClick={() => setPayingBillId(null)}
-                      >
-                        Cancel
-                      </Button>
-                      <Button
-                        type="button"
-                        size="sm"
-                        disabled={busy}
-                        onClick={() => handleConfirmPay(bill)}
-                      >
-                        {busy ? "Recording…" : "Confirm payment"}
-                      </Button>
-                    </div>
-                  </div>
                 )}
               </li>
             );
           })}
         </ul>
       )}
+
+      {(() => {
+        const bill = activePayBill;
+        if (!bill) {
+          return null;
+        }
+        const isFinalInstallment =
+          bill.remainingInstallments !== null && bill.remainingInstallments <= 1;
+        const newNextDueDate = isFinalInstallment
+          ? "Completed (final installment)"
+          : advanceDueDateByOneMonth(bill.nextDueDate, bill.dueDay);
+        const selectedAccountName = recordTx
+          ? matchingAccounts.find((acc) => acc.id === payAccountId)?.name ??
+            "Select an account"
+          : "Not recorded in Transactions";
+        const alreadyPaidToday = isBillPaidOnDate(bill, todayIso);
+        const alreadyPaidOnSelectedDate =
+          payDate !== todayIso && isBillPaidOnDate(bill, payDate);
+        const isNotYetDue = bill.daysUntilDue > 0;
+        const countdown = formatDueCountdown(bill.daysUntilDue);
+
+        return (
+          <EditorialDialog
+            open
+            onClose={() => {
+              if (!busy) {
+                setPayingBillId(null);
+                setPayDialogError(null);
+              }
+            }}
+            title={`Confirm payment: ${bill.name}`}
+            description="Review the details below before advancing this bill's schedule."
+          >
+            <div className="space-y-4">
+              <dl className="divide-y divide-border rounded-md border border-border bg-background px-4 text-sm">
+                <div className="flex items-baseline justify-between gap-3 py-2.5">
+                  <dt className="text-xs text-muted-foreground">Bill</dt>
+                  <dd className="min-w-0 truncate font-medium text-foreground">
+                    {bill.name}
+                  </dd>
+                </div>
+                <div className="flex items-baseline justify-between gap-3 py-2.5">
+                  <dt className="text-xs text-muted-foreground">Amount</dt>
+                  <dd className="tabular-mono font-semibold text-foreground">
+                    {formatMinor(bill.amountMinor, currency)}
+                  </dd>
+                </div>
+                <div className="flex items-baseline justify-between gap-3 py-2.5">
+                  <dt className="text-xs text-muted-foreground">Account</dt>
+                  <dd className="min-w-0 truncate text-right font-medium text-foreground">
+                    {selectedAccountName}
+                  </dd>
+                </div>
+                <div className="flex items-baseline justify-between gap-3 py-2.5">
+                  <dt className="text-xs text-muted-foreground">
+                    New next due date
+                  </dt>
+                  <dd className="tabular-mono text-right font-medium text-foreground">
+                    {isFinalInstallment ? (
+                      newNextDueDate
+                    ) : (
+                      <>
+                        <span className="text-muted-foreground">
+                          {bill.nextDueDate}
+                        </span>{" "}
+                        → {newNextDueDate}
+                      </>
+                    )}
+                  </dd>
+                </div>
+              </dl>
+
+              {(alreadyPaidToday || alreadyPaidOnSelectedDate || isNotYetDue) && (
+                <div
+                  role="status"
+                  className="space-y-2 rounded-r-md border-l-2 border-warning bg-warning-wash p-3 text-xs leading-relaxed text-foreground"
+                >
+                  {(alreadyPaidToday || alreadyPaidOnSelectedDate) && (
+                    <p className="flex items-start gap-2">
+                      <AlertTriangle
+                        className="mt-0.5 h-4 w-4 shrink-0 text-warning"
+                        aria-hidden="true"
+                      />
+                      <span>
+                        {alreadyPaidToday
+                          ? "You already recorded a payment for this bill today. Pay the next cycle anyway?"
+                          : `You already recorded a payment for this bill on ${payDate}. Pay the next cycle anyway?`}
+                      </span>
+                    </p>
+                  )}
+                  {isNotYetDue && (
+                    <p className="flex items-start gap-2">
+                      <AlertTriangle
+                        className="mt-0.5 h-4 w-4 shrink-0 text-warning"
+                        aria-hidden="true"
+                      />
+                      <span>
+                        This bill isn&apos;t due yet ({countdown.label.toLowerCase()} on{" "}
+                        <span className="tabular-mono">{bill.nextDueDate}</span>
+                        ).{" "}
+                        {isFinalInstallment
+                          ? "Confirming will mark it completed now."
+                          : `Confirming will move the next due date to ${newNextDueDate}.`}
+                      </span>
+                    </p>
+                  )}
+                </div>
+              )}
+
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="space-y-1">
+                  <label
+                    htmlFor={`pay-date-${bill.id}`}
+                    className="block text-xs font-medium text-foreground"
+                  >
+                    Date paid
+                  </label>
+                  <Input
+                    id={`pay-date-${bill.id}`}
+                    type="date"
+                    className="tabular-mono"
+                    value={payDate}
+                    onChange={(e) => setPayDate(e.target.value)}
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <label
+                    htmlFor={`pay-account-${bill.id}`}
+                    className="block text-xs font-medium text-foreground"
+                  >
+                    Paid from account ({currency})
+                  </label>
+                  <select
+                    id={`pay-account-${bill.id}`}
+                    value={payAccountId}
+                    disabled={!recordTx || matchingAccounts.length === 0}
+                    onChange={(e) => setPayAccountId(e.target.value)}
+                    className={SELECT_CLASS}
+                  >
+                    {matchingAccounts.length === 0 ? (
+                      <option value="">No {currency} accounts yet</option>
+                    ) : (
+                      matchingAccounts.map((acc) => (
+                        <option key={acc.id} value={acc.id}>
+                          {acc.name} (
+                          {formatMinor(acc.currentBalanceMinor, acc.currency)})
+                        </option>
+                      ))
+                    )}
+                  </select>
+                </div>
+              </div>
+
+              {hasForeignAccounts && (
+                <p className="text-xs text-muted-foreground">
+                  Only {currency} accounts can record this bill payment.
+                </p>
+              )}
+
+              <label className="flex min-h-11 cursor-pointer items-center gap-2.5 text-xs text-foreground">
+                <input
+                  type="checkbox"
+                  checked={recordTx}
+                  disabled={matchingAccounts.length === 0}
+                  onChange={(e) => setRecordTx(e.target.checked)}
+                  className="h-4 w-4 accent-primary"
+                />
+                <span>
+                  Record {formatMinor(bill.amountMinor, currency)} expense in
+                  Transactions
+                </span>
+              </label>
+
+              {recordTx && expenseCategories.length > 0 && (
+                <div className="space-y-1">
+                  <label
+                    htmlFor={`pay-category-${bill.id}`}
+                    className="block text-xs font-medium text-foreground"
+                  >
+                    Category (optional — counts toward Budgets)
+                  </label>
+                  <select
+                    id={`pay-category-${bill.id}`}
+                    value={payCategoryId}
+                    onChange={(e) => setPayCategoryId(e.target.value)}
+                    className={SELECT_CLASS}
+                  >
+                    <option value="">Uncategorized</option>
+                    {expenseCategories.map((cat) => (
+                      <option key={cat.id} value={cat.id}>
+                        {cat.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              {payDialogError && (
+                <p
+                  role="alert"
+                  className="border-l-2 border-destructive pl-3 text-xs text-destructive"
+                >
+                  {payDialogError}
+                </p>
+              )}
+
+              <div className="flex flex-wrap justify-end gap-2 border-t border-border pt-4">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={busy}
+                  onClick={() => {
+                    setPayingBillId(null);
+                    setPayDialogError(null);
+                  }}
+                >
+                  Cancel
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={busy}
+                  onClick={() => void handleConfirmPay(bill)}
+                >
+                  {busy
+                    ? "Recording…"
+                    : alreadyPaidToday || alreadyPaidOnSelectedDate
+                      ? "Pay next cycle anyway"
+                      : "Confirm payment"}
+                </Button>
+              </div>
+            </div>
+          </EditorialDialog>
+        );
+      })()}
 
       {inactiveBills.length > 0 && (
         <details className="pt-1">

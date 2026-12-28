@@ -4,8 +4,15 @@ import {
   formatMinor,
   type SafeToSpendBill,
 } from "@finance-tracker/shared";
-import { ArrowLeftRight, ArrowRight, Check, Scale, ShieldCheck } from "lucide-react";
-import { useState } from "react";
+import {
+  ArrowDown,
+  ArrowLeftRight,
+  ArrowRight,
+  Check,
+  Scale,
+  ShieldCheck,
+} from "lucide-react";
+import { useState, type MouseEvent } from "react";
 import type { ServerConnectionStatus } from "@/components/auth/auth-screen";
 import { Button } from "@/components/ui/button";
 import { PaydayMarginGauge } from "@/components/ui/data-viz";
@@ -221,7 +228,6 @@ export interface LandingPageProps {
   serverError: string | null;
   onRetryServer: () => void;
   onGetStarted: () => void;
-  onSignIn: () => void;
 }
 
 export function LandingPage({
@@ -229,8 +235,23 @@ export function LandingPage({
   serverError,
   onRetryServer,
   onGetStarted,
-  onSignIn,
 }: LandingPageProps) {
+  const scrollToDemoPreview = (
+    event: React.MouseEvent<HTMLAnchorElement>,
+  ): void => {
+    const target = document.getElementById("demo-preview");
+    if (!target) {
+      return;
+    }
+    event.preventDefault();
+    const reduceMotion = window.matchMedia?.(
+      "(prefers-reduced-motion: reduce)",
+    ).matches;
+    target.scrollIntoView({
+      behavior: reduceMotion ? "auto" : "smooth",
+      block: "start",
+    });
+  };
   const [currency, setCurrency] = useState<SpecimenCurrency>("PHP");
   const [horizonId, setHorizonId] = useState<"3d" | "7d" | "14d">("14d");
   const [selectedMonthIndex, setSelectedMonthIndex] = useState(5);
@@ -304,9 +325,25 @@ export function LandingPage({
               Get started free
               <ArrowRight className="h-4 w-4" strokeWidth={ICON_STROKE_WIDTH} aria-hidden="true" />
             </Button>
-            <Button type="button" variant="outline" onClick={onSignIn}>
-              Sign in
-            </Button>
+            <a
+              href="#demo-preview"
+              onClick={(event) => {
+                const target = document.getElementById("demo-preview");
+                if (!target) return;
+                event.preventDefault();
+                const reduceMotion = window.matchMedia?.(
+                  "(prefers-reduced-motion: reduce)",
+                ).matches;
+                target.scrollIntoView({
+                  behavior: reduceMotion ? "auto" : "smooth",
+                  block: "start",
+                });
+              }}
+              className="motion-crisp inline-flex min-h-11 items-center gap-1.5 rounded-md px-3 text-sm font-medium text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+            >
+              Try the demo
+              <ArrowDown className="h-4 w-4" strokeWidth={ICON_STROKE_WIDTH} aria-hidden="true" />
+            </a>
           </div>
 
           {serverStatus === "warming" && (
@@ -343,8 +380,9 @@ export function LandingPage({
 
         {/* Interactive example powered by real calculateSafeToSpend math */}
         <figure
+          id="demo-preview"
           aria-labelledby="specimen-caption"
-          className="panel-container rounded-lg border border-border bg-surface p-5 sm:p-6"
+          className="panel-container scroll-mt-6 rounded-lg border border-border bg-surface p-4 sm:p-6"
         >
           <figcaption
             id="specimen-caption"
@@ -359,11 +397,11 @@ export function LandingPage({
               </span>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex max-w-full flex-wrap items-center gap-2">
               <div
                 role="group"
                 aria-label="Next payday in"
-                className="inline-flex rounded-md border border-border-control bg-background p-0.5"
+                className="inline-flex max-w-full flex-wrap rounded-md border border-border-control bg-background p-0.5"
               >
                 {PAYDAY_HORIZONS.map((item) => {
                   const active = horizonId === item.id;
@@ -375,8 +413,8 @@ export function LandingPage({
                       onClick={() => setHorizonId(item.id)}
                       className={
                         active
-                          ? "motion-crisp min-h-11 rounded-[5px] bg-primary px-2.5 text-xs font-medium text-primary-foreground"
-                          : "motion-crisp min-h-11 rounded-[5px] px-2.5 text-xs font-medium text-muted-foreground hover:text-foreground"
+                          ? "motion-crisp min-h-11 min-w-11 whitespace-nowrap rounded-[5px] bg-primary px-2.5 text-xs font-medium text-primary-foreground"
+                          : "motion-crisp min-h-11 min-w-11 whitespace-nowrap rounded-[5px] px-2.5 text-xs font-medium text-muted-foreground hover:text-foreground"
                       }
                     >
                       {item.label}
@@ -388,7 +426,7 @@ export function LandingPage({
               <div
                 role="group"
                 aria-label="Example currency"
-                className="inline-flex rounded-md border border-border-control bg-background p-0.5"
+                className="inline-flex max-w-full flex-wrap rounded-md border border-border-control bg-background p-0.5"
               >
                 {SPECIMEN_CURRENCIES.map((code) => {
                   const active = currency === code;
@@ -400,8 +438,8 @@ export function LandingPage({
                       onClick={() => setCurrency(code)}
                       className={
                         active
-                          ? "motion-crisp motion-spring tabular-mono min-h-11 min-w-11 rounded-[5px] bg-primary px-2.5 text-xs font-medium text-primary-foreground motion-safe:active:scale-[0.96]"
-                          : "motion-crisp motion-spring tabular-mono min-h-11 min-w-11 rounded-[5px] px-2.5 text-xs font-medium text-muted-foreground hover:text-foreground motion-safe:active:scale-[0.96]"
+                          ? "motion-crisp motion-spring tabular-mono min-h-11 min-w-11 whitespace-nowrap rounded-[5px] bg-primary px-2.5 text-xs font-medium text-primary-foreground motion-safe:active:scale-[0.96]"
+                          : "motion-crisp motion-spring tabular-mono min-h-11 min-w-11 whitespace-nowrap rounded-[5px] px-2.5 text-xs font-medium text-muted-foreground hover:text-foreground motion-safe:active:scale-[0.96]"
                       }
                     >
                       {code}
@@ -590,7 +628,7 @@ export function LandingPage({
                           type="button"
                           aria-pressed={checked}
                           onClick={() => toggleBill(bill.id)}
-                          className="motion-crisp flex min-h-11 w-full items-center justify-between gap-3 py-2.5 text-left text-sm hover:bg-muted/50"
+                          className="motion-crisp flex min-h-11 w-full items-center justify-between gap-3 px-2 py-2.5 text-left text-sm hover:bg-muted/50"
                         >
                           <span className="flex min-w-0 items-center gap-2.5">
                             <span
@@ -738,14 +776,14 @@ export function LandingPage({
         <Button type="button" className="flex-1" onClick={onGetStarted}>
           Start free
         </Button>
-        <Button
-          type="button"
-          variant="outline"
-          className="flex-1"
-          onClick={onSignIn}
+        <a
+          href="#demo-preview"
+          onClick={scrollToDemoPreview}
+          className="motion-crisp inline-flex min-h-11 flex-1 items-center justify-center gap-1.5 rounded-md border border-border-control bg-surface px-4 py-2 text-sm font-medium whitespace-nowrap text-foreground hover:bg-muted"
         >
-          Sign in
-        </Button>
+          Try the demo
+          <ArrowDown className="h-4 w-4" strokeWidth={ICON_STROKE_WIDTH} aria-hidden="true" />
+        </a>
       </div>
     </div>
   );
