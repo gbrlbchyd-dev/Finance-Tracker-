@@ -43,7 +43,17 @@ describe("single-origin static web serving", () => {
     await mkdir(path.join(tempDir, "assets"), { recursive: true });
     await writeFile(
       path.join(tempDir, "index.html"),
-      "<!doctype html><html><body><div id='root'>Finance Tracker</div></body></html>",
+      "<!doctype html><html><body><div id='root'>Paymargin</div></body></html>",
+      "utf8",
+    );
+    await writeFile(
+      path.join(tempDir, "favicon.svg"),
+      "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'></svg>",
+      "utf8",
+    );
+    await writeFile(
+      path.join(tempDir, "site.webmanifest"),
+      JSON.stringify({ name: "Paymargin", short_name: "Paymargin" }),
       "utf8",
     );
     await writeFile(
@@ -98,7 +108,21 @@ describe("single-origin static web serving", () => {
     expect(csp).toContain("default-src 'self'");
     expect(csp).toContain("connect-src 'self'");
     expect(csp).toContain("upgrade-insecure-requests");
-    expect(await res.text()).toContain("Finance Tracker");
+    expect(await res.text()).toContain("Paymargin");
+  });
+
+  it("serves favicon.svg and site.webmanifest with correct MIME types", async () => {
+    const iconRes = await app.request("/favicon.svg");
+    expect(iconRes.status).toBe(200);
+    expect(iconRes.headers.get("content-type")).toContain("image/svg+xml");
+    expect(iconRes.headers.get("x-content-type-options")).toBe("nosniff");
+
+    const manifestRes = await app.request("/site.webmanifest");
+    expect(manifestRes.status).toBe(200);
+    expect(manifestRes.headers.get("content-type")).toContain(
+      "application/manifest+json",
+    );
+    expect(manifestRes.headers.get("x-content-type-options")).toBe("nosniff");
   });
 
   it("serves hashed Vite assets with immutable caching", async () => {

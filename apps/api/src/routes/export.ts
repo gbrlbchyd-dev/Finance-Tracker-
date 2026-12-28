@@ -1,4 +1,5 @@
 import {
+  BRAND,
   ExportDatasetSchema,
   ExportJsonResponseSchema,
   minorToPlainDecimal,
@@ -119,7 +120,7 @@ export function createExportRoutes(options: {
 
     c.header(
       "Content-Disposition",
-      `attachment; filename="finance-tracker-backup-${dateStamp}.json"`,
+      `attachment; filename="${BRAND.slug}-backup-${dateStamp}.json"`,
     );
     c.header("Cache-Control", "no-store");
     return c.json(payload, 200);
@@ -149,7 +150,7 @@ export function createExportRoutes(options: {
     c.header("Content-Type", "text/csv; charset=utf-8");
     c.header(
       "Content-Disposition",
-      `attachment; filename="finance-tracker-${parsedDataset.data}-${dateStamp}.csv"`,
+      `attachment; filename="${BRAND.slug}-${parsedDataset.data}-${dateStamp}.csv"`,
     );
     c.header("Cache-Control", "no-store");
     return c.body(csv, 200);

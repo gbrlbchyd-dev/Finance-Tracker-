@@ -10,7 +10,7 @@ export const buttonVariants = cva(
         primary:
           "border-transparent bg-primary text-primary-foreground hover:opacity-90",
         outline:
-          "border-border bg-surface text-foreground hover:bg-muted",
+          "border-border-control bg-surface text-foreground hover:bg-muted",
         ghost:
           "border-transparent bg-transparent text-muted-foreground hover:bg-muted hover:text-foreground",
       },

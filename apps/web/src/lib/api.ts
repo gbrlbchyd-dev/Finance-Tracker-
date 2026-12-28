@@ -1,4 +1,5 @@
 import {
+  BRAND,
   AccountResponseSchema,
   AccountsListResponseSchema,
   ApiErrorResponseSchema,
@@ -683,8 +684,8 @@ export async function downloadExportFile(
   const match = /filename="([^"]+)"/.exec(disposition);
   const fallbackName =
     format === "json"
-      ? "finance-tracker-backup.json"
-      : `finance-tracker-${dataset}.csv`;
+      ? `${BRAND.slug}-backup.json`
+      : `${BRAND.slug}-${dataset}.csv`;
   const filename = match?.[1] ?? fallbackName;
 
   const blob = await response.blob();

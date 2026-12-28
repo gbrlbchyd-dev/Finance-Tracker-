@@ -1,4 +1,4 @@
-# Finance Tracker — Safe-to-Spend
+# Paymargin — Safe-to-Spend personal ledger
 
 A multi-device personal finance tracker built around a single primary decision:
 
@@ -14,7 +14,7 @@ All calculations use integer minor units (`BIGINT` / `BigInt`) and ISO 8601 cale
 
 Managed with `pnpm@12.21.0` workspaces on Node.js `22`:
 
-- **`packages/shared`** — Shared TypeScript types, Zod request/response schemas, ISO 4217/8601 helpers, and pure minor-unit financial math (`parseToMinor`, `formatMinor`, `calculateSafeToSpend`, `calculateAccountBalance`, `calculateMonthlyCashflow`, `computeBudgetMetrics`).
+- **`packages/shared`** — Shared `BRAND` contract (**Paymargin**), TypeScript types, Zod request/response schemas, ISO 4217/8601 helpers, and pure minor-unit financial math (`parseToMinor`, `formatMinor`, `calculateSafeToSpend`, `calculateAccountBalance`, `calculateMonthlyCashflow`, `computeBudgetMetrics`).
 - **`apps/api`** — Node.js 22 + Hono + TypeScript + Zod + `argon2` (`argon2id`) + zero-dependency RFC 6238 TOTP 2FA + PostgreSQL (`pg`).
 - **`apps/web`** — React 19 + Vite + TypeScript + Tailwind CSS v4 + shadcn/ui foundation, mobile-first editorial UI with system/light/dark mode.
 - **`supabase/migrations/0001_init.sql`** — Versioned PostgreSQL schema covering `users`, `sessions`, `recovery_codes`, `accounts`, `categories`, `transactions`, `recurring_bills`, and `budgets`.
@@ -24,13 +24,14 @@ Managed with `pnpm@12.21.0` workspaces on Node.js `22`:
 
 ## UI/UX & Human-Centered Design
 
-- **Visual identity:** Editorial warm-paper light mode (`#F6F5F1` canvas, `#FFFFFF` surface, `#E2DFD7` hairlines, `#141413` ink, `#1D4ED8` cobalt accent) and neutral zinc dark mode (`#0E0E10` canvas, `#16161A` surface, `#26262C` hairlines). No heavy card grids or glowing status dots.
+- **Visual identity (Sanzo Wada — Combination No. 199):** Warm-paper light mode (`#F6F5F1` canvas, `#FFFFFF` surface, `#E2DFD7` hairlines, `#8E8575` `3.3:1+` control borders, `#141413` ink) paired with authentic swatches from Sanzo Wada's *A Dictionary of Color Combinations* (1933–34), Combination No. 199: **Deep Lyons Blue** (`#1C4286`, `8.9–9.7:1` AAA), **Light Brownish Olive** (`#806E4B`, `4.5–4.9:1` AA), and **Ochre Red** (`#AB544D`, `4.7–5.1:1` AA), plus a neutral zinc dark mode (`#0E0E10` canvas, `#16161A` surface, `#6B6B76` `3.4:1` control borders, luminous companions `#7CA4F0`, `#D4BE8A`, `#E88B83`).
+- **Original mark & icons:** First-party geometric inline SVG `<BrandMark />` + adaptive light/dark `/favicon.svg` + `/site.webmanifest`, paired with uniform `lucide-react` icons (`strokeWidth={1.75}`) mapped semantically by account and transaction type.
 - **Typography:** `IBM Plex Sans` for UI/headings (`-0.02em` tracking) paired with `IBM Plex Mono` (`font-variant-numeric: tabular-nums`) on every amount, balance, percentage, date, and countdown.
-- **Interaction design:**
-  - *Hick's Law:* Four crisp primary tabs (`Overview`, `Transactions`, `Accounts`, `Security`); secondary bill actions tucked into native `<details>`.
-  - *Fitts's Law:* Minimum `44×44px` touch targets and sticky bottom-reachable mobile actions (`Add transaction`, `Pay bill`).
-  - *Progressive & forgiving flows:* Skippable 3-step onboarding, optional deferred 2FA, inline two-step delete confirmations, honest empty states, and a wake-up message for Render free-tier cold starts.
-  - *Accessibility:* Targets WCAG 2.2 AA contrast (≥ 4.5:1), semantic HTML (including native `<progress>` budget bars), visible `1.5px` focus rings, explicit labels, and reduced-motion-safe `150ms cubic-bezier(0.2, 0, 0, 1)` transitions.
+- **Interaction & motion:**
+  - *Hick's Law:* Four crisp primary tabs (`Overview`, `Transactions`, `Accounts`, `Security`) with progressive CSS Anchor Positioning sliding underline (falling back cleanly to a static border) and secondary bill actions tucked into native `<details>`.
+  - *Fitts's Law:* Minimum `44×44px` touch targets and sticky bottom-reachable mobile actions (`Start free` / `Sign in`, `Add transaction`, `Pay bill`).
+  - *Progressive & forgiving flows:* Interactive `PHP`/`USD`/`JPY` landing specimen sheet, skippable 3-step onboarding, optional deferred 2FA, inline two-step delete confirmations, honest empty states, and a wake-up rail for Render free-tier cold starts.
+  - *Accessibility & motion:* Targets WCAG 2.2 AA text (`≥ 4.5:1`) and non-text control contrast (`≥ 3:1`), Forced Colors Mode (`forced-colors: active`) fallbacks, semantic HTML (including native `<progress>` budget bars), visible `1.5px` focus rings, `color-mix(in oklab, ...)` surface washes, compositor-only `View Transitions` / `@starting-style` / `view()` scroll reveals / `linear()` micro-springs, and full `prefers-reduced-motion` compliance.
 
 ---
 

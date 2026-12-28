@@ -1,4 +1,5 @@
 import {
+  BRAND,
   LoginRequestSchema,
   LoginResponseSchema,
   MeResponseSchema,
@@ -132,7 +133,7 @@ export function createAuthRoutes(
   const router = new Hono<{ Variables: AppVariables }>();
   const now = options.now ?? Date.now;
   const maxAgeSeconds = options.sessionTtlHours * 3600;
-  const issuer = options.issuer ?? "Finance Tracker";
+  const issuer = options.issuer ?? BRAND.totpIssuer;
 
   const registerLimiter = createRateLimiter({
     keyPrefix: "auth:register",

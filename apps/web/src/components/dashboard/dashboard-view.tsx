@@ -6,6 +6,7 @@ import {
 } from "@finance-tracker/shared";
 import { ArrowRight, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { ACCOUNT_TYPE_ICONS, ICON_STROKE_WIDTH } from "@/components/ui/icons";
 import { RecurringBillsSection } from "./recurring-bills-section";
 
 function formatShortMonth(isoMonth: string): string {
@@ -88,7 +89,7 @@ function CashflowChart({
           </span>
           <span className="inline-flex items-center gap-1.5">
             <span
-              className="inline-block h-2.5 w-2.5 rounded-[2px] bg-muted-foreground/65"
+              className="inline-block h-2.5 w-2.5 rounded-[2px] bg-warning"
               aria-hidden="true"
             />
             Expenses
@@ -131,7 +132,7 @@ function CashflowChart({
                       title={`${point.month} income: ${formatMinor(point.incomeMinor, currency)}`}
                     />
                     <div
-                      className="motion-crisp bar-rise w-1/2 rounded-t-[2px] bg-muted-foreground/65"
+                      className="motion-crisp bar-rise w-1/2 rounded-t-[2px] bg-warning"
                       style={{ height: `${expensePct}%`, animationDelay: delayMs }}
                       title={`${point.month} expenses: ${formatMinor(point.expenseMinor, currency)}`}
                     />
@@ -352,25 +353,35 @@ export function DashboardView({
           </div>
         ) : (
           <ul className="divide-y divide-border border-t border-b border-border">
-            {summary.accounts.map((acc) => (
-              <li
-                key={acc.id}
-                className="flex items-center justify-between gap-3 py-3 text-sm"
-              >
-                <div className="min-w-0">
-                  <p className="truncate font-medium text-foreground">
-                    {acc.name}
+            {summary.accounts.map((acc) => {
+              const AccountIcon = ACCOUNT_TYPE_ICONS[acc.type];
+              return (
+                <li
+                  key={acc.id}
+                  className="flex items-center justify-between gap-3 py-3 text-sm"
+                >
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <AccountIcon
+                      className="h-4 w-4 shrink-0 text-muted-foreground"
+                      strokeWidth={ICON_STROKE_WIDTH}
+                      aria-hidden="true"
+                    />
+                    <div className="min-w-0">
+                      <p className="truncate font-medium text-foreground">
+                        {acc.name}
+                      </p>
+                      <p className="text-xs text-muted-foreground">
+                        {acc.currency}
+                        {acc.isLiquid ? "" : " · Excluded from Safe-to-Spend"}
+                      </p>
+                    </div>
+                  </div>
+                  <p className="tabular-mono shrink-0 font-medium text-foreground">
+                    {formatMinor(acc.currentBalanceMinor, acc.currency)}
                   </p>
-                  <p className="text-xs text-muted-foreground">
-                    {acc.currency}
-                    {acc.isLiquid ? "" : " · Excluded from Safe-to-Spend"}
-                  </p>
-                </div>
-                <p className="tabular-mono shrink-0 font-medium text-foreground">
-                  {formatMinor(acc.currentBalanceMinor, acc.currency)}
-                </p>
-              </li>
-            ))}
+                </li>
+              );
+            })}
           </ul>
         )}
       </section>
