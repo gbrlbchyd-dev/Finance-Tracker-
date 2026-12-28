@@ -69,6 +69,7 @@ jobs:
           CONTENT_TYPE="$(grep -i '^content-type:' "$HDR_FILE" | tail -n1 | tr -d '\r' || true)"
           LOCATION="$(grep -i '^location:' "$HDR_FILE" | tail -n1 | tr -d '\r' || true)"
           CACHE_HDR="$(grep -iE '^(cf-cache-status|age|x-cache|x-render-origin-server|rndr-id|server):' "$HDR_FILE" | tr '\r' ' ' | tr '\n' '|' || true)"
+          BODY_BYTES="$(wc -c < "$BODY_FILE" | tr -d ' ')"
           if [ "$HTTP_CODE" != "200" ]; then
             CB_HDR="$(mktemp)"
             CB_CODE="$(curl -sS --max-time 75 -D "$CB_HDR" -o /dev/null -w "%{http_code}" "$TARGET_URL/api/health?canary_cb=$(date +%s)" || echo "000")"
@@ -81,8 +82,9 @@ jobs:
           fi
 
           if ! echo "$CONTENT_TYPE" | grep -qi 'application/json'; then
-            echo "::error::/api/health returned non-JSON Content-Type ($CONTENT_TYPE). Check that the /api/* rewrite rule sits ABOVE /* -> /index.html."
-            head -c 400 "$BODY_FILE"
+            HDR_SNIP="$(tr '\r' ' ' < "$HDR_FILE" | tr '\n' '|' | head -c 500)"
+            BODY_SNIP="$(head -c 200 "$BODY_FILE" | tr '\r\n' ' ')"
+            echo "::error::/api/health HTTP 200 non-JSON | bytes=$BODY_BYTES | hdrs=$HDR_SNIP | body=$BODY_SNIP"
             exit 1
           fi
 
@@ -136,10 +138,12 @@ jobs:
 
           CONTENT_TYPE="$(grep -i '^content-type:' "$HDR_FILE" | tail -n1 | tr -d '\r' || true)"
           LOCATION="$(grep -i '^location:' "$HDR_FILE" | tail -n1 | tr -d '\r' || true)"
+          BODY_BYTES="$(wc -c < "$BODY_FILE" | tr -d ' ')"
           echo "POST /api/auth/login (negative probe) -> HTTP $HTTP_CODE"
           if [ "$HTTP_CODE" != "401" ]; then
+            HDR_SNIP="$(tr '\r' ' ' < "$HDR_FILE" | tr '\n' '|' | head -c 500)"
             BODY_SNIP="$(head -c 200 "$BODY_FILE" | tr '\r\n' ' ')"
-            echo "::error::Expected HTTP 401 from negative login probe, got $HTTP_CODE | $LOCATION | $CONTENT_TYPE | body=$BODY_SNIP"
+            echo "::error::Expected HTTP 401 from negative login probe, got $HTTP_CODE | bytes=$BODY_BYTES | $LOCATION | $CONTENT_TYPE | hdrs=$HDR_SNIP | body=$BODY_SNIP"
             exit 1
           fi
 
