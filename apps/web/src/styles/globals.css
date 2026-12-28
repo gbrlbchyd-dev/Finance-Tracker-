@@ -178,8 +178,29 @@
     outline-offset: 2px;
   }
 
+  button,
+  a,
+  summary {
+    -webkit-tap-highlight-color: transparent;
+  }
+
   input:user-invalid {
     border-color: var(--destructive);
+  }
+}
+
+/* Pointer-only hover utilities prevent sticky hover tints on mobile touch */
+@media (hover: hover) and (pointer: fine) {
+  .menu-hover-surface:hover {
+    background-color: var(--muted);
+  }
+
+  .menu-hover-danger:hover {
+    background-color: var(--destructive-wash);
+  }
+
+  .nav-hover-text:hover {
+    color: var(--foreground);
   }
 }
 
@@ -207,9 +228,33 @@
   }
 }
 
-/* Same-document View Transition stage */
+/* Same-document View Transition stage (isolate persistent shell chrome) */
+.app-header {
+  view-transition-name: app-header;
+}
+
+@media (max-width: 1023px) {
+  .app-bottom-nav {
+    view-transition-name: app-bottom-nav;
+  }
+}
+
 .main-stage {
   view-transition-name: main-stage;
+}
+
+::view-transition-old(root),
+::view-transition-new(root),
+::view-transition-old(app-header),
+::view-transition-new(app-header),
+::view-transition-old(app-bottom-nav),
+::view-transition-new(app-bottom-nav) {
+  animation: none;
+}
+
+::view-transition-group(app-header),
+::view-transition-group(app-bottom-nav) {
+  animation-duration: 0ms;
 }
 
 @media (prefers-reduced-motion: no-preference) {

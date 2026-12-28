@@ -42,7 +42,7 @@ import { ProfilePreferencesPanel } from "@/components/security/profile-preferenc
 import { TrustFooterLinks } from "@/components/security/trust-dialogs";
 import { Button } from "@/components/ui/button";
 import { ICON_STROKE_WIDTH } from "@/components/ui/icons";
-import { MobileAccountMenu } from "@/components/ui/mobile-account-menu";
+import { AccountMenu } from "@/components/ui/account-menu";
 import {
   ThemePreferenceSelector,
   ThemeToggleButton,
@@ -619,15 +619,15 @@ export function App() {
 
         {/* Main workspace column */}
         <div className="flex min-w-0 flex-1 flex-col">
-          <header className="sticky top-0 z-20 border-b border-border bg-background/95 backdrop-blur-sm">
+          <header className="app-header sticky top-0 z-20 border-b border-border bg-background/95 backdrop-blur-sm">
             <div className="mx-auto flex min-h-16 w-full max-w-6xl items-center justify-between gap-2 px-4 py-2 sm:px-6 lg:px-8">
               <div className="flex min-w-0 items-center gap-3">
                 <button
                   type="button"
                   onClick={() => switchTab("overview")}
-                  className="motion-crisp inline-flex min-h-11 min-w-11 shrink-0 items-center rounded-md pr-1 text-foreground hover:opacity-85 lg:hidden"
+                  className="inline-flex min-h-11 min-w-11 shrink-0 touch-manipulation items-center rounded-md pr-1 text-foreground lg:hidden"
                 >
-                  <PaymarginLogo variant="full" className="block h-6 w-[98px] shrink-0 sm:h-7 sm:w-[114px]" />
+                  <PaymarginLogo variant="full" className="block h-6 w-[106px] shrink-0 sm:h-7 sm:w-[123px]" />
                   <span className="sr-only">{BRAND.name} — Overview</span>
                 </button>
                 <div className="hidden items-center gap-2.5 text-xs text-muted-foreground lg:flex">
@@ -640,42 +640,32 @@ export function App() {
                 </div>
               </div>
 
-              <div className="hidden shrink-0 items-center gap-2 lg:flex">
+              <div className="flex shrink-0 items-center gap-2">
                 {activeTab !== "overview" && activeTab !== "transactions" && (
-                  <Button
-                    type="button"
-                    size="sm"
-                    onClick={openAddTransaction}
-                  >
-                    <Plus className="h-4 w-4" strokeWidth={ICON_STROKE_WIDTH} aria-hidden="true" />
-                    <span>Add transaction</span>
-                  </Button>
+                  <div className="hidden lg:block">
+                    <Button
+                      type="button"
+                      size="sm"
+                      onClick={openAddTransaction}
+                    >
+                      <Plus className="h-4 w-4" strokeWidth={ICON_STROKE_WIDTH} aria-hidden="true" />
+                      <span>Add transaction</span>
+                    </Button>
+                  </div>
                 )}
-                <ThemeToggleButton theme={theme} onChange={handleThemeChange} />
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={handleSignOut}
-                  disabled={signingOut}
-                  aria-label="Sign out"
-                >
-                  <LogOut className="h-4 w-4" strokeWidth={ICON_STROKE_WIDTH} aria-hidden="true" />
-                  <span>Sign out</span>
-                </Button>
-              </div>
 
-              <MobileAccountMenu
-                email={user.email}
-                defaultCurrency={user.defaultCurrency}
-                theme={theme}
-                routeKey={activeTab}
-                isSecurityActive={activeTab === "security"}
-                signingOut={signingOut}
-                onThemeChange={handleThemeChange}
-                onOpenSecurity={() => switchTab("security")}
-                onSignOut={handleSignOut}
-              />
+                <AccountMenu
+                  email={user.email}
+                  defaultCurrency={user.defaultCurrency}
+                  theme={theme}
+                  routeKey={activeTab}
+                  isSecurityActive={activeTab === "security"}
+                  signingOut={signingOut}
+                  onThemeChange={handleThemeChange}
+                  onOpenSecurity={() => switchTab("security")}
+                  onSignOut={handleSignOut}
+                />
+              </div>
             </div>
           </header>
 
@@ -850,7 +840,7 @@ export function App() {
         {/* Mobile bottom navigation bar (Fitts's Law: >= 44px touch targets) */}
         <nav
           aria-label="Mobile navigation"
-          className="safe-bottom-bar fixed inset-x-0 bottom-0 z-30 border-t border-border/80 bg-surface/92 backdrop-blur-md lg:hidden"
+          className="app-bottom-nav safe-bottom-bar fixed inset-x-0 bottom-0 z-30 border-t border-border/80 bg-surface/95 backdrop-blur-sm lg:hidden"
         >
           <div className="grid grid-cols-5 items-stretch gap-0.5">
             {NAV_ITEMS.filter(
@@ -863,14 +853,14 @@ export function App() {
                   type="button"
                   aria-current={active ? "page" : undefined}
                   onClick={() => switchTab(id)}
-                  className={`motion-crisp flex min-h-11 min-w-0 flex-col items-center justify-center gap-1 rounded-lg px-0.5 py-1.5 text-[11px] leading-tight tracking-tight ${
+                  className={`flex min-h-11 min-w-0 touch-manipulation flex-col items-center justify-center gap-1 rounded-lg px-0.5 py-1.5 text-[11px] leading-tight tracking-tight ${
                     active
                       ? "font-semibold text-primary-text"
-                      : "font-medium text-muted-foreground hover:text-foreground"
+                      : "nav-hover-text font-medium text-muted-foreground"
                   }`}
                 >
                   <span
-                    className={`motion-crisp inline-flex h-7 w-11 items-center justify-center rounded-full ${
+                    className={`inline-flex h-7 w-11 items-center justify-center rounded-full ${
                       active ? "bg-primary-wash text-primary-text" : "bg-transparent"
                     }`}
                   >
@@ -889,7 +879,7 @@ export function App() {
               type="button"
               aria-label="Add transaction"
               onClick={openAddTransaction}
-              className="motion-crisp flex min-h-11 min-w-0 flex-col items-center justify-center gap-1 rounded-lg px-0.5 py-1.5 text-[11px] leading-tight font-medium tracking-tight text-foreground hover:opacity-90"
+              className="flex min-h-11 min-w-0 touch-manipulation flex-col items-center justify-center gap-1 rounded-lg px-0.5 py-1.5 text-[11px] leading-tight font-medium tracking-tight text-foreground"
             >
               <span className="inline-flex h-7 w-11 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-xs">
                 <Plus
@@ -911,14 +901,14 @@ export function App() {
                   type="button"
                   aria-current={active ? "page" : undefined}
                   onClick={() => switchTab(id)}
-                  className={`motion-crisp flex min-h-11 min-w-0 flex-col items-center justify-center gap-1 rounded-lg px-0.5 py-1.5 text-[11px] leading-tight tracking-tight ${
+                  className={`flex min-h-11 min-w-0 touch-manipulation flex-col items-center justify-center gap-1 rounded-lg px-0.5 py-1.5 text-[11px] leading-tight tracking-tight ${
                     active
                       ? "font-semibold text-primary-text"
-                      : "font-medium text-muted-foreground hover:text-foreground"
+                      : "nav-hover-text font-medium text-muted-foreground"
                   }`}
                 >
                   <span
-                    className={`motion-crisp inline-flex h-7 w-11 items-center justify-center rounded-full ${
+                    className={`inline-flex h-7 w-11 items-center justify-center rounded-full ${
                       active ? "bg-primary-wash text-primary-text" : "bg-transparent"
                     }`}
                   >
@@ -956,9 +946,9 @@ export function App() {
                 openLanding();
               }
             }}
-            className="motion-crisp inline-flex min-h-11 min-w-11 shrink-0 items-center rounded-md pr-2 text-foreground hover:opacity-85"
+            className="inline-flex min-h-11 min-w-11 shrink-0 touch-manipulation items-center rounded-md pr-2 text-foreground"
           >
-            <PaymarginLogo variant="full" className="block h-6 w-[98px] shrink-0 sm:h-7 sm:w-[114px]" />
+            <PaymarginLogo variant="full" className="block h-6 w-[106px] shrink-0 sm:h-7 sm:w-[123px]" />
             <span className="sr-only">{BRAND.name}</span>
           </button>
 

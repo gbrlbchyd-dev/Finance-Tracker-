@@ -1,4 +1,4 @@
-import { LogOut, ShieldCheck } from "lucide-react";
+import { ChevronDown, LogOut, ShieldCheck } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { ICON_STROKE_WIDTH } from "@/components/ui/icons";
 import type { ThemePreference } from "@/lib/theme";
@@ -9,7 +9,7 @@ const THEME_OPTIONS: ReadonlyArray<{ value: ThemePreference; label: string }> = 
   { value: "dark", label: "Dark" },
 ];
 
-export interface MobileAccountMenuProps {
+export interface AccountMenuProps {
   email: string;
   defaultCurrency: string;
   theme: ThemePreference;
@@ -31,12 +31,19 @@ function getAccountInitials(email: string): string {
   return local.slice(0, 2).toUpperCase();
 }
 
+function getAccountShortLabel(email: string): string {
+  const local = email.split("@")[0]?.trim() ?? "";
+  return local || email;
+}
+
 /**
- * Compact mobile header account/settings menu (`lg:hidden`) consolidating
- * Appearance, Security & preferences, and visually separated Sign out behind
- * a single 44x44px trigger to prevent accidental sign-outs.
+ * Unified Account & Settings menu shared across mobile and desktop headers.
+ * Consolidates Account summary, Appearance (`System` / `Light` / `Dark`),
+ * `Security & preferences`, and visually separated `Sign out` behind a single
+ * 44x44px trigger. Intentionally omits mount-fade (`@starting-style`) and
+ * button color transitions so taps and theme flips never blink on mobile.
  */
-export function MobileAccountMenu({
+export function AccountMenu({
   email,
   defaultCurrency,
   theme,
@@ -46,17 +53,26 @@ export function MobileAccountMenu({
   onThemeChange,
   onOpenSecurity,
   onSignOut,
-}: MobileAccountMenuProps) {
+}: AccountMenuProps) {
   const [open, setOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const prevRouteKeyRef = useRef(routeKey);
   const panelId = useId();
   const headingId = useId();
   const initials = getAccountInitials(email);
+  const shortLabel = getAccountShortLabel(email);
 
+  // Only close when route actually changes externally (avoids redundant state
+  // writes during flushSync view transitions when closed synchronously below).
   useEffect(() => {
-    setOpen(false);
-  }, [routeKey]);
+    if (prevRouteKeyRef.current !== routeKey) {
+      prevRouteKeyRef.current = routeKey;
+      if (open) {
+        setOpen(false);
+      }
+    }
+  }, [routeKey, open]);
 
   useEffect(() => {
     if (!open) return;
@@ -85,7 +101,7 @@ export function MobileAccountMenu({
   }, [open]);
 
   return (
-    <div ref={containerRef} className="relative lg:hidden">
+    <div ref={containerRef} className="relative">
       <button
         ref={triggerRef}
         type="button"
@@ -93,20 +109,37 @@ export function MobileAccountMenu({
         aria-controls={panelId}
         aria-label="Account and settings menu"
         onClick={() => setOpen((prev) => !prev)}
-        className={`motion-crisp inline-flex min-h-11 min-w-11 items-center justify-center rounded-full border text-xs font-semibold tracking-tight ${
+        className={`menu-hover-surface inline-flex min-h-11 min-w-11 touch-manipulation items-center justify-center gap-2 rounded-full border text-xs font-semibold tracking-tight lg:px-1.5 lg:pr-3 ${
           open || isSecurityActive
             ? "border-primary bg-primary-wash text-primary-text"
-            : "border-border-control bg-surface text-foreground hover:bg-muted"
+            : "border-border-control bg-surface text-foreground"
         }`}
       >
-        <span aria-hidden="true">{initials}</span>
+        <span
+          aria-hidden="true"
+          className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-xs font-semibold ${
+            open || isSecurityActive ? "bg-primary/15 text-primary-text" : "bg-muted text-foreground"
+          }`}
+        >
+          {initials}
+        </span>
+        <span className="hidden max-w-[14ch] truncate text-xs font-medium text-foreground lg:inline">
+          {shortLabel}
+        </span>
+        <ChevronDown
+          className={`hidden h-3.5 w-3.5 shrink-0 text-muted-foreground lg:inline ${
+            open ? "rotate-180" : ""
+          }`}
+          strokeWidth={ICON_STROKE_WIDTH}
+          aria-hidden="true"
+        />
       </button>
 
       {open && (
         <div
           id={panelId}
           aria-labelledby={headingId}
-          className="reveal-discrete absolute top-[calc(100%+0.5rem)] right-0 z-40 w-[min(20rem,calc(100vw-2rem))] overflow-hidden rounded-xl border border-border bg-surface shadow-[0_14px_34px_-12px_rgba(20,20,19,0.22)]"
+          className="absolute top-[calc(100%+0.5rem)] right-0 z-40 w-[min(20rem,calc(100vw-2rem))] overflow-hidden rounded-xl border border-border bg-surface shadow-[0_14px_34px_-12px_rgba(20,20,19,0.22)]"
         >
           <div className="border-b border-border px-4 py-3">
             <p
@@ -139,8 +172,8 @@ export function MobileAccountMenu({
                     onClick={() => onThemeChange(option.value)}
                     className={
                       active
-                        ? "motion-crisp inline-flex min-h-11 items-center justify-center rounded-[6px] bg-primary px-2 text-xs font-medium text-primary-foreground"
-                        : "motion-crisp inline-flex min-h-11 items-center justify-center rounded-[6px] px-2 text-xs font-medium text-muted-foreground hover:text-foreground"
+                        ? "inline-flex min-h-11 touch-manipulation items-center justify-center rounded-[6px] bg-primary px-2 text-xs font-medium text-primary-foreground"
+                        : "nav-hover-text inline-flex min-h-11 touch-manipulation items-center justify-center rounded-[6px] px-2 text-xs font-medium text-muted-foreground"
                     }
                   >
                     {option.label}
@@ -158,10 +191,10 @@ export function MobileAccountMenu({
                 setOpen(false);
                 onOpenSecurity();
               }}
-              className={`motion-crisp flex min-h-11 w-full items-center gap-3 rounded-lg px-3 text-left text-sm ${
+              className={`flex min-h-11 w-full touch-manipulation items-center gap-3 rounded-lg px-3 text-left text-sm ${
                 isSecurityActive
                   ? "bg-primary-wash font-semibold text-primary-text"
-                  : "font-medium text-foreground hover:bg-muted"
+                  : "menu-hover-surface font-medium text-foreground"
               }`}
             >
               <ShieldCheck
@@ -181,7 +214,7 @@ export function MobileAccountMenu({
                 setOpen(false);
                 onSignOut();
               }}
-              className="motion-crisp flex min-h-11 w-full items-center gap-3 rounded-lg px-3 text-left text-sm font-medium text-destructive hover:bg-destructive-wash disabled:opacity-50"
+              className="menu-hover-danger flex min-h-11 w-full touch-manipulation items-center gap-3 rounded-lg px-3 text-left text-sm font-medium text-destructive disabled:opacity-50"
             >
               <LogOut
                 className="h-[18px] w-[18px] shrink-0"
