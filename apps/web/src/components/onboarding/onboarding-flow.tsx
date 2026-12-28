@@ -573,8 +573,9 @@ export function OnboardingFlow({
         </form>
       )}
 
-      <p className="border-t border-border pt-4 text-xs text-muted-foreground">
-        Encrypted in transit · No bank credentials required
+      <p className="flex flex-wrap gap-x-4 gap-y-1 border-t border-border pt-4 text-xs text-muted-foreground">
+        <span>Encrypted in transit</span>
+        <span>No bank credentials required</span>
       </p>
     </section>
   );

@@ -139,7 +139,7 @@ export function AccountMenu({
         <div
           id={panelId}
           aria-labelledby={headingId}
-          className="absolute top-[calc(100%+0.5rem)] right-0 z-40 w-[min(20rem,calc(100vw-2rem))] overflow-hidden rounded-xl border border-border bg-surface shadow-[0_14px_34px_-12px_rgba(20,20,19,0.22)]"
+          className="absolute top-[calc(100%+0.5rem)] right-0 z-40 w-[min(20rem,calc(100vw-2rem))] overflow-hidden rounded-lg border border-border bg-surface shadow-sm"
         >
           <div className="border-b border-border px-4 py-3">
             <p

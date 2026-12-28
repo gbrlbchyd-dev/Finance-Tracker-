@@ -560,8 +560,10 @@ export function AuthScreen({
         </Button>
       </form>
 
-      <p className="border-t border-border pt-4 text-xs text-muted-foreground">
-        Encrypted in transit · Private sign-in · No bank logins required
+      <p className="flex flex-wrap gap-x-4 gap-y-1 border-t border-border pt-4 text-xs text-muted-foreground">
+        <span>Encrypted in transit</span>
+        <span>Private sign-in</span>
+        <span>No bank logins required</span>
       </p>
     </section>
   );

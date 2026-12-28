@@ -1,17 +1,9 @@
 import {
-  BRAND,
   calculateSafeToSpend,
   formatMinor,
   type SafeToSpendBill,
 } from "@finance-tracker/shared";
-import {
-  ArrowDown,
-  ArrowLeftRight,
-  ArrowRight,
-  Check,
-  Scale,
-  ShieldCheck,
-} from "lucide-react";
+import { ArrowDown, ArrowRight, Check } from "lucide-react";
 import { useState, type MouseEvent } from "react";
 import type { ServerConnectionStatus } from "@/components/auth/auth-screen";
 import { Button } from "@/components/ui/button";
@@ -183,21 +175,18 @@ const SPECIMEN_CURRENCIES: ReadonlyArray<SpecimenCurrency> = ["PHP", "USD", "JPY
 const PRINCIPLES = [
   {
     index: "01",
-    Icon: Scale,
     title: "Exact down to the last cent",
-    body: "Every balance, bill, and transfer is calculated as whole numbers—whether your currency uses decimals like PHP and USD or none like JPY—so your totals never drift from rounding.",
+    body: "Balances, bills, and transfers are stored as whole numbers for currencies with decimals (PHP, USD) and without (JPY). Totals never drift from rounding.",
   },
   {
     index: "02",
-    Icon: ArrowLeftRight,
-    title: "Clean transfers & installment countdowns",
-    body: "Moving money between your own wallets updates both balances without inflating your income or spending. Marking an installment paid automatically counts down what is left.",
+    title: "Clean transfers and installment counts",
+    body: "Moving money between your own wallets updates both balances without inflating income or spending. Paying an installment reduces what is left automatically.",
   },
   {
     index: "03",
-    Icon: ShieldCheck,
-    title: "Private & portable by design",
-    body: "No bank logins required. Sign in with email or your Google account, add an optional authenticator app whenever you are ready, and download full backups in one click.",
+    title: "Private and portable",
+    body: "No bank logins required. Sign in with email or Google, turn on an authenticator app if you want, and download full JSON or CSV backups anytime.",
   },
 ] as const;
 
@@ -208,8 +197,8 @@ const SETUP_STEPS: ReadonlyArray<{
 }> = [
   {
     step: "1",
-    title: "Currency & next payday",
-    detail: "Choose your main currency and when you get paid next.",
+    title: "Currency and next payday",
+    detail: "Choose your base currency and next payday date.",
   },
   {
     step: "2",
@@ -219,7 +208,7 @@ const SETUP_STEPS: ReadonlyArray<{
   {
     step: "3",
     title: "Optional bill",
-    detail: "Set aside one upcoming bill now—or skip and add later.",
+    detail: "Add one upcoming bill now, or skip it for later.",
   },
 ];
 
@@ -301,13 +290,10 @@ export function LandingPage({
     : 0;
 
   return (
-    <div className="space-y-14 pb-24 sm:space-y-16 sm:pb-6">
+    <div className="space-y-14 pb-4 sm:space-y-16 sm:pb-6">
       {/* Tier 1: Editorial hero + interactive calculator */}
       <section aria-labelledby="landing-heading" className="space-y-8 pt-2 sm:pt-4">
         <div className="max-w-2xl space-y-5">
-          <p className="tabular-mono text-xs font-medium tracking-widest uppercase text-muted-foreground">
-            {BRAND.name} · {BRAND.tagline}
-          </p>
           <h1
             id="landing-heading"
             tabIndex={-1}
@@ -316,8 +302,8 @@ export function LandingPage({
             Know what is safe to spend before payday.
           </h1>
           <p className="max-w-[54ch] text-base leading-relaxed text-muted-foreground">
-            Automatically set aside money for bills and installments due before
-            your next payday—across cash, banks, and e-wallets, with no bank logins.
+            Set aside money for bills and installments due before your next
+            payday across cash, banks, and e-wallets, with no bank logins.
           </p>
 
           <div className="flex flex-wrap items-center gap-3 pt-1">
@@ -351,7 +337,7 @@ export function LandingPage({
               aria-live="polite"
               className="reveal-discrete max-w-md space-y-2 pt-2 text-xs text-muted-foreground"
             >
-              <p>Waking up server… this takes a few seconds on first load.</p>
+              <p>Waking up server. First load takes a few seconds.</p>
               <div className="wake-rail" aria-hidden="true" />
             </div>
           )}
@@ -364,7 +350,7 @@ export function LandingPage({
               <p className="font-medium">Connection check paused</p>
               <p className="text-muted-foreground">
                 {serverError ??
-                  "The server did not respond yet. Check your internet connection or try again."}
+                  "The server did not respond yet. Check your connection and try again."}
               </p>
               <Button
                 type="button"
@@ -389,11 +375,12 @@ export function LandingPage({
             className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-4"
           >
             <div className="space-y-0.5">
-              <span className="tabular-mono block text-xs font-medium tracking-wider uppercase text-muted-foreground">
-                Try how it works · {currency}
+              <span className="tabular-mono flex items-baseline gap-x-2 text-xs font-medium tracking-wider text-muted-foreground uppercase">
+                <span>Example</span>
+                <span>{currency}</span>
               </span>
               <span className="tabular-mono block text-xs text-muted-foreground">
-                Next payday: {activeHorizon?.note ?? "Jan 15"} ({paydayIso})
+                Next payday {activeHorizon?.note ?? "Jan 15"} ({paydayIso})
               </span>
             </div>
 
@@ -655,9 +642,9 @@ export function LandingPage({
                               >
                                 {bill.label}
                               </span>
-                              <span className="block text-xs text-muted-foreground">
-                                Due {bill.dueLabel}
-                                {!withinHorizon ? " · after payday" : ` · ${bill.detail}`}
+                              <span className="flex flex-wrap gap-x-2 text-xs text-muted-foreground">
+                                <span>Due {bill.dueLabel}</span>
+                                <span>{!withinHorizon ? "after payday" : bill.detail}</span>
                               </span>
                             </span>
                           </span>
@@ -685,39 +672,29 @@ export function LandingPage({
       <section aria-labelledby="principles-heading" className="space-y-4">
         <h2
           id="principles-heading"
-          className="text-lg font-semibold tracking-tight text-foreground"
+          className="scroll-mt-20 text-lg font-semibold tracking-tight text-foreground"
         >
-          Built like a calm accounting book
+          How the ledger stays accurate
         </h2>
         <ol className="divide-y divide-border border-t border-b border-border">
-          {PRINCIPLES.map((item) => {
-            const Icon = item.Icon;
-            return (
-              <li
-                key={item.index}
-                className="scroll-reveal grid grid-cols-1 gap-2 py-5 sm:grid-cols-[3.5rem_1fr] sm:gap-4"
-              >
-                <span className="inline-flex items-center gap-2 text-muted-foreground sm:flex-col sm:items-start sm:gap-1.5 sm:pt-0.5">
-                  <span className="tabular-mono text-xs font-medium">
-                    {item.index}
-                  </span>
-                  <Icon
-                    className="h-4 w-4 text-primary-text"
-                    strokeWidth={ICON_STROKE_WIDTH}
-                    aria-hidden="true"
-                  />
-                </span>
-                <div className="space-y-1">
-                  <h3 className="text-base font-medium text-foreground">
-                    {item.title}
-                  </h3>
-                  <p className="max-w-[60ch] text-sm leading-relaxed text-muted-foreground">
-                    {item.body}
-                  </p>
-                </div>
-              </li>
-            );
-          })}
+          {PRINCIPLES.map((item) => (
+            <li
+              key={item.index}
+              className="scroll-reveal grid grid-cols-1 gap-1.5 py-5 sm:grid-cols-[3rem_1fr] sm:gap-4"
+            >
+              <span className="tabular-mono text-xs font-medium text-muted-foreground sm:pt-1">
+                {item.index}
+              </span>
+              <div className="space-y-1">
+                <h3 className="text-base font-medium text-foreground">
+                  {item.title}
+                </h3>
+                <p className="max-w-[60ch] text-sm leading-relaxed text-muted-foreground">
+                  {item.body}
+                </p>
+              </div>
+            </li>
+          ))}
         </ol>
       </section>
 
@@ -729,12 +706,12 @@ export function LandingPage({
         <div className="space-y-1">
           <h2
             id="setup-preview-heading"
-            className="text-lg font-semibold tracking-tight text-foreground"
+            className="scroll-mt-20 text-lg font-semibold tracking-tight text-foreground"
           >
-            Ready in three quick steps
+            Set up in three steps
           </h2>
           <p className="text-sm text-muted-foreground">
-            Change anything later. No forced tours or setup walls.
+            Edit or remove anything later. No forced tours.
           </p>
         </div>
 
@@ -754,7 +731,7 @@ export function LandingPage({
 
         <div className="hidden flex-wrap items-center justify-between gap-4 pt-1 sm:flex">
           <p className="text-xs text-muted-foreground">
-            Encrypted in transit · No bank logins required · Download backups anytime
+            No bank logins required. Export JSON or CSV backups anytime.
           </p>
           <Button type="button" onClick={onGetStarted}>
             Create your account
@@ -763,7 +740,7 @@ export function LandingPage({
         </div>
 
         <p className="text-xs text-muted-foreground sm:hidden">
-          Encrypted in transit · No bank logins required · Download backups anytime
+          No bank logins required. Export JSON or CSV backups anytime.
         </p>
       </section>
 
