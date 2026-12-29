@@ -13,7 +13,6 @@ import {
 import {
   ArrowLeftRight,
   LayoutDashboard,
-  LogOut,
   PanelLeftClose,
   PanelLeftOpen,
   PieChart,
@@ -944,7 +943,7 @@ export function App() {
             <span className="sr-only">{BRAND.name}</span>
           </button>
 
-          <div className="flex shrink-0 items-center gap-2">
+          <div className="flex shrink-0 items-center gap-4">
             {isLanding && (
               <Button
                 variant="outline"
@@ -959,14 +958,13 @@ export function App() {
 
             {sessionState.kind === "signed_in" && (
               <Button
-                variant="outline"
+                variant="ghost"
                 size="sm"
                 onClick={handleSignOut}
                 disabled={signingOut}
-                aria-label="Sign out"
+                className="text-muted-foreground hover:text-foreground"
               >
-                <LogOut className="h-4 w-4" strokeWidth={ICON_STROKE_WIDTH} aria-hidden="true" />
-                <span className="hidden sm:inline">Sign out</span>
+                {signingOut ? "Signing out…" : "Sign out"}
               </Button>
             )}
           </div>
