@@ -71,7 +71,7 @@ const SPECIMEN_PRESETS: Record<SpecimenCurrency, SpecimenPreset> = {
         id: "phone",
         label: "Phone installment",
         dueLabel: "Jan 12",
-        detail: "3 of 12 left",
+        detail: "3 payments left",
         amountMinor: 245_000,
         nextDueDate: "2027-01-12",
         status: "active",
@@ -112,7 +112,7 @@ const SPECIMEN_PRESETS: Record<SpecimenCurrency, SpecimenPreset> = {
         id: "phone",
         label: "Phone installment",
         dueLabel: "Jan 12",
-        detail: "3 of 12 left",
+        detail: "3 payments left",
         amountMinor: 12_000,
         nextDueDate: "2027-01-12",
         status: "active",
@@ -153,7 +153,7 @@ const SPECIMEN_PRESETS: Record<SpecimenCurrency, SpecimenPreset> = {
         id: "phone",
         label: "Phone installment",
         dueLabel: "Jan 12",
-        detail: "3 of 12 left",
+        detail: "3 payments left",
         amountMinor: 9_800,
         nextDueDate: "2027-01-12",
         status: "active",
@@ -175,8 +175,8 @@ const SPECIMEN_CURRENCIES: ReadonlyArray<SpecimenCurrency> = ["PHP", "USD", "JPY
 const PRINCIPLES = [
   {
     index: "01",
-    title: "Exact down to the last cent",
-    body: "Balances, bills, and transfers are stored as whole numbers for currencies with decimals (PHP, USD) and without (JPY). Totals never drift from rounding.",
+    title: "Exact down to the cent",
+    body: "Balances, bills, and transfers never drift from rounding, whether you track PHP, USD, or JPY.",
   },
   {
     index: "02",
@@ -186,7 +186,7 @@ const PRINCIPLES = [
   {
     index: "03",
     title: "Private and portable",
-    body: "No bank logins required. Sign in with email or Google, turn on an authenticator app if you want, and download full JSON or CSV backups anytime.",
+    body: "Sign in with email or Google, enable optional authenticator-app 2FA, and download full JSON or CSV backups anytime. No ads or tracking scripts.",
   },
 ] as const;
 
@@ -293,75 +293,87 @@ export function LandingPage({
     <div className="space-y-14 pb-4 sm:space-y-16 sm:pb-6">
       {/* Tier 1: Editorial hero + interactive calculator */}
       <section aria-labelledby="landing-heading" className="space-y-8 pt-2 sm:pt-4">
-        <div className="max-w-2xl space-y-5">
-          <h1
-            id="landing-heading"
-            tabIndex={-1}
-            className="text-[clamp(1.875rem,1.25rem+2.5vw,3rem)] leading-[1.08] font-semibold tracking-[-0.03em] text-foreground focus:outline-none"
-          >
-            Know what is safe to spend before payday.
-          </h1>
-          <p className="max-w-[54ch] text-base leading-relaxed text-muted-foreground">
-            Set aside money for bills and installments due before your next
-            payday across cash, banks, and e-wallets, with no bank logins.
-          </p>
-
-          <div className="flex flex-wrap items-center gap-3 pt-1">
-            <Button type="button" onClick={onGetStarted}>
-              Get started free
-              <ArrowRight className="h-4 w-4" strokeWidth={ICON_STROKE_WIDTH} aria-hidden="true" />
-            </Button>
-            <a
-              href="#demo-preview"
-              onClick={(event) => {
-                const target = document.getElementById("demo-preview");
-                if (!target) return;
-                event.preventDefault();
-                const reduceMotion = window.matchMedia?.(
-                  "(prefers-reduced-motion: reduce)",
-                ).matches;
-                target.scrollIntoView({
-                  behavior: reduceMotion ? "auto" : "smooth",
-                  block: "start",
-                });
-              }}
-              className="motion-crisp inline-flex min-h-11 items-center gap-1.5 rounded-md px-3 text-sm font-medium text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+        <div className="grid grid-cols-1 gap-8 lg:grid-cols-12 lg:items-end lg:gap-10">
+          <div className="max-w-2xl space-y-5 lg:col-span-8">
+            <h1
+              id="landing-heading"
+              tabIndex={-1}
+              className="text-[clamp(1.875rem,1.25rem+2.5vw,3rem)] leading-[1.08] font-semibold tracking-[-0.03em] text-foreground focus:outline-none"
             >
-              Try the demo
-              <ArrowDown className="h-4 w-4" strokeWidth={ICON_STROKE_WIDTH} aria-hidden="true" />
-            </a>
+              Know what is safe to spend before payday.
+            </h1>
+            <p className="max-w-[54ch] text-base leading-relaxed text-muted-foreground">
+              Set aside money for bills and installments due before your next
+              payday across cash, banks, and e-wallets, with no bank logins.
+            </p>
+
+            <div className="flex flex-wrap items-center gap-3 pt-1">
+              <Button type="button" onClick={onGetStarted}>
+                Get started free
+                <ArrowRight className="h-4 w-4" strokeWidth={ICON_STROKE_WIDTH} aria-hidden="true" />
+              </Button>
+              <a
+                href="#demo-preview"
+                onClick={scrollToDemoPreview}
+                className="motion-crisp inline-flex min-h-11 items-center gap-1.5 rounded-md px-3 text-sm font-medium text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+              >
+                Try the demo
+                <ArrowDown className="h-4 w-4" strokeWidth={ICON_STROKE_WIDTH} aria-hidden="true" />
+              </a>
+            </div>
+
+            {serverStatus === "warming" && (
+              <div
+                aria-live="polite"
+                className="reveal-discrete max-w-md space-y-2 pt-2 text-xs text-muted-foreground"
+              >
+                <p>Waking up server. First load takes a few seconds.</p>
+                <div className="wake-rail" aria-hidden="true" />
+              </div>
+            )}
+
+            {serverStatus === "error" && (
+              <div
+                role="status"
+                className="reveal-discrete max-w-md space-y-2 border-l-2 border-warning bg-warning-wash py-2.5 pr-3 pl-3 text-xs text-foreground"
+              >
+                <p className="font-medium">Connection check paused</p>
+                <p className="text-muted-foreground">
+                  {serverError ??
+                    "The server did not respond yet. Check your connection and try again."}
+                </p>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={onRetryServer}
+                >
+                  Try again
+                </Button>
+              </div>
+            )}
           </div>
 
-          {serverStatus === "warming" && (
-            <div
-              aria-live="polite"
-              className="reveal-discrete max-w-md space-y-2 pt-2 text-xs text-muted-foreground"
-            >
-              <p>Waking up server. First load takes a few seconds.</p>
-              <div className="wake-rail" aria-hidden="true" />
+          <dl className="grid grid-cols-3 gap-4 border-t border-border pt-4 text-xs lg:col-span-4 lg:grid-cols-1 lg:gap-3 lg:border-t-0 lg:border-l lg:pt-0 lg:pl-6">
+            <div>
+              <dt className="text-muted-foreground">Currencies</dt>
+              <dd className="tabular-mono mt-0.5 font-medium text-foreground">
+                PHP, USD, JPY
+              </dd>
             </div>
-          )}
-
-          {serverStatus === "error" && (
-            <div
-              role="status"
-              className="reveal-discrete max-w-md space-y-2 border-l-2 border-warning bg-warning-wash py-2.5 pr-3 pl-3 text-xs text-foreground"
-            >
-              <p className="font-medium">Connection check paused</p>
-              <p className="text-muted-foreground">
-                {serverError ??
-                  "The server did not respond yet. Check your connection and try again."}
-              </p>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={onRetryServer}
-              >
-                Try again
-              </Button>
+            <div>
+              <dt className="text-muted-foreground">Backups</dt>
+              <dd className="mt-0.5 font-medium text-foreground">
+                JSON &amp; CSV export
+              </dd>
             </div>
-          )}
+            <div>
+              <dt className="text-muted-foreground">Account protection</dt>
+              <dd className="mt-0.5 font-medium text-foreground">
+                Optional TOTP 2FA
+              </dd>
+            </div>
+          </dl>
         </div>
 
         {/* Interactive example powered by real calculateSafeToSpend math */}
@@ -459,6 +471,9 @@ export function LandingPage({
                     <dd className="tabular-mono mt-0.5 font-medium text-foreground">
                       {formatMinor(result.liquidBalanceMinor, currency)}
                     </dd>
+                    <dd className="mt-0.5 text-[11px] text-muted-foreground">
+                      Includes opening balance
+                    </dd>
                   </div>
                   <div>
                     <dt className="text-xs text-muted-foreground">
@@ -499,7 +514,7 @@ export function LandingPage({
                   <div
                     role="group"
                     aria-label="Inspect monthly income and spending example"
-                    className="grid min-w-[280px] grid-cols-6 gap-2 border-b border-border pt-1 pb-2"
+                    className="grid min-w-[280px] grid-cols-6 gap-2.5 border-b border-border pt-1.5 pb-2.5 sm:gap-3"
                   >
                     {preset.cashflow.map((point, index) => {
                       const isSelected = index === selectedMonthIndex;
@@ -518,13 +533,13 @@ export function LandingPage({
                           aria-pressed={isSelected}
                           onClick={() => setSelectedMonthIndex(index)}
                           onMouseEnter={() => setSelectedMonthIndex(index)}
-                          className={`motion-crisp flex min-h-11 flex-col items-center justify-end gap-1.5 rounded-md px-1 pt-2 pb-1 ${
-                            isSelected ? "bg-muted/70" : "hover:bg-muted/40"
+                          className={`motion-crisp flex min-h-11 flex-col items-center justify-end gap-1.5 rounded-md px-1.5 pt-2.5 pb-1.5 ${
+                            isSelected ? "bg-muted/75 ring-1 ring-border/80" : "hover:bg-muted/40"
                           }`}
                         >
                           <span
                             aria-hidden="true"
-                            className="flex h-24 w-full max-w-10 items-end justify-center gap-1"
+                            className="flex h-24 w-full max-w-9 items-end justify-center gap-1 sm:max-w-10"
                           >
                             <span
                               className={`motion-crisp w-1/2 rounded-t-[2px] ${
@@ -597,13 +612,13 @@ export function LandingPage({
               <PaydayMarginGauge
                 marginPct={safeMarginPct}
                 isNegative={result.safeToSpendMinor < 0}
-                subtitle="left to spend freely"
-                ariaLabel={`${Math.max(0, safeMarginPct)} percent left to spend freely`}
+                subtitle="left before payday"
+                ariaLabel={`${Math.max(0, safeMarginPct)} percent left before payday`}
               />
 
               <div className="border-t border-border pt-3">
                 <p className="pb-2 text-xs text-muted-foreground">
-                  Turn bills on or off to see what is due before {activeHorizon?.note ?? "Jan 15"}:
+                  Adjust the horizon, currency, or bills below to preview payday ({activeHorizon?.note ?? "Jan 15"}).
                 </p>
                 <ul className="divide-y divide-border border-t border-b border-border">
                   {preset.bills.map((bill) => {
@@ -729,19 +744,20 @@ export function LandingPage({
           ))}
         </ol>
 
-        <div className="hidden flex-wrap items-center justify-between gap-4 pt-1 sm:flex">
-          <p className="text-xs text-muted-foreground">
-            No bank logins required. Export JSON or CSV backups anytime.
-          </p>
+        <div className="flex flex-col items-start gap-3 border-t border-border pt-6 sm:pt-8">
+          <div className="space-y-1">
+            <h3 className="text-base font-semibold tracking-tight text-foreground">
+              Start your payday ledger
+            </h3>
+            <p className="max-w-[52ch] text-sm text-muted-foreground">
+              Free to start. Optional TOTP 2FA, full JSON and CSV exports anytime, and no ads or tracking scripts.
+            </p>
+          </div>
           <Button type="button" onClick={onGetStarted}>
             Create your account
             <ArrowRight className="h-4 w-4" strokeWidth={ICON_STROKE_WIDTH} aria-hidden="true" />
           </Button>
         </div>
-
-        <p className="text-xs text-muted-foreground sm:hidden">
-          No bank logins required. Export JSON or CSV backups anytime.
-        </p>
       </section>
 
       {/* Mobile sticky bottom action bar (Fitts's Law: >= 44px touch targets) */}
