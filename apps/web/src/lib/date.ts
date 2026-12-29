@@ -27,3 +27,37 @@ export function getLocalSuggestedDateIso(
   );
   return getLocalDateIso(target);
 }
+
+export function formatMonthLabel(monthIso: string): string {
+  const parts = monthIso.split("-");
+  const year = Number(parts[0]);
+  const month = Number(parts[1]);
+  if (!Number.isInteger(year) || !Number.isInteger(month) || month < 1 || month > 12) {
+    return monthIso;
+  }
+  return new Date(year, month - 1, 1).toLocaleDateString("en-US", {
+    month: "long",
+    year: "numeric",
+  });
+}
+
+export function getMonthSelectOptions(
+  selectedMonth: string,
+  now: Date = new Date(),
+): Array<{ value: string; label: string; keywords: string }> {
+  const values = new Set<string>();
+  for (let offset = 6; offset >= -18; offset -= 1) {
+    const d = new Date(now.getFullYear(), now.getMonth() + offset, 1);
+    values.add(getLocalMonthIso(d));
+  }
+  if (/^\d{4}-\d{2}$/.test(selectedMonth)) {
+    values.add(selectedMonth);
+  }
+  return Array.from(values)
+    .sort((a, b) => b.localeCompare(a))
+    .map((value) => ({
+      value,
+      label: formatMonthLabel(value),
+      keywords: value,
+    }));
+}

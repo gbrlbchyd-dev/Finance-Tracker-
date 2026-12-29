@@ -17,6 +17,7 @@ import {
   TRANSACTION_TYPE_ICONS,
 } from "@/components/ui/icons";
 import { Input } from "@/components/ui/input";
+import { Select, type SelectOption } from "@/components/ui/select";
 import {
   ApiClientError,
   createTransaction,
@@ -24,7 +25,7 @@ import {
   deleteTransaction,
   updateTransaction,
 } from "@/lib/api";
-import { getLocalDateIso } from "@/lib/date";
+import { getLocalDateIso, getMonthSelectOptions } from "@/lib/date";
 
 type EntryMode = NonTransferTransactionType | "transfer";
 type TypeFilter = "all" | "expense" | "income" | "transfer" | "adjustment";
@@ -36,6 +37,15 @@ const TYPE_FILTER_OPTIONS: ReadonlyArray<{ value: TypeFilter; label: string }> =
   { value: "transfer", label: "Transfers" },
   { value: "adjustment", label: "Adjustments" },
 ];
+
+const ACCOUNT_TYPE_LABELS: Record<Account["type"], string> = {
+  e_wallet: "E-wallet",
+  bank: "Bank",
+  cash: "Cash",
+  savings: "Savings",
+  credit: "Credit card",
+  other: "Other",
+};
 
 const SELECT_CLASS =
   "motion-crisp min-h-11 w-full rounded-md border border-border-control bg-surface px-3 py-2 text-base text-foreground";
@@ -140,6 +150,25 @@ export function TransactionsView({
     (filterAccountId
       ? accounts.find((a) => a.id === filterAccountId)?.currency
       : undefined) ?? defaultCurrency;
+  const hasActiveFilters = isFiltered || Boolean(filterAccountId);
+  const monthOptions: ReadonlyArray<SelectOption> = getMonthSelectOptions(month);
+  const accountFilterOptions: ReadonlyArray<SelectOption> = [
+    { value: "", label: "All accounts" },
+    ...accounts.map((acc) => ({
+      value: acc.id,
+      label: acc.name,
+      meta: [ACCOUNT_TYPE_LABELS[acc.type], acc.currency],
+      note: acc.isLiquid ? undefined : "Excluded",
+    })),
+  ];
+  const otherTxCurrencies = Array.from(
+    new Set(
+      transactions
+        .map((tx) => tx.accountCurrency)
+        .filter((code) => code !== summaryCurrency),
+    ),
+  );
+  const hasMixedCurrencies = !filterAccountId && otherTxCurrencies.length > 0;
   const displayedSummary: CashflowSummary = isFiltered
     ? filteredTransactions.reduce<CashflowSummary>(
         (acc, tx) => {
@@ -391,34 +420,30 @@ export function TransactionsView({
       <div className="space-y-4 rounded-lg border border-border bg-surface p-4 sm:p-5">
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
           <div className="space-y-1">
-            <label htmlFor="tx-filter-month" className="block text-xs text-muted-foreground">
+            <span id="tx-filter-month-label" className="block text-xs text-muted-foreground">
               Month
-            </label>
-            <Input
+            </span>
+            <Select
               id="tx-filter-month"
-              type="month"
+              labelId="tx-filter-month-label"
+              sheetTitle="Select month"
               value={month}
-              onChange={(e) => onMonthChange(e.target.value)}
-              className="tabular-mono"
+              options={monthOptions}
+              onChange={onMonthChange}
             />
           </div>
           <div className="space-y-1">
-            <label htmlFor="tx-filter-account" className="block text-xs text-muted-foreground">
+            <span id="tx-filter-account-label" className="block text-xs text-muted-foreground">
               Account
-            </label>
-            <select
+            </span>
+            <Select
               id="tx-filter-account"
+              labelId="tx-filter-account-label"
+              sheetTitle="Filter by account"
               value={filterAccountId}
-              onChange={(e) => onFilterAccountChange(e.target.value)}
-              className={SELECT_CLASS}
-            >
-              <option value="">All accounts</option>
-              {accounts.map((acc) => (
-                <option key={acc.id} value={acc.id}>
-                  {acc.name} ({acc.currency})
-                </option>
-              ))}
-            </select>
+              options={accountFilterOptions}
+              onChange={onFilterAccountChange}
+            />
           </div>
           <div className="space-y-1">
             <label htmlFor="tx-search" className="block text-xs text-muted-foreground">
@@ -456,7 +481,7 @@ export function TransactionsView({
           <div
             role="group"
             aria-label="Filter transactions by type"
-            className="flex flex-wrap gap-1.5"
+            className="flex flex-wrap gap-2"
           >
             {TYPE_FILTER_OPTIONS.map((option) => {
               const active = typeFilter === option.value;
@@ -468,8 +493,8 @@ export function TransactionsView({
                   onClick={() => setTypeFilter(option.value)}
                   className={
                     active
-                      ? "motion-crisp min-h-11 rounded-md border border-primary bg-primary px-3 text-xs font-medium text-primary-foreground"
-                      : "motion-crisp min-h-11 rounded-md border border-border-control bg-background px-3 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground"
+                      ? "motion-crisp min-h-11 touch-manipulation rounded-md border border-primary bg-primary px-3 text-xs font-medium text-primary-foreground"
+                      : "motion-crisp min-h-11 touch-manipulation rounded-md border border-border-control bg-background px-3 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground"
                   }
                 >
                   {option.label}
@@ -478,71 +503,62 @@ export function TransactionsView({
             })}
           </div>
 
-          {(isFiltered || filterAccountId) && (
-            <div className="flex flex-wrap items-center gap-2">
-              {filterAccountId && (
-                <button
-                  type="button"
-                  onClick={() => onFilterAccountChange("")}
-                  className="motion-crisp inline-flex min-h-11 items-center gap-1.5 rounded-md border border-primary bg-primary-wash px-3 text-xs font-medium text-primary-text hover:bg-muted"
-                >
-                  <span>
-                    Showing:{" "}
-                    {accounts.find((a) => a.id === filterAccountId)?.name ??
-                      "Account"}
-                  </span>
-                  <X className="h-3.5 w-3.5" strokeWidth={ICON_STROKE_WIDTH} aria-hidden="true" />
-                  <span>Show all</span>
-                </button>
-              )}
-              {isFiltered && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setTypeFilter("all");
-                    setSearchQuery("");
-                  }}
-                  className="motion-crisp min-h-11 px-2 text-xs font-medium text-primary-text underline-offset-4 hover:underline"
-                >
-                  Reset filters ({filteredTransactions.length} of {transactions.length})
-                </button>
-              )}
-            </div>
+          {hasActiveFilters && (
+            <button
+              type="button"
+              onClick={() => {
+                setTypeFilter("all");
+                setSearchQuery("");
+                onFilterAccountChange("");
+              }}
+              className="min-h-11 shrink-0 touch-manipulation px-2 text-xs font-medium text-primary-text underline-offset-4 hover:underline"
+            >
+              Clear filters
+            </button>
           )}
         </div>
 
-        <dl className="grid grid-cols-1 gap-3 border-t border-border pt-3 sm:grid-cols-3 sm:gap-4">
-          <div>
-            <dt className="text-xs text-muted-foreground">
-              {isFiltered ? "Filtered income" : "Income"}
-            </dt>
-            <dd className="tabular-mono mt-0.5 text-sm font-semibold text-primary-text sm:text-base">
-              {formatMinor(displayedSummary.incomeMinor, summaryCurrency)}
-            </dd>
-          </div>
-          <div>
-            <dt className="text-xs text-muted-foreground">
-              {isFiltered ? "Filtered expenses" : "Expenses"}
-            </dt>
-            <dd className="tabular-mono mt-0.5 text-sm font-semibold text-foreground sm:text-base">
-              {formatMinor(displayedSummary.expenseMinor, summaryCurrency)}
-            </dd>
-          </div>
-          <div>
-            <dt className="text-xs text-muted-foreground">
-              {isFiltered ? "Filtered net" : "Net"}
-            </dt>
-            <dd
-              className={`tabular-mono mt-0.5 text-sm font-semibold sm:text-base ${
-                displayedSummary.netCashflowMinor < 0
-                  ? "text-destructive"
-                  : "text-foreground"
-              }`}
-            >
-              {formatMinor(displayedSummary.netCashflowMinor, summaryCurrency)}
-            </dd>
-          </div>
-        </dl>
+        <div className="space-y-2 border-t border-border pt-3">
+          <dl className="grid grid-cols-1 gap-3 sm:grid-cols-3 sm:gap-4">
+            <div>
+              <dt className="text-xs text-muted-foreground">
+                {isFiltered ? "Filtered income" : "Income"}
+              </dt>
+              <dd className="tabular-mono mt-0.5 text-sm font-semibold text-primary-text sm:text-base">
+                {formatMinor(displayedSummary.incomeMinor, summaryCurrency)}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-xs text-muted-foreground">
+                {isFiltered ? "Filtered expenses" : "Expenses"}
+              </dt>
+              <dd className="tabular-mono mt-0.5 text-sm font-semibold text-foreground sm:text-base">
+                {formatMinor(displayedSummary.expenseMinor, summaryCurrency)}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-xs text-muted-foreground">
+                {isFiltered ? "Filtered net" : "Net"}
+              </dt>
+              <dd
+                className={`tabular-mono mt-0.5 text-sm font-semibold sm:text-base ${
+                  displayedSummary.netCashflowMinor < 0
+                    ? "text-destructive"
+                    : "text-foreground"
+                }`}
+              >
+                {formatMinor(displayedSummary.netCashflowMinor, summaryCurrency)}
+              </dd>
+            </div>
+          </dl>
+          <p className="text-xs text-muted-foreground">
+            {hasMixedCurrencies
+              ? `Totals reflect ${summaryCurrency} entries only. Select an account to view ${otherTxCurrencies.join(", ")}.`
+              : filterAccountId
+                ? `Totals in ${summaryCurrency}`
+                : `All accounts totaled in ${summaryCurrency}`}
+          </p>
+        </div>
       </div>
 
       {error && (
