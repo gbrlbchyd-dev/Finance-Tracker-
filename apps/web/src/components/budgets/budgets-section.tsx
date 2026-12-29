@@ -17,6 +17,7 @@ import {
 } from "@/components/ui/data-viz";
 import { ICON_STROKE_WIDTH } from "@/components/ui/icons";
 import { Input } from "@/components/ui/input";
+import { Select } from "@/components/ui/select";
 import {
   ApiClientError,
   createBudget,
@@ -24,6 +25,7 @@ import {
   deleteBudget,
   updateBudget,
 } from "@/lib/api";
+import { getMonthSelectOptions } from "@/lib/date";
 
 const STARTER_CATEGORIES: ReadonlyArray<{
   name: string;
@@ -293,19 +295,20 @@ export function BudgetsSection({
 
         <div className="flex flex-wrap items-end gap-2">
           {onMonthChange && (
-            <div className="space-y-1">
-              <label
-                htmlFor="budget-filter-month"
+            <div className="min-w-[11rem] space-y-1">
+              <span
+                id="budget-filter-month-label"
                 className="block text-xs text-muted-foreground"
               >
                 Month
-              </label>
-              <Input
+              </span>
+              <Select
                 id="budget-filter-month"
-                type="month"
+                labelId="budget-filter-month-label"
+                sheetTitle="Select month"
                 value={month}
-                onChange={(e) => onMonthChange(e.target.value)}
-                className="tabular-mono"
+                options={getMonthSelectOptions(month)}
+                onChange={onMonthChange}
               />
             </div>
           )}
