@@ -28,6 +28,18 @@ const SELECT_CLASS =
 
 const getSuggestedDate = getLocalSuggestedDateIso;
 
+function formatReadableDate(iso: string): string | null {
+  if (!isValidIsoCalendarDate(iso)) return null;
+  const [y, m, d] = iso.split("-").map(Number);
+  if (!y || !m || !d) return null;
+  const date = new Date(y, m - 1, d);
+  return date.toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  });
+}
+
 export interface OnboardingFlowProps {
   initialCurrency: string;
   onCompleted: (result: OnboardingCompleteResponse) => void;
@@ -50,13 +62,15 @@ export function OnboardingFlow({
   // Step 2: First wallet / account
   const [accountName, setAccountName] = useState("");
   const [accountType, setAccountType] = useState<AccountType>("e_wallet");
-  const [openingBalance, setOpeningBalance] = useState("0");
+  const [openingBalance, setOpeningBalance] = useState("");
   const [isLiquid, setIsLiquid] = useState(true);
+  const [liquidManuallySet, setLiquidManuallySet] = useState(false);
 
   // Step 3: Optional recurring bill / installment
   const [billName, setBillName] = useState("");
   const [billAmount, setBillAmount] = useState("");
   const [billDueDate, setBillDueDate] = useState(() => getSuggestedDate(7));
+  const [isFixedInstallment, setIsFixedInstallment] = useState(false);
   const [remainingInstallments, setRemainingInstallments] = useState("");
 
   const [stepError, setStepError] = useState<string | null>(null);
@@ -68,9 +82,57 @@ export function OnboardingFlow({
   const balancePlaceholder =
     minorUnits === 0 ? "0" : minorUnits === 3 ? "0.000" : "0.00";
 
+  const parsedOpeningPreview =
+    openingBalance.trim().length > 0
+      ? parseDecimalToMinor(openingBalance, defaultCurrency)
+      : 0;
+  const isNegativeBalance =
+    parsedOpeningPreview !== null && parsedOpeningPreview < 0;
+
+  const trimmedBillName = billName.trim();
+  const trimmedBillAmount = billAmount.trim();
+  const parsedBillMinor =
+    trimmedBillAmount.length > 0
+      ? parseDecimalToMinor(trimmedBillAmount, defaultCurrency)
+      : null;
+  const hasValidBill =
+    trimmedBillName.length > 0 &&
+    parsedBillMinor !== null &&
+    parsedBillMinor > 0;
+
+  const readablePayday = formatReadableDate(payCycleNextDate);
+  const readableBillDue = formatReadableDate(billDueDate);
+  const billDueBeforePayday =
+    isValidIsoCalendarDate(billDueDate) &&
+    isValidIsoCalendarDate(payCycleNextDate) &&
+    billDueDate < payCycleNextDate;
+  const billDueSameDay =
+    isValidIsoCalendarDate(billDueDate) &&
+    isValidIsoCalendarDate(payCycleNextDate) &&
+    billDueDate === payCycleNextDate;
+
   const handleAccountTypeChange = (next: AccountType): void => {
     setAccountType(next);
-    setIsLiquid(next !== "credit");
+    if (!liquidManuallySet) {
+      setIsLiquid(next !== "credit" && !isNegativeBalance);
+    } else if (next === "credit") {
+      setIsLiquid(false);
+    }
+  };
+
+  const handleOpeningBalanceChange = (nextValue: string): void => {
+    setOpeningBalance(nextValue);
+    if (!liquidManuallySet) {
+      const nextMinor =
+        nextValue.trim().length > 0
+          ? parseDecimalToMinor(nextValue, defaultCurrency)
+          : 0;
+      if (nextMinor !== null && nextMinor < 0) {
+        setIsLiquid(false);
+      } else if (accountType !== "credit") {
+        setIsLiquid(true);
+      }
+    }
   };
 
   const validateStep1 = (): boolean => {
@@ -91,7 +153,11 @@ export function OnboardingFlow({
       setStepError("Give your first wallet or account a short name.");
       return null;
     }
-    const minor = parseDecimalToMinor(openingBalance, defaultCurrency);
+    const rawBalance = openingBalance.trim();
+    const minor = parseDecimalToMinor(
+      rawBalance.length > 0 ? rawBalance : "0",
+      defaultCurrency,
+    );
     if (minor === null) {
       setStepError(
         `Enter a valid starting balance with up to ${minorUnits} decimal place${minorUnits === 1 ? "" : "s"}.`,
@@ -133,18 +199,19 @@ export function OnboardingFlow({
       remainingInstallments: number | null;
     } | null = null;
 
-    if (!skipBill) {
-      if (billName.trim().length === 0) {
+    const billFormUntouched =
+      trimmedBillName.length === 0 && trimmedBillAmount.length === 0;
+
+    if (!skipBill && !billFormUntouched) {
+      if (trimmedBillName.length === 0) {
         setStepError(
           "Enter a bill name, or choose Skip for now to finish setup.",
         );
         return;
       }
-      const billMinor = parseDecimalToMinor(billAmount, defaultCurrency);
+      const billMinor = parseDecimalToMinor(trimmedBillAmount, defaultCurrency);
       if (billMinor === null || billMinor <= 0) {
-        setStepError(
-          `Enter a positive bill amount with up to ${minorUnits} decimal place${minorUnits === 1 ? "" : "s"}.`,
-        );
+        setStepError("Enter an amount above 0, or choose Skip for now.");
         return;
       }
       if (!isValidIsoCalendarDate(billDueDate)) {
@@ -153,22 +220,22 @@ export function OnboardingFlow({
       }
 
       let installments: number | null = null;
-      const trimmedInstallments = remainingInstallments.trim();
-      if (trimmedInstallments.length > 0) {
+      if (isFixedInstallment) {
+        const trimmedInstallments = remainingInstallments.trim();
         if (!/^\d+$/.test(trimmedInstallments)) {
-          setStepError("Installments left must be a whole number.");
+          setStepError("Enter how many payments are left (whole number).");
           return;
         }
         const parsedCount = Number(trimmedInstallments);
         if (parsedCount < 1 || parsedCount > 600) {
-          setStepError("Installments left must be between 1 and 600.");
+          setStepError("Payments left must be between 1 and 600.");
           return;
         }
         installments = parsedCount;
       }
 
       recurringBill = {
-        name: billName.trim(),
+        name: trimmedBillName,
         amountMinor: billMinor,
         nextDueDate: billDueDate,
         remainingInstallments: installments,
@@ -272,13 +339,13 @@ export function OnboardingFlow({
                   htmlFor="onboard-currency"
                   className="block text-sm font-medium"
                 >
-                  Base currency (ISO 4217)
+                  Base currency
                 </label>
                 <p
                   id="onboard-currency-hint"
                   className="text-xs text-muted-foreground"
                 >
-                  Amounts are stored exactly in minor units for this currency.
+                  Choose the main currency you earn and spend in.
                 </p>
                 <select
                   id="onboard-currency"
@@ -306,7 +373,7 @@ export function OnboardingFlow({
                   id="onboard-payday-hint"
                   className="text-xs text-muted-foreground"
                 >
-                  Bills due before this date are reserved from Safe-to-Spend.
+                  No fixed payday? Pick your next check-in date (like the 1st or 15th).
                 </p>
                 <Input
                   id="onboard-payday"
@@ -318,6 +385,11 @@ export function OnboardingFlow({
                   aria-describedby="onboard-payday-hint"
                   className="tabular-mono"
                 />
+                {readablePayday && (
+                  <p className="tabular-mono text-xs text-muted-foreground">
+                    Selected: {readablePayday} ({payCycleNextDate})
+                  </p>
+                )}
               </div>
             </>
           )}
@@ -384,32 +456,53 @@ export function OnboardingFlow({
                   id="onboard-balance-hint"
                   className="text-xs text-muted-foreground"
                 >
-                  Up to {minorUnits} decimal place{minorUnits === 1 ? "" : "s"}.
-                  Negative values are allowed for balances owed.
+                  {minorUnits === 0
+                    ? "Whole units only (no decimals)."
+                    : `Up to ${minorUnits} decimal place${minorUnits === 1 ? "" : "s"}.`}{" "}
+                  Leave blank for {balancePlaceholder}. Negative values allowed for balances owed.
                 </p>
                 <Input
                   id="onboard-balance"
                   type="text"
                   inputMode="decimal"
-                  required
                   enterKeyHint="next"
                   value={openingBalance}
-                  onChange={(e) => setOpeningBalance(e.target.value)}
+                  onChange={(e) => handleOpeningBalanceChange(e.target.value)}
                   aria-describedby="onboard-balance-hint"
                   className="tabular-mono"
                   placeholder={balancePlaceholder}
                 />
               </div>
 
-              <label className="flex min-h-11 cursor-pointer items-center gap-3 text-sm text-foreground">
-                <input
-                  type="checkbox"
-                  checked={isLiquid}
-                  onChange={(e) => setIsLiquid(e.target.checked)}
-                  className="h-5 w-5 rounded border-border-control"
-                />
-                <span>Include in Safe-to-Spend (liquid balance)</span>
-              </label>
+              <div className="space-y-1.5">
+                <label className="flex min-h-11 cursor-pointer items-start gap-3 py-1 text-sm text-foreground">
+                  <input
+                    type="checkbox"
+                    checked={isLiquid}
+                    onChange={(e) => {
+                      setLiquidManuallySet(true);
+                      setIsLiquid(e.target.checked);
+                    }}
+                    className="mt-0.5 h-5 w-5 shrink-0 rounded border-border-control"
+                  />
+                  <span className="space-y-0.5">
+                    <span className="block font-medium">
+                      Include in Safe-to-Spend (liquid balance)
+                    </span>
+                    <span className="block text-xs text-muted-foreground">
+                      Uncheck for emergency funds, locked savings, or credit cards.
+                    </span>
+                  </span>
+                </label>
+
+                {(accountType === "credit" || isNegativeBalance) && (
+                  <p className="border-l-2 border-warning pl-3 text-xs text-muted-foreground">
+                    {isLiquid
+                      ? "This balance reduces your Safe-to-Spend amount. Uncheck above if you track it separately."
+                      : "Excluded from Safe-to-Spend so balances owed or credit cards do not distort daily cash."}
+                  </p>
+                )}
+              </div>
             </>
           )}
 
@@ -425,6 +518,7 @@ export function OnboardingFlow({
           <div className="flex flex-wrap gap-2 pt-2">
             {step > 1 && (
               <Button
+                type="button"
                 variant="outline"
                 onClick={() => {
                   setStepError(null);
@@ -485,44 +579,92 @@ export function OnboardingFlow({
             />
           </div>
 
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <div className="space-y-1.5">
-              <label
-                htmlFor="onboard-bill-date"
-                className="block text-sm font-medium"
+          <div className="space-y-1.5">
+            <label
+              htmlFor="onboard-bill-date"
+              className="block text-sm font-medium"
+            >
+              Next due date
+            </label>
+            <Input
+              id="onboard-bill-date"
+              type="date"
+              enterKeyHint={isFixedInstallment ? "next" : "done"}
+              value={billDueDate}
+              onChange={(e) => setBillDueDate(e.target.value)}
+              className="tabular-mono"
+            />
+            {readableBillDue && readablePayday && (
+              <p className="text-xs text-muted-foreground">
+                <span className="tabular-mono">{readableBillDue}</span>
+                {". "}
+                {billDueBeforePayday
+                  ? `Reserved from Safe-to-Spend (due before ${readablePayday}).`
+                  : billDueSameDay
+                    ? `Won't reduce this cycle's Safe-to-Spend (due on payday, ${readablePayday}).`
+                    : `Won't reduce this cycle's Safe-to-Spend (due after ${readablePayday}).`}
+              </p>
+            )}
+          </div>
+
+          <div className="space-y-2.5">
+            <p className="text-sm font-medium">Schedule type</p>
+            <div
+              role="group"
+              aria-label="Bill schedule type"
+              className="grid grid-cols-2 gap-0.5 rounded-lg border border-border-control bg-background p-0.5"
+            >
+              <button
+                type="button"
+                aria-pressed={!isFixedInstallment}
+                onClick={() => {
+                  setIsFixedInstallment(false);
+                  setRemainingInstallments("");
+                }}
+                className={
+                  !isFixedInstallment
+                    ? "motion-crisp inline-flex min-h-11 items-center justify-center rounded-[6px] bg-primary px-3 text-xs font-medium text-primary-foreground"
+                    : "motion-crisp inline-flex min-h-11 items-center justify-center rounded-[6px] px-3 text-xs font-medium text-muted-foreground hover:text-foreground"
+                }
               >
-                Next due date
-              </label>
-              <Input
-                id="onboard-bill-date"
-                type="date"
-                enterKeyHint="next"
-                value={billDueDate}
-                onChange={(e) => setBillDueDate(e.target.value)}
-                className="tabular-mono"
-              />
+                Ongoing bill
+              </button>
+              <button
+                type="button"
+                aria-pressed={isFixedInstallment}
+                onClick={() => setIsFixedInstallment(true)}
+                className={
+                  isFixedInstallment
+                    ? "motion-crisp inline-flex min-h-11 items-center justify-center rounded-[6px] bg-primary px-3 text-xs font-medium text-primary-foreground"
+                    : "motion-crisp inline-flex min-h-11 items-center justify-center rounded-[6px] px-3 text-xs font-medium text-muted-foreground hover:text-foreground"
+                }
+              >
+                Fixed installments
+              </button>
             </div>
 
-            <div className="space-y-1.5">
-              <label
-                htmlFor="onboard-bill-installments"
-                className="block text-sm font-medium"
-              >
-                Installments left (optional)
-              </label>
-              <Input
-                id="onboard-bill-installments"
-                type="text"
-                inputMode="numeric"
-                enterKeyHint="done"
-                value={remainingInstallments}
-                onChange={(e) =>
-                  setRemainingInstallments(e.target.value.replace(/\D/g, ""))
-                }
-                className="tabular-mono"
-                placeholder="Ongoing"
-              />
-            </div>
+            {isFixedInstallment && (
+              <div className="space-y-1.5 pt-1">
+                <label
+                  htmlFor="onboard-bill-installments"
+                  className="block text-sm font-medium"
+                >
+                  Payments left
+                </label>
+                <Input
+                  id="onboard-bill-installments"
+                  type="text"
+                  inputMode="numeric"
+                  enterKeyHint="done"
+                  value={remainingInstallments}
+                  onChange={(e) =>
+                    setRemainingInstallments(e.target.value.replace(/\D/g, ""))
+                  }
+                  className="tabular-mono"
+                  placeholder="e.g. 12"
+                />
+              </div>
+            )}
           </div>
 
           {(stepError || submitError) && (
@@ -540,17 +682,11 @@ export function OnboardingFlow({
             </p>
           )}
 
-          <div className="flex flex-col gap-2 pt-2">
-            <Button type="submit" className="w-full" disabled={submitting}>
-              {submitting
-                ? isSlow
-                  ? "Waking up server…"
-                  : "Saving setup…"
-                : "Complete setup"}
-            </Button>
+          <div className="space-y-2 pt-2">
             <div className="flex flex-wrap gap-2">
               <Button
-                variant="ghost"
+                type="button"
+                variant="outline"
                 onClick={() => {
                   setStepError(null);
                   setSubmitError(null);
@@ -560,23 +696,38 @@ export function OnboardingFlow({
               >
                 Back
               </Button>
-              <Button
-                variant="outline"
-                className="flex-1"
-                onClick={() => void submitSetup(true)}
-                disabled={submitting}
-              >
-                Skip for now
+              <Button type="submit" className="flex-1" disabled={submitting}>
+                {submitting
+                  ? isSlow
+                    ? "Waking up server…"
+                    : "Saving setup…"
+                  : hasValidBill
+                    ? "Save bill & finish"
+                    : "Complete setup"}
               </Button>
             </div>
+            <button
+              type="button"
+              onClick={() => void submitSetup(true)}
+              disabled={submitting}
+              className="motion-crisp flex min-h-11 w-full items-center justify-center rounded-md text-sm font-medium text-muted-foreground underline-offset-4 hover:text-foreground hover:underline disabled:pointer-events-none disabled:opacity-50"
+            >
+              Skip for now
+            </button>
           </div>
         </form>
       )}
 
-      <p className="flex flex-wrap gap-x-4 gap-y-1 border-t border-border pt-4 text-xs text-muted-foreground">
-        <span>Encrypted in transit</span>
-        <span>No bank credentials required</span>
-      </p>
+      {step !== 2 && (
+        <p
+          className={`flex flex-wrap gap-x-4 gap-y-1 border-t border-border pt-4 text-xs text-muted-foreground ${
+            step === 3 ? "opacity-80" : ""
+          }`}
+        >
+          <span>Encrypted in transit</span>
+          <span>No bank credentials required</span>
+        </p>
+      )}
     </section>
   );
 }
