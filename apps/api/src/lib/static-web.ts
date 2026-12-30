@@ -22,6 +22,18 @@ const CONTENT_TYPES = new Map<string, string>([
   [".txt", "text/plain; charset=utf-8"],
 ]);
 
+const PUBLIC_BRAND_ASSETS = new Set([
+  "/og-image.png",
+  "/apple-touch-icon.png",
+  "/icon-192.png",
+  "/icon-512.png",
+  "/favicon.svg",
+]);
+
+export interface StaticWebOptions {
+  canonicalOrigin?: string;
+}
+
 function getContentType(filePath: string): string {
   const ext = path.extname(filePath).toLowerCase();
   return CONTENT_TYPES.get(ext) ?? "application/octet-stream";
@@ -34,7 +46,48 @@ function getCacheControl(normalizedPath: string, isSpaFallback: boolean): string
   if (normalizedPath.startsWith("/assets/")) {
     return "public, max-age=31536000, immutable";
   }
+  if (PUBLIC_BRAND_ASSETS.has(normalizedPath)) {
+    return "public, max-age=86400";
+  }
   return "public, max-age=3600";
+}
+
+function normalizeCanonicalOrigin(raw: string | undefined): string | null {
+  if (!raw) {
+    return null;
+  }
+  try {
+    const parsed = new URL(raw.trim());
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+      return null;
+    }
+    return parsed.origin;
+  } catch {
+    return null;
+  }
+}
+
+function escapeHtmlAttr(value: string): string {
+  return value
+    .replaceAll("&", "&amp;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;");
+}
+
+function rewriteIndexHtmlForOrigin(html: string, canonicalOrigin: string): string {
+  const escaped = escapeHtmlAttr(canonicalOrigin);
+  let updated = html.replaceAll(
+    'content="/og-image.png"',
+    `content="${escaped}/og-image.png"`,
+  );
+  if (!updated.includes('property="og:url"') && updated.includes("</head>")) {
+    const injected =
+      `    <meta property="og:url" content="${escaped}/" />\n` +
+      `    <link rel="canonical" href="${escaped}/" />\n`;
+    updated = updated.replace("</head>", `${injected}  </head>`);
+  }
+  return updated;
 }
 
 function isWithinRoot(candidate: string, rootDir: string): boolean {
@@ -76,10 +129,13 @@ export function hasBuiltWebApp(webDistDir: string | undefined): webDistDir is st
 export function registerStaticWebRoutes(
   app: Hono<{ Variables: AppVariables }>,
   webDistDir: string,
+  options: StaticWebOptions = {},
 ): void {
   const rootDir = path.resolve(webDistDir);
   const indexFile = path.join(rootDir, "index.html");
+  const canonicalOrigin = normalizeCanonicalOrigin(options.canonicalOrigin);
   let realRootPromise: Promise<string> | null = null;
+  let cachedIndexHtml: string | null = null;
 
   const getRealRoot = (): Promise<string> => {
     if (!realRootPromise) {
@@ -130,6 +186,21 @@ export function registerStaticWebRoutes(
       return c.body(toArrayBufferBytes(data), 200);
     };
 
+    const serveIndex = async (resolvedIndex: string): Promise<Response> => {
+      c.header("Content-Type", "text/html; charset=utf-8");
+      c.header("Cache-Control", getCacheControl("/index.html", true));
+      if (c.req.method === "HEAD") {
+        return c.body(null, 200);
+      }
+      if (cachedIndexHtml === null) {
+        const raw = await readFile(resolvedIndex, "utf8");
+        cachedIndexHtml = canonicalOrigin
+          ? rewriteIndexHtmlForOrigin(raw, canonicalOrigin)
+          : raw;
+      }
+      return c.body(cachedIndexHtml, 200);
+    };
+
     if (normalizedPosix !== "/") {
       const candidate = path.resolve(rootDir, `.${normalizedPosix}`);
       if (!isWithinRoot(candidate, rootDir)) {
@@ -142,6 +213,9 @@ export function registerStaticWebRoutes(
           const resolvedReal = await realpath(candidate);
           if (!isWithinRoot(resolvedReal, realRoot)) {
             return c.text("Not Found", 404);
+          }
+          if (normalizedPosix === "/index.html") {
+            return await serveIndex(resolvedReal);
           }
           return await serveFile(
             resolvedReal,
@@ -162,7 +236,7 @@ export function registerStaticWebRoutes(
       if (!isWithinRoot(resolvedIndex, realRoot)) {
         return c.text("Not Found", 404);
       }
-      return await serveFile(resolvedIndex, getCacheControl("/index.html", true));
+      return await serveIndex(resolvedIndex);
     } catch {
       return next();
     }
