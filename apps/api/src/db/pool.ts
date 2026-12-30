@@ -1,6 +1,7 @@
 import pg from "pg";
 import type { PoolConfig } from "pg";
 import type { AppEnv } from "../config/env.js";
+import type { Logger } from "../lib/logger.js";
 
 const { Pool } = pg;
 
@@ -53,15 +54,24 @@ export function createDatabasePool(
     | "DATABASE_SSL_REJECT_UNAUTHORIZED"
     | "DATABASE_CA_CERT"
   >,
+  logger?: Pick<Logger, "error">,
 ): DatabasePool {
-  return new Pool({
+  const pool = new Pool({
     connectionString: stripConflictingSslParams(env.DATABASE_URL),
     ssl: buildSslConfig(env),
     max: 5,
     idleTimeoutMillis: 30_000,
     connectionTimeoutMillis: 10_000,
+    query_timeout: 15_000,
     statement_timeout: 15_000,
   });
+
+  // Prevent dropped idle TCP sockets from crashing the Node.js process.
+  pool.on("error", (error) => {
+    logger?.error("Unexpected idle PostgreSQL client error", { error });
+  });
+
+  return pool;
 }
 
 export async function checkDatabaseHealth(

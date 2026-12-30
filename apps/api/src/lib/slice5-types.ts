@@ -1,7 +1,9 @@
 import type {
   Budget,
   BudgetsListResponse,
+  ExportDataset,
   ExportJsonResponse,
+  ImportBackupResponse,
 } from "@finance-tracker/shared";
 
 export interface Slice5Repository {
@@ -28,4 +30,13 @@ export interface Slice5Repository {
     userId: string,
     exportedAtIso: string,
   ): Promise<ExportJsonResponse>;
+  getExportDataset?: (
+    userId: string,
+    dataset: ExportDataset,
+  ) => Promise<{ data: Partial<ExportJsonResponse>; truncated: boolean }>;
+  importBackupSnapshot?: (
+    userId: string,
+    backup: ExportJsonResponse,
+    mode: "preview" | "commit",
+  ) => Promise<ImportBackupResponse>;
 }

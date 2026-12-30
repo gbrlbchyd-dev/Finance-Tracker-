@@ -4,27 +4,17 @@ import type {
   OnboardingRecurringBill,
   RecurringBillStatus,
 } from "@finance-tracker/shared";
-import type { UserRecord } from "../lib/auth-types.js";
 import { AppError } from "../lib/errors.js";
 import type {
   CompleteOnboardingResult,
   OnboardingRepository,
 } from "../lib/onboarding-types.js";
 import type { DatabasePool } from "./pool.js";
-
-interface RawUserRow {
-  id: string;
-  email: string;
-  password_hash: string | null;
-  default_currency: string;
-  pay_cycle_next_date: string | null;
-  onboarding_completed_at: Date | null;
-  totp_secret_encrypted: string | null;
-  totp_enabled: boolean;
-  totp_last_used_step: string | number | null;
-  created_at: Date;
-  updated_at: Date;
-}
+import {
+  USER_SELECT_COLUMNS,
+  mapUserRow,
+  type RawUserRow,
+} from "./sql-fragments.js";
 
 interface RawAccountRow {
   id: string;
@@ -45,28 +35,6 @@ interface RawRecurringBillRow {
   next_due_date: string;
   remaining_installments: number | null;
   status: RecurringBillStatus;
-}
-
-function mapUserRow(row: RawUserRow): UserRecord {
-  const step =
-    row.totp_last_used_step === null || row.totp_last_used_step === undefined
-      ? null
-      : Number(row.totp_last_used_step);
-  return {
-    id: row.id,
-    email: row.email,
-    passwordHash: row.password_hash,
-    defaultCurrency: row.default_currency.trim().toUpperCase(),
-    payCycleNextDate: row.pay_cycle_next_date,
-    onboardingCompletedAt: row.onboarding_completed_at
-      ? row.onboarding_completed_at.toISOString()
-      : null,
-    totpSecretEncrypted: row.totp_secret_encrypted,
-    totpEnabled: row.totp_enabled,
-    totpLastUsedStep: Number.isSafeInteger(step) ? step : null,
-    createdAt: row.created_at.toISOString(),
-    updatedAt: row.updated_at.toISOString(),
-  };
 }
 
 function mapAccountRow(row: RawAccountRow): OnboardingAccount {
@@ -99,6 +67,17 @@ export function createPgOnboardingRepository(
 ): OnboardingRepository {
   return {
     async completeOnboarding(input): Promise<CompleteOnboardingResult> {
+      const accountCurrency = input.account.currency.trim().toUpperCase();
+      const baseCurrency = input.defaultCurrency.trim().toUpperCase();
+      if (input.recurringBill && accountCurrency !== baseCurrency) {
+        throw new AppError({
+          statusCode: 400,
+          code: "CURRENCY_MISMATCH",
+          message:
+            "Your first bill must match your first wallet's currency, or skip adding a bill during setup.",
+        });
+      }
+
       const client = await pool.connect();
       try {
         await client.query("BEGIN");
@@ -141,20 +120,9 @@ export function createPgOnboardingRepository(
             pay_cycle_next_date = $3::date,
             onboarding_completed_at = NOW()
           WHERE id = $1
-          RETURNING
-            id,
-            email,
-            password_hash,
-            default_currency,
-            TO_CHAR(pay_cycle_next_date, 'YYYY-MM-DD') AS pay_cycle_next_date,
-            onboarding_completed_at,
-            totp_secret_encrypted,
-            totp_enabled,
-            totp_last_used_step,
-            created_at,
-            updated_at
+          RETURNING ${USER_SELECT_COLUMNS}
           `,
-          [input.userId, input.defaultCurrency, input.payCycleNextDate],
+          [input.userId, baseCurrency, input.payCycleNextDate],
         );
         const updatedUser = userResult.rows[0];
         if (!updatedUser) {

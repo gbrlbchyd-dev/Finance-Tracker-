@@ -473,7 +473,7 @@ export function BudgetsSection({
               onChange={(e) => setRollover(e.target.checked)}
               className="h-4 w-4 accent-primary"
             />
-            <span>Carry over unspent positive balance from the previous month</span>
+            <span>Carry over unspent balance from the previous month only</span>
           </label>
 
           <div className="flex flex-wrap justify-end gap-2">

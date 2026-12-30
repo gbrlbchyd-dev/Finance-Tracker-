@@ -298,6 +298,7 @@ export interface DashboardViewProps {
   onGoToAccounts: () => void;
   onGoToBudgets: () => void;
   onGoToSecurity?: () => void;
+  onAdvancePayday?: () => Promise<void>;
   onInspectAccount: (accountId: string) => void;
 }
 
@@ -314,6 +315,7 @@ export function DashboardView({
   onGoToAccounts,
   onGoToBudgets,
   onGoToSecurity,
+  onAdvancePayday,
   onInspectAccount,
 }: DashboardViewProps) {
   const scrollToBills = (): void => {
@@ -390,14 +392,33 @@ export function DashboardView({
             >
               {formatMinor(safeToSpend.safeToSpendMinor, currency)}
             </p>
-            {isPaydayOverdue && onGoToSecurity ? (
-              <button
-                type="button"
-                onClick={onGoToSecurity}
-                className="motion-crisp tabular-mono inline-flex min-h-11 items-center rounded-md border border-warning px-2.5 text-left text-xs font-medium text-warning hover:bg-muted"
-              >
-                {formatPaydayLabel(summary.payCycleNextDate, summary.daysUntilPayday)}
-              </button>
+            {isPaydayOverdue ? (
+              <div className="space-y-2 border-l-2 border-warning pl-3 pt-1">
+                <p className="text-xs font-medium text-warning">
+                  Payday date passed ({summary.payCycleNextDate}). Bills due after it aren&apos;t reserved yet.
+                </p>
+                <div className="flex flex-wrap items-center gap-2">
+                  {onAdvancePayday && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => void onAdvancePayday()}
+                    >
+                      Advance payday
+                    </Button>
+                  )}
+                  {onGoToSecurity && (
+                    <button
+                      type="button"
+                      onClick={onGoToSecurity}
+                      className="motion-crisp inline-flex min-h-11 items-center px-2 text-xs font-medium text-primary-text underline-offset-4 hover:underline"
+                    >
+                      Edit date
+                    </button>
+                  )}
+                </div>
+              </div>
             ) : (
               <p className="tabular-mono text-xs text-muted-foreground">
                 {formatPaydayLabel(summary.payCycleNextDate, summary.daysUntilPayday)}

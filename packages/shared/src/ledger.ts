@@ -148,6 +148,7 @@ export const TransactionSchema = z.object({
   accountCurrency: CurrencyCodeSchema,
   categoryId: UuidSchema.nullable(),
   categoryName: z.string().nullable(),
+  recurringBillId: UuidSchema.nullable().optional(),
   type: TransactionTypeSchema,
   amountMinor: z.number().int().safe(),
   occurredOn: IsoDateSchema,
@@ -235,10 +236,21 @@ export type UpdateTransactionRequest = z.infer<
   typeof UpdateTransactionRequestSchema
 >;
 
+export const TransactionTypeFilterSchema = z.enum([
+  "income",
+  "expense",
+  "transfer_in",
+  "transfer_out",
+  "transfer",
+  "adjustment",
+]);
+export type TransactionTypeFilter = z.infer<typeof TransactionTypeFilterSchema>;
+
 export const TransactionListQuerySchema = z.object({
   accountId: UuidSchema.optional(),
   month: IsoMonthSchema.optional(),
-  type: TransactionTypeSchema.optional(),
+  type: TransactionTypeFilterSchema.optional(),
+  q: z.string().trim().max(100, "Search query must be 100 characters or fewer.").optional(),
   limit: z.coerce.number().int().min(1).max(200).default(100),
   offset: z.coerce.number().int().min(0).default(0),
 });

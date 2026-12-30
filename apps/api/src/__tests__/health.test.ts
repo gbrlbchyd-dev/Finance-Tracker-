@@ -99,4 +99,25 @@ describe("GET /api/health", () => {
       health: "/api/health",
     });
   });
+
+  it("returns 200 on GET /api/health/live without querying the database", async () => {
+    const checkDatabase = vi.fn(async () => {
+      throw new Error("database should not be queried by liveness probe");
+    });
+    const app = createApp({
+      checkDatabase,
+      logger: createTestLogger(),
+    });
+
+    const res = await app.request("/api/health/live");
+    expect(res.status).toBe(200);
+    expect(res.headers.get("cache-control")).toBe("no-store");
+    expect(checkDatabase).not.toHaveBeenCalled();
+    const body = (await res.json()) as Record<string, unknown>;
+    expect(body).toMatchObject({
+      status: "ok",
+      service: "finance-tracker-api",
+    });
+    expect(typeof body.timestamp).toBe("string");
+  });
 });

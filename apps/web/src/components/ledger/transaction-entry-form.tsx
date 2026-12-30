@@ -12,6 +12,7 @@ import {
   ApiClientError,
   createTransaction,
   createTransfer,
+  generateIdempotencyKey,
 } from "@/lib/api";
 import { getLocalDateIso } from "@/lib/date";
 
@@ -64,6 +65,7 @@ export function TransactionEntryForm({
   const isQuickAdd = variant === "quick-add";
   const formId = useId();
   const amountInputRef = useRef<HTMLInputElement>(null);
+  const pendingAttemptRef = useRef<{ fingerprint: string; key: string } | null>(null);
 
   const [mode, setMode] = useState<EntryMode>("expense");
   const [accountId, setAccountId] = useState(
@@ -151,13 +153,20 @@ export function TransactionEntryForm({
           setBusy(false);
           return;
         }
-        await createTransfer({
+        const transferPayload = {
           fromAccountId: effectiveFromId,
           toAccountId: effectiveToId,
           amountMinor: minor,
           occurredOn,
           note: note.trim() || null,
-        });
+        };
+        const fingerprint = JSON.stringify({ kind: "transfer", ...transferPayload });
+        const idempotencyKey =
+          pendingAttemptRef.current?.fingerprint === fingerprint
+            ? pendingAttemptRef.current.key
+            : generateIdempotencyKey();
+        pendingAttemptRef.current = { fingerprint, key: idempotencyKey };
+        await createTransfer(transferPayload, { idempotencyKey });
       } else {
         if (mode === "adjustment" ? minor === 0 : minor <= 0) {
           setError(
@@ -168,7 +177,7 @@ export function TransactionEntryForm({
           setBusy(false);
           return;
         }
-        await createTransaction({
+        const txPayload = {
           accountId: effectiveFromId,
           categoryId:
             (mode === "income" || mode === "expense") && categoryId
@@ -178,9 +187,17 @@ export function TransactionEntryForm({
           amountMinor: minor,
           occurredOn,
           note: note.trim() || null,
-        });
+        };
+        const fingerprint = JSON.stringify({ kind: "tx", ...txPayload });
+        const idempotencyKey =
+          pendingAttemptRef.current?.fingerprint === fingerprint
+            ? pendingAttemptRef.current.key
+            : generateIdempotencyKey();
+        pendingAttemptRef.current = { fingerprint, key: idempotencyKey };
+        await createTransaction(txPayload, { idempotencyKey });
       }
 
+      pendingAttemptRef.current = null;
       setAmount("");
       setNote("");
       setCategoryId("");

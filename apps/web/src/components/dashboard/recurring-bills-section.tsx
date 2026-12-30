@@ -28,6 +28,7 @@ import {
   ApiClientError,
   createRecurringBill,
   deleteRecurringBill,
+  generateIdempotencyKey,
   payRecurringBill,
   updateRecurringBill,
 } from "@/lib/api";
@@ -91,6 +92,7 @@ export function RecurringBillsSection({
   // Pay confirmation dialog/sheet state
   const [payingBillId, setPayingBillId] = useState<string | null>(null);
   const lastPayBillRef = useRef<DashboardUpcomingBill | null>(null);
+  const payIdempotencyKeyRef = useRef<string | null>(null);
   const [payAccountId, setPayAccountId] = useState("");
   const [payCategoryId, setPayCategoryId] = useState("");
   const [payDate, setPayDate] = useState(() => asOfDate || getTodayIso());
@@ -135,11 +137,12 @@ export function RecurringBillsSection({
     const expectedNote = `Bill payment: ${bill.name}`.slice(0, 500);
     return recentTransactions.some(
       (tx) =>
-        tx.type === "expense" &&
-        tx.accountCurrency === bill.currency &&
-        tx.amountMinor === bill.amountMinor &&
-        tx.note === expectedNote &&
-        tx.occurredOn === targetDate,
+        tx.occurredOn === targetDate &&
+        (tx.recurringBillId === bill.id ||
+          (tx.type === "expense" &&
+            tx.accountCurrency === bill.currency &&
+            tx.amountMinor === bill.amountMinor &&
+            tx.note === expectedNote)),
     );
   };
 
@@ -149,6 +152,7 @@ export function RecurringBillsSection({
     setNotice(null);
     setConfirmDeleteId(null);
     setEditingBillId(null);
+    payIdempotencyKeyRef.current = generateIdempotencyKey();
     setPayingBillId(bill.id);
     const billAccounts = getMatchingAccounts(bill.currency);
     const linkedMatching = bill.accountId
@@ -316,12 +320,18 @@ export function RecurringBillsSection({
 
     setBusy(true);
     try {
-      const result = await payRecurringBill(bill.id, {
-        accountId: recordTx ? payAccountId : null,
-        categoryId: recordTx && payCategoryId ? payCategoryId : null,
-        paidOn: payDate,
-        recordTransaction: recordTx,
-      });
+      const result = await payRecurringBill(
+        bill.id,
+        {
+          accountId: recordTx ? payAccountId : null,
+          categoryId: recordTx && payCategoryId ? payCategoryId : null,
+          paidOn: payDate,
+          expectedNextDueDate: bill.nextDueDate,
+          recordTransaction: recordTx,
+        },
+        { idempotencyKey: payIdempotencyKeyRef.current ?? undefined },
+      );
+      payIdempotencyKeyRef.current = null;
       setSessionPaidToday((prev) => {
         const next = new Set(prev);
         next.add(`${bill.id}:${payDate}`);

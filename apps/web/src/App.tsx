@@ -1,5 +1,6 @@
 import {
   BRAND,
+  advanceDueDateByOneMonth,
   type Account,
   type BudgetsListResponse,
   type CashflowSummary,
@@ -36,7 +37,10 @@ import { LandingPage } from "@/components/landing/landing-page";
 import { AccountsView } from "@/components/ledger/accounts-view";
 import { QuickAddSheet } from "@/components/ledger/quick-add-sheet";
 import type { EntryMode } from "@/components/ledger/transaction-entry-form";
-import { TransactionsView } from "@/components/ledger/transactions-view";
+import {
+  TransactionsView,
+  type TypeFilter,
+} from "@/components/ledger/transactions-view";
 import { OnboardingFlow } from "@/components/onboarding/onboarding-flow";
 import { DataExportPanel } from "@/components/security/data-export-panel";
 import { ProfilePreferencesPanel } from "@/components/security/profile-preferences-panel";
@@ -50,15 +54,18 @@ import {
 } from "@/components/ui/theme-toggle";
 import {
   ApiClientError,
+  createTransaction,
   fetchAuthProviders,
   fetchDashboardSummary,
   fetchMe,
+  generateIdempotencyKey,
   listAccounts,
   listBudgets,
   listCategories,
   listRecurringBills,
   listTransactions,
   logoutAccount,
+  updateProfile,
   warmUpServer,
 } from "@/lib/api";
 import { getLocalDateIso, getLocalMonthIso } from "@/lib/date";
@@ -67,6 +74,13 @@ import {
   runViewTransition,
   useAnimatedPresence,
 } from "@/lib/motion";
+import {
+  buildPathForAppTab,
+  buildPathForUnauthView,
+  parseAppTabFromPath,
+  parseUnauthViewFromPath,
+  type AppTab,
+} from "@/lib/routing";
 import {
   applyThemePreference,
   getStoredTheme,
@@ -79,7 +93,7 @@ type SessionState =
   | { kind: "signed_out" }
   | { kind: "signed_in"; session: MeResponse };
 
-type ActiveTab = "overview" | "transactions" | "accounts" | "budgets" | "security";
+type ActiveTab = AppTab;
 type UnauthView = "landing" | "auth";
 
 const TAB_HEADING_IDS: Record<ActiveTab, string> = {
@@ -166,6 +180,21 @@ function persistSidebarCollapsed(collapsed: boolean): void {
   }
 }
 
+function getCurrentPathname(): string {
+  return typeof window === "undefined" ? "/" : window.location.pathname;
+}
+
+function syncUrl(path: string, replace = false): void {
+  if (typeof window === "undefined" || window.location.pathname === path) {
+    return;
+  }
+  if (replace) {
+    window.history.replaceState({}, "", path);
+  } else {
+    window.history.pushState({}, "", path);
+  }
+}
+
 export function App() {
   const [sessionState, setSessionState] = useState<SessionState>({
     kind: "loading",
@@ -174,22 +203,32 @@ export function App() {
   const [theme, setTheme] = useState<ThemePreference>(() => getStoredTheme());
   const [signingOut, setSigningOut] = useState(false);
   const [bannerDismissed, setBannerDismissed] = useState(false);
-  const [activeTab, setActiveTab] = useState<ActiveTab>("overview");
+  const [activeTab, setActiveTab] = useState<ActiveTab>(() =>
+    parseAppTabFromPath(getCurrentPathname()),
+  );
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() =>
     getStoredSidebarCollapsed(),
   );
   const [openTxFormTrigger, setOpenTxFormTrigger] = useState(0);
   const [quickAddOpen, setQuickAddOpen] = useState(false);
-  const [toast, setToast] = useState<{ id: number; text: string } | null>(null);
-  const lastToastRef = useRef<string>("");
+  const [toast, setToast] = useState<{
+    id: number;
+    text: string;
+    undoTx?: Transaction;
+  } | null>(null);
+  const lastToastRef = useRef<{ text: string; undoTx?: Transaction }>({ text: "" });
   const toastSeqRef = useRef(0);
   const toastPresence = useAnimatedPresence(Boolean(toast), MOTION_EXIT_MS);
   if (toast) {
-    lastToastRef.current = toast.text;
+    lastToastRef.current = { text: toast.text, undoTx: toast.undoTx };
   }
   const quickAddTriggerRef = useRef<HTMLButtonElement | null>(null);
-  const [unauthView, setUnauthView] = useState<UnauthView>("landing");
-  const [authMode, setAuthMode] = useState<AuthMode>("login");
+  const [unauthView, setUnauthView] = useState<UnauthView>(() =>
+    parseUnauthViewFromPath(getCurrentPathname()) === "landing" ? "landing" : "auth",
+  );
+  const [authMode, setAuthMode] = useState<AuthMode>(() =>
+    parseUnauthViewFromPath(getCurrentPathname()) === "register" ? "register" : "login",
+  );
   const [googleEnabled, setGoogleEnabled] = useState(false);
   const [initialGoogleMfa, setInitialGoogleMfa] = useState(false);
   const [initialAuthError, setInitialAuthError] = useState<string | null>(null);
@@ -219,12 +258,20 @@ export function App() {
 
   const [month, setMonth] = useState<string>(() => getCurrentMonthIso());
   const [filterAccountId, setFilterAccountId] = useState("");
+  const [filterType, setFilterType] = useState<TypeFilter>("all");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [debouncedSearchQuery, setDebouncedSearchQuery] = useState("");
   const [ledgerLoading, setLedgerLoading] = useState(false);
   const [ledgerError, setLedgerError] = useState<string | null>(null);
   const loadSeqRef = useRef(0);
 
   const loadLedger = useCallback(
-    async (targetMonth: string, targetAccountId: string) => {
+    async (
+      targetMonth: string,
+      targetAccountId: string,
+      targetType: TypeFilter = "all",
+      targetQuery: string = "",
+    ) => {
       const requestSeq = (loadSeqRef.current += 1);
       setLedgerLoading(true);
       setLedgerError(null);
@@ -233,6 +280,8 @@ export function App() {
         const effectiveMonth = targetMonth || currentMonth;
         const asOf = getLocalDateIso();
         const isCurrentMonth = effectiveMonth === currentMonth;
+        const apiType = targetType === "all" ? undefined : targetType;
+        const apiQuery = targetQuery.trim() || undefined;
 
         const [
           accRes,
@@ -249,6 +298,8 @@ export function App() {
           listTransactions({
             month: effectiveMonth,
             accountId: targetAccountId || undefined,
+            type: apiType,
+            q: apiQuery,
           }),
           fetchDashboardSummary({
             month: currentMonth,
@@ -256,7 +307,7 @@ export function App() {
           }),
           listRecurringBills(),
           listBudgets(effectiveMonth),
-          isCurrentMonth && !targetAccountId
+          isCurrentMonth && !targetAccountId && !apiType && !apiQuery
             ? Promise.resolve(null)
             : listTransactions({ month: currentMonth }),
           isCurrentMonth
@@ -281,13 +332,17 @@ export function App() {
           !accRes.accounts.some((acc) => acc.id === targetAccountId);
         if (hasStaleAccountFilter) {
           setFilterAccountId("");
-          if (isCurrentMonth && overviewTxRes) {
+          if (isCurrentMonth && !apiType && !apiQuery && overviewTxRes) {
             setTransactions(overviewTxRes.transactions);
             setTransactionsTotalCount(overviewTxRes.totalCount);
             setTransactionsHasMore(overviewTxRes.hasMore);
             setSummary(overviewTxRes.summary);
           } else {
-            const unfilteredRes = await listTransactions({ month: effectiveMonth });
+            const unfilteredRes = await listTransactions({
+              month: effectiveMonth,
+              type: apiType,
+              q: apiQuery,
+            });
             if (requestSeq !== loadSeqRef.current) {
               return;
             }
@@ -332,6 +387,8 @@ export function App() {
       const nextPage = await listTransactions({
         month: effectiveMonth,
         accountId: filterAccountId || undefined,
+        type: filterType === "all" ? undefined : filterType,
+        q: debouncedSearchQuery.trim() || undefined,
         offset: transactions.length,
       });
       if (requestSeq !== loadSeqRef.current) {
@@ -358,7 +415,9 @@ export function App() {
       setLoadingMoreTransactions(false);
     }
   }, [
+    debouncedSearchQuery,
     filterAccountId,
+    filterType,
     loadingMoreTransactions,
     month,
     transactions.length,
@@ -445,6 +504,9 @@ export function App() {
     [runWarmUp],
   );
 
+  const sessionStateRef = useRef(sessionState);
+  sessionStateRef.current = sessionState;
+
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const authParam = params.get("auth");
@@ -453,7 +515,7 @@ export function App() {
       setInitialGoogleMfa(true);
       setAuthMode("login");
       setUnauthView("auth");
-      window.history.replaceState({}, "", window.location.pathname);
+      window.history.replaceState({}, "", buildPathForUnauthView("login"));
     } else if (authErrorParam) {
       setInitialAuthError(
         OAUTH_ERROR_MESSAGES[authErrorParam] ??
@@ -461,7 +523,7 @@ export function App() {
       );
       setAuthMode("login");
       setUnauthView("auth");
-      window.history.replaceState({}, "", window.location.pathname);
+      window.history.replaceState({}, "", buildPathForUnauthView("login"));
     }
 
     const controller = new AbortController();
@@ -473,15 +535,41 @@ export function App() {
       })
       .catch(() => undefined);
     checkSession(controller.signal);
+
+    const onPopState = (): void => {
+      const pathname = getCurrentPathname();
+      const current = sessionStateRef.current;
+      if (current.kind === "signed_in" && !current.session.needsOnboarding) {
+        setActiveTab(parseAppTabFromPath(pathname));
+      } else if (current.kind === "signed_out") {
+        const nextUnauth = parseUnauthViewFromPath(pathname);
+        if (nextUnauth === "landing") {
+          setUnauthView("landing");
+        } else {
+          setAuthMode(nextUnauth);
+          setUnauthView("auth");
+        }
+      }
+    };
+    window.addEventListener("popstate", onPopState);
+
     return () => {
       controller.abort();
       warmupAbortRef.current?.abort();
+      window.removeEventListener("popstate", onPopState);
     };
   }, [checkSession]);
 
   useEffect(() => {
     return subscribeToThemeStorage((next) => setTheme(next));
   }, []);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setDebouncedSearchQuery(searchQuery);
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [searchQuery]);
 
   const onboardedUserId =
     sessionState.kind === "signed_in" && !sessionState.session.needsOnboarding
@@ -490,9 +578,16 @@ export function App() {
 
   useEffect(() => {
     if (onboardedUserId) {
-      void loadLedger(month, filterAccountId);
+      void loadLedger(month, filterAccountId, filterType, debouncedSearchQuery);
     }
-  }, [onboardedUserId, month, filterAccountId, loadLedger]);
+  }, [
+    onboardedUserId,
+    month,
+    filterAccountId,
+    filterType,
+    debouncedSearchQuery,
+    loadLedger,
+  ]);
 
   const handleThemeChange = (next: ThemePreference): void => {
     setTheme(next);
@@ -510,6 +605,7 @@ export function App() {
   const openAuth = (mode: AuthMode): void => {
     setInitialGoogleMfa(false);
     setInitialAuthError(null);
+    syncUrl(buildPathForUnauthView(mode));
     runViewTransition(() => {
       setAuthMode(mode);
       setUnauthView("auth");
@@ -519,6 +615,7 @@ export function App() {
   const openLanding = (): void => {
     setInitialGoogleMfa(false);
     setInitialAuthError(null);
+    syncUrl(buildPathForUnauthView("landing"));
     runViewTransition(() => {
       setUnauthView("landing");
     }, "landing-heading");
@@ -528,6 +625,7 @@ export function App() {
     if (tab === activeTab) {
       return;
     }
+    syncUrl(buildPathForAppTab(tab));
     runViewTransition(() => {
       setActiveTab(tab);
     }, TAB_HEADING_IDS[tab]);
@@ -540,7 +638,8 @@ export function App() {
 
   useEffect(() => {
     if (!toast) return;
-    const timer = window.setTimeout(() => setToast(null), 3200);
+    const durationMs = toast.undoTx ? 6_000 : 3_200;
+    const timer = window.setTimeout(() => setToast(null), durationMs);
     return () => window.clearTimeout(timer);
   }, [toast]);
 
@@ -555,12 +654,125 @@ export function App() {
             ? "Expense saved."
             : "Adjustment saved.";
     setToast({ id: (toastSeqRef.current += 1), text: message });
-    await loadLedger(month, filterAccountId);
+    await loadLedger(month, filterAccountId, filterType, debouncedSearchQuery);
+  };
+
+  const handleTransactionDeleted = (deletedTx: Transaction): void => {
+    const canUndo =
+      deletedTx.type === "expense" ||
+      deletedTx.type === "income" ||
+      deletedTx.type === "adjustment";
+    setToast({
+      id: (toastSeqRef.current += 1),
+      text: canUndo ? "Entry deleted." : "Transfer deleted.",
+      undoTx: canUndo ? deletedTx : undefined,
+    });
+  };
+
+  const handleUndoDelete = async (deletedTx: Transaction): Promise<void> => {
+    if (
+      deletedTx.type !== "expense" &&
+      deletedTx.type !== "income" &&
+      deletedTx.type !== "adjustment"
+    ) {
+      return;
+    }
+    setToast(null);
+    setLedgerError(null);
+    try {
+      await createTransaction(
+        {
+          accountId: deletedTx.accountId,
+          categoryId: deletedTx.categoryId,
+          type: deletedTx.type,
+          amountMinor: deletedTx.amountMinor,
+          occurredOn: deletedTx.occurredOn,
+          note: deletedTx.note,
+        },
+        { idempotencyKey: generateIdempotencyKey() },
+      );
+      setToast({ id: (toastSeqRef.current += 1), text: "Entry restored." });
+      await loadLedger(month, filterAccountId, filterType, debouncedSearchQuery);
+    } catch (err) {
+      setLedgerError(
+        err instanceof ApiClientError
+          ? err.message
+          : "Could not restore deleted entry.",
+      );
+    }
+  };
+
+  const handleAdvancePayday = async (): Promise<void> => {
+    if (sessionState.kind !== "signed_in") {
+      return;
+    }
+    const currentPayday = sessionState.session.user.payCycleNextDate;
+    if (!currentPayday) {
+      return;
+    }
+    const today = getLocalDateIso();
+    const dueDay = Number(currentPayday.split("-")[2]) || 1;
+    let nextDate = currentPayday;
+    let safety = 0;
+    while (nextDate <= today && safety < 240) {
+      nextDate = advanceDueDateByOneMonth(nextDate, dueDay);
+      safety += 1;
+    }
+    if (nextDate <= today) {
+      nextDate = advanceDueDateByOneMonth(today, dueDay);
+    }
+    setLedgerError(null);
+    try {
+      const updated = await updateProfile({ payCycleNextDate: nextDate });
+      setSessionState({ kind: "signed_in", session: updated });
+      setToast({
+        id: (toastSeqRef.current += 1),
+        text: `Payday moved to ${nextDate}.`,
+      });
+      await loadLedger(month, filterAccountId, filterType, debouncedSearchQuery);
+    } catch (err) {
+      setLedgerError(
+        err instanceof ApiClientError
+          ? err.message
+          : "Could not advance your payday date.",
+      );
+    }
   };
 
   const inspectAccount = (accountId: string): void => {
     setFilterAccountId(accountId);
     switchTab("transactions");
+  };
+
+  const resetSessionToSignedOut = (): void => {
+    setQuickAddOpen(false);
+    setToast(null);
+    setAccounts([]);
+    setCategories([]);
+    setTransactions([]);
+    setTransactionsTotalCount(0);
+    setTransactionsHasMore(false);
+    setLoadingMoreTransactions(false);
+    setSummary(EMPTY_SUMMARY);
+    setRecurringBills([]);
+    setBudgetsData(null);
+    setOverviewSummary(null);
+    setOverviewBudgets(null);
+    setRecentTransactions([]);
+    setTwoFactorOpen(false);
+    setFilterAccountId("");
+    setFilterType("all");
+    setSearchQuery("");
+    setDebouncedSearchQuery("");
+    setActiveTab("overview");
+    setAuthMode("login");
+    setInitialGoogleMfa(false);
+    setInitialAuthError(null);
+    setUnauthView("landing");
+    syncUrl("/", true);
+    runViewTransition(() => {
+      setSessionState({ kind: "signed_out" });
+    }, "landing-heading");
   };
 
   const handleSignOut = async (): Promise<void> => {
@@ -569,31 +781,12 @@ export function App() {
       await logoutAccount();
     } finally {
       setSigningOut(false);
-      setQuickAddOpen(false);
-      setToast(null);
-      setAccounts([]);
-      setCategories([]);
-      setTransactions([]);
-      setTransactionsTotalCount(0);
-      setTransactionsHasMore(false);
-      setLoadingMoreTransactions(false);
-      setSummary(EMPTY_SUMMARY);
-      setRecurringBills([]);
-      setBudgetsData(null);
-      setOverviewSummary(null);
-      setOverviewBudgets(null);
-      setRecentTransactions([]);
-      setTwoFactorOpen(false);
-      setFilterAccountId("");
-      setActiveTab("overview");
-      setAuthMode("login");
-      setInitialGoogleMfa(false);
-      setInitialAuthError(null);
-      setUnauthView("landing");
-      runViewTransition(() => {
-        setSessionState({ kind: "signed_out" });
-      }, "landing-heading");
+      resetSessionToSignedOut();
     }
+  };
+
+  const handleAccountDeleted = (): void => {
+    resetSessionToSignedOut();
   };
 
   const handleTotpUpdated = (totpEnabled: boolean): void => {
@@ -615,6 +808,7 @@ export function App() {
   ): void => {
     setBannerDismissed(isBannerDismissed(result.user.id));
     setActiveTab("overview");
+    syncUrl("/", true);
     setSessionState({
       kind: "signed_in",
       session: {
@@ -840,12 +1034,15 @@ export function App() {
                   categories={categories}
                   recentTransactions={recentTransactions}
                   loading={ledgerLoading}
-                  onRefresh={() => loadLedger(month, filterAccountId)}
+                  onRefresh={() =>
+                    loadLedger(month, filterAccountId, filterType, debouncedSearchQuery)
+                  }
                   onGoToTransactions={openAddTransaction}
                   onViewAllTransactions={() => switchTab("transactions")}
                   onGoToAccounts={() => switchTab("accounts")}
                   onGoToBudgets={() => switchTab("budgets")}
                   onGoToSecurity={() => switchTab("security")}
+                  onAdvancePayday={handleAdvancePayday}
                   onInspectAccount={inspectAccount}
                 />
               )}
@@ -855,6 +1052,8 @@ export function App() {
                   defaultCurrency={user.defaultCurrency}
                   month={month}
                   filterAccountId={filterAccountId}
+                  filterType={filterType}
+                  searchQuery={searchQuery}
                   accounts={accounts}
                   categories={categories}
                   transactions={transactions}
@@ -866,9 +1065,14 @@ export function App() {
                   openFormTrigger={openTxFormTrigger}
                   onMonthChange={setMonth}
                   onFilterAccountChange={setFilterAccountId}
+                  onFilterTypeChange={setFilterType}
+                  onSearchQueryChange={setSearchQuery}
+                  onDeleted={handleTransactionDeleted}
                   onLoadMore={loadMoreTransactions}
                   onGoToAccounts={() => switchTab("accounts")}
-                  onRefresh={() => loadLedger(month, filterAccountId)}
+                  onRefresh={() =>
+                    loadLedger(month, filterAccountId, filterType, debouncedSearchQuery)
+                  }
                 />
               )}
 
@@ -879,7 +1083,9 @@ export function App() {
                   categories={categories}
                   loading={ledgerLoading}
                   onInspectAccount={inspectAccount}
-                  onRefresh={() => loadLedger(month, filterAccountId)}
+                  onRefresh={() =>
+                    loadLedger(month, filterAccountId, filterType, debouncedSearchQuery)
+                  }
                 />
               )}
 
@@ -891,7 +1097,9 @@ export function App() {
                   categories={categories}
                   budgetsData={budgetsData}
                   loading={ledgerLoading}
-                  onRefresh={() => loadLedger(month, filterAccountId)}
+                  onRefresh={() =>
+                    loadLedger(month, filterAccountId, filterType, debouncedSearchQuery)
+                  }
                   onGoToAccounts={() => switchTab("accounts")}
                 />
               )}
@@ -919,8 +1127,14 @@ export function App() {
                         kind: "signed_in",
                         session: updatedSession,
                       });
-                      await loadLedger(month, filterAccountId);
+                      await loadLedger(
+                        month,
+                        filterAccountId,
+                        filterType,
+                        debouncedSearchQuery,
+                      );
                     }}
+                    onAccountDeleted={handleAccountDeleted}
                   />
                   <ThemePreferenceSelector
                     theme={theme}
@@ -932,7 +1146,11 @@ export function App() {
                     open={twoFactorOpen}
                     onToggle={setTwoFactorOpen}
                   />
-                  <DataExportPanel />
+                  <DataExportPanel
+                    onRestored={() =>
+                      loadLedger(month, filterAccountId, filterType, debouncedSearchQuery)
+                    }
+                  />
                 </div>
               )}
             </div>
@@ -1053,12 +1271,26 @@ export function App() {
             aria-live="polite"
             className="pointer-events-none fixed inset-x-0 bottom-[calc(5rem+env(safe-area-inset-bottom,0px))] z-40 flex justify-center px-4 lg:bottom-6"
           >
-            <p
+            <div
               data-state={toastPresence.dataState}
-              className="motion-toast rounded-lg border border-border bg-foreground px-4 py-2.5 text-sm font-medium text-background shadow-md"
+              className="motion-toast pointer-events-auto flex items-center gap-3 rounded-lg border border-border bg-foreground px-4 py-1.5 text-sm font-medium text-background shadow-md"
             >
-              {lastToastRef.current}
-            </p>
+              <span className="py-1">{lastToastRef.current.text}</span>
+              {lastToastRef.current.undoTx && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = lastToastRef.current.undoTx;
+                    if (target) {
+                      void handleUndoDelete(target);
+                    }
+                  }}
+                  className="motion-crisp inline-flex min-h-11 items-center rounded px-2 text-sm font-semibold underline underline-offset-4 hover:opacity-85"
+                >
+                  Undo
+                </button>
+              )}
+            </div>
           </div>
         )}
       </div>
@@ -1140,6 +1372,7 @@ export function App() {
                     onClick={() => {
                       setServerStatus("warming");
                       setUnauthView("landing");
+                      syncUrl("/", true);
                       runViewTransition(() => {
                         setSessionState({ kind: "signed_out" });
                       }, "landing-heading");
@@ -1178,9 +1411,13 @@ export function App() {
                   setInitialGoogleMfa(false);
                   setInitialAuthError(null);
                   setBannerDismissed(isBannerDismissed(session.user.id));
+                  syncUrl(
+                    session.needsOnboarding ? "/" : buildPathForAppTab(activeTab),
+                    true,
+                  );
                   runViewTransition(() => {
                     setSessionState({ kind: "signed_in", session });
-                  }, session.needsOnboarding ? "onboarding-heading" : "safe-to-spend-heading");
+                  }, session.needsOnboarding ? "onboarding-heading" : TAB_HEADING_IDS[activeTab]);
                 }}
               />
             </div>

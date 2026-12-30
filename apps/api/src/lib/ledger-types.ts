@@ -6,7 +6,7 @@ import type {
   CategoryKind,
   NonTransferTransactionType,
   Transaction,
-  TransactionType,
+  TransactionTypeFilter,
 } from "@finance-tracker/shared";
 
 export interface LedgerRepository {
@@ -52,7 +52,8 @@ export interface LedgerRepository {
     userId: string;
     accountId?: string;
     month?: string;
-    type?: TransactionType;
+    type?: TransactionTypeFilter;
+    q?: string;
     limit: number;
     offset: number;
   }): Promise<{

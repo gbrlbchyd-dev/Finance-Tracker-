@@ -5,6 +5,7 @@ import {
   verify as cryptoVerify,
   type JsonWebKey,
 } from "node:crypto";
+import { createCircuitBreaker } from "./circuit-breaker.js";
 import { constantTimeEqual } from "./crypto.js";
 
 const GOOGLE_AUTHORIZE_URL = "https://accounts.google.com/o/oauth2/v2/auth";
@@ -118,6 +119,16 @@ export function createDefaultGoogleOAuthVerifier(config: {
   now?: () => number;
 }): GoogleOAuthVerifier {
   const nowFn = config.now ?? Date.now;
+  const tokenBreaker = createCircuitBreaker({
+    failureThreshold: 5,
+    resetTimeoutMs: 30_000,
+    now: nowFn,
+  });
+  const jwksBreaker = createCircuitBreaker({
+    failureThreshold: 5,
+    resetTimeoutMs: 30_000,
+    now: nowFn,
+  });
   let cachedKeys: GoogleJwk[] = [];
   let cacheExpiresAt = 0;
 
@@ -127,20 +138,22 @@ export function createDefaultGoogleOAuthVerifier(config: {
       return cachedKeys;
     }
 
-    const res = await fetch(GOOGLE_JWKS_URL, {
-      method: "GET",
-      signal: AbortSignal.timeout(10_000),
+    return jwksBreaker.execute(async () => {
+      const res = await fetch(GOOGLE_JWKS_URL, {
+        method: "GET",
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (!res.ok) {
+        throw new Error("Could not fetch Google signing keys");
+      }
+      const body = (await res.json()) as GoogleJwksResponse;
+      if (!Array.isArray(body.keys) || body.keys.length === 0) {
+        throw new Error("Google signing keys response was empty");
+      }
+      cachedKeys = body.keys;
+      cacheExpiresAt = nowMs + JWKS_CACHE_TTL_MS;
+      return cachedKeys;
     });
-    if (!res.ok) {
-      throw new Error("Could not fetch Google signing keys");
-    }
-    const body = (await res.json()) as GoogleJwksResponse;
-    if (!Array.isArray(body.keys) || body.keys.length === 0) {
-      throw new Error("Google signing keys response was empty");
-    }
-    cachedKeys = body.keys;
-    cacheExpiresAt = nowMs + JWKS_CACHE_TTL_MS;
-    return cachedKeys;
   }
 
   return {
@@ -154,15 +167,18 @@ export function createDefaultGoogleOAuthVerifier(config: {
         code_verifier: input.codeVerifier,
       });
 
-      const tokenRes = await fetch(GOOGLE_TOKEN_URL, {
-        method: "POST",
-        headers: { "Content-Type": "application/x-www-form-urlencoded" },
-        body: formBody.toString(),
-        signal: AbortSignal.timeout(10_000),
+      const tokenRes = await tokenBreaker.execute(async () => {
+        const res = await fetch(GOOGLE_TOKEN_URL, {
+          method: "POST",
+          headers: { "Content-Type": "application/x-www-form-urlencoded" },
+          body: formBody.toString(),
+          signal: AbortSignal.timeout(10_000),
+        });
+        if (!res.ok) {
+          throw new Error("Google token exchange failed");
+        }
+        return res;
       });
-      if (!tokenRes.ok) {
-        throw new Error("Google token exchange failed");
-      }
 
       const tokenJson = (await tokenRes.json()) as { id_token?: unknown };
       const idToken =

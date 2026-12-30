@@ -13,6 +13,11 @@ coverage/
 .env
 .env.*
 !.env.example
+*.pem
+*.key
+client_secret*.json
+.dev.vars
+.mcp.local.json
 
 # Logs
 *.log

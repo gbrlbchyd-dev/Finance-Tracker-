@@ -188,3 +188,25 @@ export const ExportJsonResponseSchema = z.object({
   budgets: z.array(ExportBudgetRecordSchema),
 });
 export type ExportJsonResponse = z.infer<typeof ExportJsonResponseSchema>;
+
+export const ImportBackupRequestSchema = z.object({
+  mode: z.enum(["preview", "commit"]).default("preview"),
+  backup: ExportJsonResponseSchema,
+});
+export type ImportBackupRequest = z.infer<typeof ImportBackupRequestSchema>;
+
+export const ImportCountsSchema = z.object({
+  accounts: z.number().int().nonnegative(),
+  categories: z.number().int().nonnegative(),
+  transactions: z.number().int().nonnegative(),
+  recurringBills: z.number().int().nonnegative(),
+  budgets: z.number().int().nonnegative(),
+});
+export type ImportCounts = z.infer<typeof ImportCountsSchema>;
+
+export const ImportBackupResponseSchema = z.object({
+  mode: z.enum(["preview", "commit"]),
+  imported: ImportCountsSchema,
+  skipped: ImportCountsSchema,
+});
+export type ImportBackupResponse = z.infer<typeof ImportBackupResponseSchema>;

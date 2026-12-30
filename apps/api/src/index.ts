@@ -10,12 +10,14 @@ import { createPgOnboardingRepository } from "./db/onboarding-repository.js";
 import { checkDatabaseHealth, createDatabasePool } from "./db/pool.js";
 import { createPgSlice5Repository } from "./db/slice5-repository.js";
 import { deriveEncryptionKey } from "./lib/crypto.js";
+import { createPgIdempotencyStore } from "./lib/idempotency.js";
 import { createLogger } from "./lib/logger.js";
 import { hasBuiltWebApp } from "./lib/static-web.js";
 
 const logger = createLogger();
 const env = loadEnv();
-const pool = createDatabasePool(env);
+const pool = createDatabasePool(env, logger);
+const idempotencyStore = createPgIdempotencyStore(pool);
 const authRepo = createPgAuthRepository(pool);
 const onboardingRepo = createPgOnboardingRepository(pool);
 const ledgerRepo = createPgLedgerRepository(pool);
@@ -74,6 +76,7 @@ const app = createApp({
     ledgerRepo,
     dashboardRepo,
     slice5Repo,
+    idempotencyStore,
     frontendOrigin: canonicalAppOrigin,
     additionalAllowedOrigins,
     cookieSecure: env.COOKIE_SECURE,

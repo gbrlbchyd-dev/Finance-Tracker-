@@ -10,6 +10,20 @@ export function createHealthRoute(options: {
 }): Hono<{ Variables: AppVariables }> {
   const router = new Hono<{ Variables: AppVariables }>();
 
+  // Instance-local liveness check for platform routing/health probes.
+  router.get("/live", (c) => {
+    c.header("Cache-Control", "no-store");
+    return c.json(
+      {
+        status: "ok",
+        service: "finance-tracker-api",
+        timestamp: new Date().toISOString(),
+      },
+      200,
+    );
+  });
+
+  // Deep readiness check including PostgreSQL connectivity.
   router.get("/", async (c) => {
     const database = await options.checkDatabase();
     const isHealthy = database.status === "connected";

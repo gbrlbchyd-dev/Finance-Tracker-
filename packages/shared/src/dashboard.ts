@@ -146,6 +146,7 @@ export const PayRecurringBillRequestSchema = z.object({
   accountId: UuidSchema.nullish(),
   categoryId: UuidSchema.nullish(),
   paidOn: IsoDateSchema.optional(),
+  expectedNextDueDate: IsoDateSchema.optional(),
   recordTransaction: z.boolean().default(true),
 });
 export type PayRecurringBillRequest = z.infer<

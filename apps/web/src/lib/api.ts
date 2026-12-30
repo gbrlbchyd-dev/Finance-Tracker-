@@ -10,6 +10,7 @@ import {
   CategoryResponseSchema,
   DashboardSummaryResponseSchema,
   HealthResponseSchema,
+  ImportBackupResponseSchema,
   LoginResponseSchema,
   MeResponseSchema,
   OkResponseSchema,
@@ -29,6 +30,7 @@ import {
   type BudgetsListResponse,
   type CategoriesListResponse,
   type CategoryResponse,
+  type ChangePasswordRequest,
   type CreateAccountRequest,
   type CreateBudgetRequest,
   type CreateCategoryRequest,
@@ -37,9 +39,12 @@ import {
   type CreateTransferRequest,
   type DashboardSummaryQuery,
   type DashboardSummaryResponse,
+  type DeleteAccountRequest,
   type ExportDataset,
   type GoogleMfaVerifyRequest,
   type HealthResponse,
+  type ImportBackupRequest,
+  type ImportBackupResponse,
   type LoginRequest,
   type LoginResponse,
   type MeResponse,
@@ -71,8 +76,17 @@ interface SchemaParser<T> {
 }
 
 const SLOW_SERVER_THRESHOLD_MS = 1_500;
-const DEFAULT_TIMEOUT_MS = 75_000;
-const WARMUP_RETRY_DELAY_MS = 2_500;
+const DEFAULT_TIMEOUT_MS = 20_000;
+const COLD_START_TIMEOUT_MS = 75_000;
+const WARMUP_RETRY_BASE_MS = 1_500;
+const WARMUP_RETRY_MAX_MS = 3_500;
+
+export function generateIdempotencyKey(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return `pm-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
+}
 
 function resolveApiBaseUrl(): string {
   const configured = import.meta.env?.VITE_API_BASE_URL?.trim() ?? "";
@@ -109,6 +123,7 @@ export interface RequestOptions {
   signal?: AbortSignal;
   onSlowServer?: () => void;
   timeoutMs?: number;
+  idempotencyKey?: string;
 }
 
 function isJsonContentType(response: Response): boolean {
@@ -159,6 +174,9 @@ async function requestJson<T>(
   if (options.body !== undefined) {
     headers["Content-Type"] = "application/json";
   }
+  if (options.idempotencyKey) {
+    headers["Idempotency-Key"] = options.idempotencyKey;
+  }
 
   try {
     const response = await fetch(buildApiUrl(path), {
@@ -204,7 +222,7 @@ async function requestJson<T>(
       throw new ApiClientError(
         502,
         "API_PROXY_MISCONFIGURED",
-        "The app received a web page instead of API data. Verify the /api/* rewrite rule on your hosting service.",
+        "Could not reach the ledger service. Please refresh the page or try again shortly.",
       );
     }
 
@@ -225,7 +243,7 @@ async function requestJson<T>(
       throw new ApiClientError(
         408,
         "REQUEST_TIMEOUT",
-        "The server is still waking up (free-tier cold starts can take up to a minute). Please try again.",
+        "The server took too long to respond. Please check your connection and try again.",
       );
     }
     if (options.signal?.aborted) {
@@ -235,7 +253,7 @@ async function requestJson<T>(
       throw new ApiClientError(
         0,
         "NETWORK_ERROR",
-        "Could not connect to the API. Check your internet connection or verify the API origin and /api/* rewrite configuration.",
+        "Could not connect right now. Check your internet connection and try again.",
       );
     }
     throw new ApiClientError(
@@ -255,42 +273,51 @@ async function requestJson<T>(
 export interface SlowOption {
   signal?: AbortSignal;
   onSlowServer?: () => void;
+  idempotencyKey?: string;
 }
 
 export function fetchHealth(options: SlowOption = {}): Promise<HealthResponse> {
   return requestJson("/api/health", HealthResponseSchema, {
     method: "GET",
+    timeoutMs: COLD_START_TIMEOUT_MS,
     ...options,
   });
 }
 
 /**
  * Silently wakes a sleeping free-tier API + database connection pool before
- * the user submits the registration or sign-in form. Retries once on transient
- * gateway responses (502/503/504).
+ * the user submits the registration or sign-in form. Retries up to twice on
+ * transient gateway responses (502/503/504) with bounded jittered backoff.
  */
 export async function warmUpServer(
   options: SlowOption = {},
 ): Promise<HealthResponse> {
-  try {
-    return await fetchHealth(options);
-  } catch (error) {
-    if (
-      options.signal?.aborted ||
-      !(error instanceof ApiClientError) ||
-      (error.status !== 502 && error.status !== 503 && error.status !== 504) ||
-      error.code === "API_PROXY_MISCONFIGURED"
-    ) {
-      throw error;
+  let attempt = 0;
+  for (;;) {
+    try {
+      return await fetchHealth(options);
+    } catch (error) {
+      attempt += 1;
+      if (
+        attempt > 2 ||
+        options.signal?.aborted ||
+        !(error instanceof ApiClientError) ||
+        (error.status !== 502 && error.status !== 503 && error.status !== 504) ||
+        error.code === "API_PROXY_MISCONFIGURED"
+      ) {
+        throw error;
+      }
+      const base = Math.min(WARMUP_RETRY_MAX_MS, WARMUP_RETRY_BASE_MS * attempt);
+      const jitter = Math.floor(Math.random() * 500);
+      await waitWithSignal(base + jitter, options.signal);
     }
-    await waitWithSignal(WARMUP_RETRY_DELAY_MS, options.signal);
-    return fetchHealth(options);
   }
 }
 
 export function fetchMe(options: SlowOption = {}): Promise<MeResponse> {
   return requestJson("/api/me", MeResponseSchema, {
     method: "GET",
+    timeoutMs: COLD_START_TIMEOUT_MS,
     ...options,
   });
 }
@@ -488,6 +515,7 @@ export function listTransactions(
   if (query.accountId) params.set("accountId", query.accountId);
   if (query.month) params.set("month", query.month);
   if (query.type) params.set("type", query.type);
+  if (query.q && query.q.trim().length > 0) params.set("q", query.q.trim());
   if (query.limit !== undefined) params.set("limit", String(query.limit));
   if (query.offset !== undefined) params.set("offset", String(query.offset));
   const qs = params.toString();
@@ -727,4 +755,38 @@ export async function downloadExportFile(
   globalThis.setTimeout(() => URL.revokeObjectURL(objectUrl), 1_000);
 
   return filename;
+}
+
+export function changePassword(
+  input: ChangePasswordRequest,
+  options: SlowOption = {},
+): Promise<OkResponse> {
+  return requestJson("/api/me/password", OkResponseSchema, {
+    method: "POST",
+    body: input,
+    ...options,
+  });
+}
+
+export function deleteOwnAccount(
+  input: DeleteAccountRequest,
+  options: SlowOption = {},
+): Promise<OkResponse> {
+  return requestJson("/api/me", OkResponseSchema, {
+    method: "DELETE",
+    body: input,
+    ...options,
+  });
+}
+
+export function importBackup(
+  input: ImportBackupRequest,
+  options: SlowOption = {},
+): Promise<ImportBackupResponse> {
+  return requestJson("/api/export/import", ImportBackupResponseSchema, {
+    method: "POST",
+    body: input,
+    timeoutMs: 45_000,
+    ...options,
+  });
 }
