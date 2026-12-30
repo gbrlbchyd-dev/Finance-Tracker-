@@ -9,6 +9,7 @@ import {
 } from "react";
 import { ICON_STROKE_WIDTH } from "@/components/ui/icons";
 import { cn } from "@/lib/cn";
+import { MOTION_EXIT_MS, useAnimatedPresence } from "@/lib/motion";
 
 export interface SelectOption {
   value: string;
@@ -96,6 +97,8 @@ export function Select({
   const [highlightedIndex, setHighlightedIndex] = useState(0);
 
   const isMobile = useIsMobileViewport();
+  const mobilePresence = useAnimatedPresence(open && isMobile, MOTION_EXIT_MS);
+  const desktopPresence = useAnimatedPresence(open && !isMobile, MOTION_EXIT_MS);
   const containerRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const listboxRef = useRef<HTMLDivElement>(null);
@@ -339,7 +342,7 @@ export function Select({
                 }}
                 onClick={() => selectOption(option)}
                 className={cn(
-                  "flex min-h-11 w-full cursor-pointer touch-manipulation items-center justify-between gap-3 rounded-md px-3 py-2 font-sans text-sm transition-colors",
+                  "motion-crisp flex min-h-11 w-full cursor-pointer touch-manipulation items-center justify-between gap-3 rounded-md px-3 py-2 font-sans text-sm",
                   isSelected
                     ? "bg-primary-wash font-medium text-foreground"
                     : isHighlighted
@@ -396,7 +399,7 @@ export function Select({
         onClick={() => (open ? closeMenu(true) : openMenu())}
         onKeyDown={handleTriggerKeyDown}
         className={cn(
-          "menu-hover-surface flex min-h-11 w-full touch-manipulation items-center justify-between gap-2 rounded-md border border-border-control bg-surface px-3 py-2 text-left font-sans text-sm font-medium text-foreground disabled:cursor-not-allowed disabled:opacity-60",
+          "motion-crisp menu-hover-surface flex min-h-11 w-full touch-manipulation items-center justify-between gap-2 rounded-md border border-border-control bg-surface px-3 py-2 text-left font-sans text-sm font-medium text-foreground disabled:cursor-not-allowed disabled:opacity-60",
           open && "border-primary",
         )}
       >
@@ -410,7 +413,7 @@ export function Select({
         </span>
         <ChevronDown
           className={cn(
-            "h-4 w-4 shrink-0 text-muted-foreground",
+            "motion-transform h-4 w-4 shrink-0 text-muted-foreground",
             open && "rotate-180",
           )}
           strokeWidth={ICON_STROKE_WIDTH}
@@ -418,15 +421,24 @@ export function Select({
         />
       </button>
 
-      {open && !isMobile && (
-        <div className="absolute top-[calc(100%+0.375rem)] left-0 z-40 w-full min-w-[14rem] max-w-[min(22rem,calc(100vw-2rem))] overflow-hidden rounded-lg border border-border bg-surface shadow-sm">
+      {desktopPresence.mounted && (
+        <div
+          data-state={desktopPresence.dataState}
+          className={cn(
+            "motion-popover absolute top-[calc(100%+0.375rem)] left-0 z-40 w-full min-w-[14rem] max-w-[min(22rem,calc(100vw-2rem))] origin-top-left overflow-hidden rounded-lg border border-border bg-surface shadow-sm",
+            desktopPresence.dataState === "closed" && "pointer-events-none",
+          )}
+        >
           {listContent}
         </div>
       )}
 
-      {open && isMobile && (
+      {mobilePresence.mounted && (
         <div
-          className="fixed inset-0 z-50 flex flex-col justify-end"
+          className={cn(
+            "fixed inset-0 z-50 flex flex-col justify-end",
+            mobilePresence.dataState === "closed" && "pointer-events-none",
+          )}
           role="dialog"
           aria-modal="true"
           aria-labelledby={titleId}
@@ -439,10 +451,14 @@ export function Select({
         >
           <div
             aria-hidden="true"
+            data-state={mobilePresence.dataState}
             onClick={() => closeMenu(true)}
-            className="fixed inset-0 bg-black/45"
+            className="motion-backdrop fixed inset-0 bg-black/48"
           />
-          <div className="relative z-10 flex max-h-[60vh] flex-col rounded-t-xl border-t border-border bg-surface pb-[max(0.75rem,env(safe-area-inset-bottom,0px))] text-foreground shadow-lg">
+          <div
+            data-state={mobilePresence.dataState}
+            className="motion-sheet relative z-10 flex max-h-[60vh] flex-col rounded-t-xl border-t border-border bg-surface pb-[max(0.75rem,env(safe-area-inset-bottom,0px))] text-foreground shadow-lg"
+          >
             <div
               aria-hidden="true"
               className="mx-auto mt-2 h-1 w-9 shrink-0 rounded-full bg-border"
@@ -455,7 +471,7 @@ export function Select({
                 type="button"
                 aria-label="Close"
                 onClick={() => closeMenu(true)}
-                className="inline-flex min-h-11 min-w-11 touch-manipulation items-center justify-center rounded-md text-muted-foreground hover:text-foreground"
+                className="motion-crisp inline-flex min-h-11 min-w-11 touch-manipulation items-center justify-center rounded-md text-muted-foreground hover:text-foreground"
               >
                 <X className="h-4 w-4" strokeWidth={ICON_STROKE_WIDTH} aria-hidden="true" />
               </button>

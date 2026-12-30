@@ -9,6 +9,7 @@ import type { ServerConnectionStatus } from "@/components/auth/auth-screen";
 import { Button } from "@/components/ui/button";
 import { PaydayMarginGauge } from "@/components/ui/data-viz";
 import { ICON_STROKE_WIDTH } from "@/components/ui/icons";
+import { scrollIntoViewCalm } from "@/lib/motion";
 
 type SpecimenCurrency = "PHP" | "USD" | "JPY";
 
@@ -233,13 +234,7 @@ export function LandingPage({
       return;
     }
     event.preventDefault();
-    const reduceMotion = window.matchMedia?.(
-      "(prefers-reduced-motion: reduce)",
-    ).matches;
-    target.scrollIntoView({
-      behavior: reduceMotion ? "auto" : "smooth",
-      block: "start",
-    });
+    scrollIntoViewCalm(target, "start");
   };
   const [currency, setCurrency] = useState<SpecimenCurrency>("PHP");
   const [horizonId, setHorizonId] = useState<"3d" | "7d" | "14d">("14d");
@@ -437,8 +432,8 @@ export function LandingPage({
                       onClick={() => setCurrency(code)}
                       className={
                         active
-                          ? "motion-crisp motion-spring tabular-mono min-h-11 min-w-11 whitespace-nowrap rounded-[5px] bg-primary px-2.5 text-xs font-medium text-primary-foreground motion-safe:active:scale-[0.96]"
-                          : "motion-crisp motion-spring tabular-mono min-h-11 min-w-11 whitespace-nowrap rounded-[5px] px-2.5 text-xs font-medium text-muted-foreground hover:text-foreground motion-safe:active:scale-[0.96]"
+                          ? "motion-crisp tabular-mono min-h-11 min-w-11 whitespace-nowrap rounded-[5px] bg-primary px-2.5 text-xs font-medium text-primary-foreground motion-safe:active:scale-[0.985]"
+                          : "motion-crisp tabular-mono min-h-11 min-w-11 whitespace-nowrap rounded-[5px] px-2.5 text-xs font-medium text-muted-foreground hover:text-foreground motion-safe:active:scale-[0.985]"
                       }
                     >
                       {code}
@@ -541,18 +536,22 @@ export function LandingPage({
                             aria-hidden="true"
                             className="flex h-24 w-full max-w-9 items-end justify-center gap-1 sm:max-w-10"
                           >
-                            <span
-                              className={`motion-crisp w-1/2 rounded-t-[2px] ${
-                                isSelected ? "bar-hatched-primary" : "bg-primary/45"
-                              }`}
-                              style={{ height: `${incomePct}%` }}
-                            />
-                            <span
-                              className={`motion-crisp w-1/2 rounded-t-[2px] ${
-                                isSelected ? "bar-hatched-warning" : "bg-warning/45"
-                              }`}
-                              style={{ height: `${expensePct}%` }}
-                            />
+                            <span className="h-full w-1/2 overflow-hidden rounded-t-[2px]">
+                              <span
+                                className={`motion-data block h-full w-full rounded-t-[2px] ${
+                                  isSelected ? "bar-hatched-primary" : "bg-primary/45"
+                                }`}
+                                style={{ transform: `translateY(${100 - incomePct}%)` }}
+                              />
+                            </span>
+                            <span className="h-full w-1/2 overflow-hidden rounded-t-[2px]">
+                              <span
+                                className={`motion-data block h-full w-full rounded-t-[2px] ${
+                                  isSelected ? "bar-hatched-warning" : "bg-warning/45"
+                                }`}
+                                style={{ transform: `translateY(${100 - expensePct}%)` }}
+                              />
+                            </span>
                           </span>
                           <span
                             className={`tabular-mono text-xs ${
@@ -637,10 +636,10 @@ export function LandingPage({
                               aria-hidden="true"
                               className={
                                 checked && withinHorizon
-                                  ? "motion-spring inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-[4px] border border-primary bg-primary text-primary-foreground"
+                                  ? "motion-crisp inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-[4px] border border-primary bg-primary text-primary-foreground"
                                   : checked
-                                    ? "motion-spring inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-[4px] border border-warning bg-warning-wash text-warning"
-                                    : "motion-spring inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-[4px] border border-border-control bg-background"
+                                    ? "motion-crisp inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-[4px] border border-warning bg-warning-wash text-warning"
+                                    : "motion-crisp inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-[4px] border border-border-control bg-background"
                               }
                             >
                               {checked && (
@@ -695,7 +694,7 @@ export function LandingPage({
           {PRINCIPLES.map((item) => (
             <li
               key={item.index}
-              className="scroll-reveal grid grid-cols-1 gap-1.5 py-5 sm:grid-cols-[3rem_1fr] sm:gap-4"
+              className="grid grid-cols-1 gap-1.5 py-5 sm:grid-cols-[3rem_1fr] sm:gap-4"
             >
               <span className="tabular-mono text-xs font-medium text-muted-foreground sm:pt-1">
                 {item.index}
@@ -716,7 +715,7 @@ export function LandingPage({
       {/* Tier 3: 3-step onboarding preview */}
       <section
         aria-labelledby="setup-preview-heading"
-        className="scroll-reveal space-y-5"
+        className="space-y-5"
       >
         <div className="space-y-1">
           <h2

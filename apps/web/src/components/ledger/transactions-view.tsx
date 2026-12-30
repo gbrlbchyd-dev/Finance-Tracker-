@@ -530,7 +530,7 @@ export function TransactionsView({
                 setSearchQuery("");
                 onFilterAccountChange("");
               }}
-              className="min-h-11 shrink-0 touch-manipulation px-2 text-xs font-medium text-primary-text underline-offset-4 hover:underline"
+              className="motion-crisp min-h-11 shrink-0 touch-manipulation px-2 text-xs font-medium text-primary-text underline-offset-4 hover:underline"
             >
               Clear filters
             </button>
@@ -770,7 +770,7 @@ export function TransactionsView({
                             disabled={busy}
                             aria-expanded={isEditing}
                             aria-label={`Edit ${entryLabel}`}
-                            className="flex min-h-11 w-full touch-manipulation flex-col gap-0.5 px-4 py-3 text-left hover:bg-muted/40 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring md:hidden"
+                            className="motion-crisp flex min-h-11 w-full touch-manipulation flex-col gap-0.5 px-4 py-3 text-left hover:bg-muted/40 active:bg-muted/60 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring md:hidden"
                           >
                             <span className="flex w-full min-w-0 items-baseline justify-between gap-3">
                               <span className="min-w-0 truncate text-sm font-medium text-foreground">
@@ -802,7 +802,7 @@ export function TransactionsView({
                           </button>
 
                           {/* Desktop ledger row */}
-                          <div className="group hidden px-4 py-2.5 hover:bg-muted/30 md:grid md:grid-cols-[minmax(0,1.5fr)_minmax(0,0.9fr)_minmax(0,0.8fr)_minmax(7rem,0.8fr)_4.75rem] md:items-center md:gap-4">
+                          <div className="motion-crisp group hidden px-4 py-2.5 hover:bg-muted/30 md:grid md:grid-cols-[minmax(0,1.5fr)_minmax(0,0.9fr)_minmax(0,0.8fr)_minmax(7rem,0.8fr)_4.75rem] md:items-center md:gap-4">
                             <div className="flex min-w-0 items-center gap-2">
                               <EntryIcon
                                 className="h-4 w-4 shrink-0 text-muted-foreground"
@@ -848,7 +848,7 @@ export function TransactionsView({
                                 disabled={busy}
                                 aria-expanded={isEditing}
                                 aria-label={`Edit ${entryLabel}`}
-                                className="inline-flex min-h-9 items-center gap-1 rounded-md px-2 text-xs text-muted-foreground opacity-70 hover:bg-muted hover:text-foreground group-hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-ring"
+                                className="motion-crisp inline-flex min-h-9 items-center gap-1 rounded-md px-2 text-xs text-muted-foreground opacity-70 hover:bg-muted hover:text-foreground group-hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-ring"
                               >
                                 <Pencil
                                   className="h-3.5 w-3.5"
@@ -861,7 +861,7 @@ export function TransactionsView({
                           </div>
 
                           {isEditing && (
-                            <div className="border-t border-border bg-background p-4">
+                            <div className="reveal-discrete border-t border-border bg-background p-4">
                               <div className="space-y-3 border-l-2 border-primary bg-surface p-4">
                                 {isTransfer && (
                                   <p className="text-xs text-muted-foreground">

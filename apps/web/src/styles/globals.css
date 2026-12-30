@@ -107,16 +107,31 @@
     --destructive-wash: color-mix(in oklab, var(--destructive) 10%, var(--surface));
   }
 
-  --motion-duration: 150ms;
-  --motion-ease: cubic-bezier(0.2, 0, 0, 1);
-  --motion-spring: cubic-bezier(0.2, 0, 0, 1);
+  /* Editorial ledger motion tokens (calm deceleration, faster exits, zero bounce) */
+  --motion-duration-enter: 200ms;
+  --motion-duration-exit: 140ms;
+  --motion-duration-state: 150ms;
+  --motion-duration-data: 220ms;
 
-  @supports (transition-timing-function: linear(0, 1)) {
-    --motion-spring: linear(0, 0.34 14%, 0.78 32%, 1.03 56%, 1.01 76%, 1);
-  }
+  --motion-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --motion-ease-in: cubic-bezier(0.4, 0, 1, 1);
+  --motion-ease-in-out: cubic-bezier(0.4, 0, 0.2, 1);
+
+  /* Compatibility aliases */
+  --motion-duration: var(--motion-duration-state);
+  --motion-ease: var(--motion-ease-in-out);
 
   accent-color: var(--primary);
   scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --motion-duration-enter: 0ms;
+    --motion-duration-exit: 0ms;
+    --motion-duration-state: 0ms;
+    --motion-duration-data: 0ms;
+  }
 }
 
 @theme inline {
@@ -210,20 +225,34 @@
 }
 
 .motion-crisp {
-  transition-property: color, background-color, border-color, opacity, scale;
-  transition-duration: var(--motion-duration);
-  transition-timing-function: var(--motion-ease);
+  transition-property: color, background-color, border-color, opacity, transform, scale, rotate;
+  transition-duration: var(--motion-duration-state);
+  transition-timing-function: var(--motion-ease-in-out);
 }
 
-.motion-spring {
-  transition-property: scale;
-  transition-duration: 240ms;
-  transition-timing-function: var(--motion-spring);
+.motion-transform {
+  transition-property: transform, scale, rotate, opacity;
+  transition-duration: var(--motion-duration-state);
+  transition-timing-function: var(--motion-ease-in-out);
+}
+
+.motion-data {
+  transition-property: transform, opacity;
+  transition-duration: var(--motion-duration-data);
+  transition-timing-function: var(--motion-ease-in-out);
+}
+
+.margin-gauge-fill {
+  transition-property: stroke-dashoffset, stroke;
+  transition-duration: var(--motion-duration-data);
+  transition-timing-function: var(--motion-ease-out);
 }
 
 @media (prefers-reduced-motion: reduce) {
   .motion-crisp,
-  .motion-spring {
+  .motion-transform,
+  .motion-data,
+  .margin-gauge-fill {
     transition-duration: 0ms;
   }
 }
@@ -280,12 +309,160 @@
     }
   }
 
+  @keyframes ft-fade-in {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+
+  @keyframes ft-fade-out {
+    from {
+      opacity: 1;
+    }
+    to {
+      opacity: 0;
+    }
+  }
+
+  @keyframes ft-sheet-in {
+    from {
+      opacity: 0;
+      transform: translate3d(0, 24px, 0);
+    }
+    to {
+      opacity: 1;
+      transform: translate3d(0, 0, 0);
+    }
+  }
+
+  @keyframes ft-sheet-out {
+    from {
+      opacity: 1;
+      transform: translate3d(0, 0, 0);
+    }
+    to {
+      opacity: 0;
+      transform: translate3d(0, 20px, 0);
+    }
+  }
+
+  @keyframes ft-modal-in {
+    from {
+      opacity: 0;
+      transform: translate3d(0, 10px, 0) scale(0.985);
+    }
+    to {
+      opacity: 1;
+      transform: translate3d(0, 0, 0) scale(1);
+    }
+  }
+
+  @keyframes ft-modal-out {
+    from {
+      opacity: 1;
+      transform: translate3d(0, 0, 0) scale(1);
+    }
+    to {
+      opacity: 0;
+      transform: translate3d(0, 8px, 0) scale(0.985);
+    }
+  }
+
+  @keyframes ft-popover-in {
+    from {
+      opacity: 0;
+      transform: translate3d(0, -4px, 0) scale(0.985);
+    }
+    to {
+      opacity: 1;
+      transform: translate3d(0, 0, 0) scale(1);
+    }
+  }
+
+  @keyframes ft-popover-out {
+    from {
+      opacity: 1;
+      transform: translate3d(0, 0, 0) scale(1);
+    }
+    to {
+      opacity: 0;
+      transform: translate3d(0, -4px, 0) scale(0.985);
+    }
+  }
+
+  @keyframes ft-toast-in {
+    from {
+      opacity: 0;
+      transform: translate3d(0, 8px, 0);
+    }
+    to {
+      opacity: 1;
+      transform: translate3d(0, 0, 0);
+    }
+  }
+
+  @keyframes ft-toast-out {
+    from {
+      opacity: 1;
+      transform: translate3d(0, 0, 0);
+    }
+    to {
+      opacity: 0;
+      transform: translate3d(0, 6px, 0);
+    }
+  }
+
   ::view-transition-old(main-stage) {
-    animation: ft-stage-out 130ms var(--motion-ease) both;
+    animation: ft-stage-out var(--motion-duration-exit) var(--motion-ease-in) both;
   }
 
   ::view-transition-new(main-stage) {
-    animation: ft-stage-in 180ms var(--motion-ease) both;
+    animation: ft-stage-in var(--motion-duration-enter) var(--motion-ease-out) both;
+  }
+
+  .motion-backdrop[data-state="open"] {
+    animation: ft-fade-in var(--motion-duration-enter) var(--motion-ease-out) both;
+  }
+
+  .motion-backdrop[data-state="closed"] {
+    animation: ft-fade-out var(--motion-duration-exit) var(--motion-ease-in) both;
+  }
+
+  .motion-sheet[data-state="open"] {
+    animation: ft-sheet-in var(--motion-duration-enter) var(--motion-ease-out) both;
+  }
+
+  .motion-sheet[data-state="closed"] {
+    animation: ft-sheet-out var(--motion-duration-exit) var(--motion-ease-in) both;
+  }
+
+  @media (min-width: 768px) {
+    .motion-sheet[data-state="open"] {
+      animation: ft-modal-in var(--motion-duration-enter) var(--motion-ease-out) both;
+    }
+
+    .motion-sheet[data-state="closed"] {
+      animation: ft-modal-out var(--motion-duration-exit) var(--motion-ease-in) both;
+    }
+  }
+
+  .motion-popover[data-state="open"] {
+    animation: ft-popover-in var(--motion-duration-enter) var(--motion-ease-out) both;
+  }
+
+  .motion-popover[data-state="closed"] {
+    animation: ft-popover-out var(--motion-duration-exit) var(--motion-ease-in) both;
+  }
+
+  .motion-toast[data-state="open"] {
+    animation: ft-toast-in var(--motion-duration-enter) var(--motion-ease-out) both;
+  }
+
+  .motion-toast[data-state="closed"] {
+    animation: ft-toast-out var(--motion-duration-exit) var(--motion-ease-in) both;
   }
 
   /* Subtle mount reveal using @starting-style and discrete transition */
@@ -293,8 +470,8 @@
     opacity: 1;
     translate: 0 0;
     transition-property: opacity, translate, display;
-    transition-duration: 160ms;
-    transition-timing-function: var(--motion-ease);
+    transition-duration: var(--motion-duration-enter);
+    transition-timing-function: var(--motion-ease-out);
     transition-behavior: allow-discrete;
   }
 
@@ -302,43 +479,6 @@
     .reveal-discrete {
       opacity: 0;
       translate: 0 4px;
-    }
-  }
-
-  /* Cashflow bar vertical rise on mount (compositor-only scale) */
-  @keyframes ft-bar-rise {
-    from {
-      scale: 1 0.05;
-      opacity: 0.4;
-    }
-    to {
-      scale: 1 1;
-      opacity: 1;
-    }
-  }
-
-  .bar-rise {
-    transform-origin: bottom;
-    animation: ft-bar-rise 220ms var(--motion-ease) both;
-  }
-
-  /* Scroll-driven entry reveal gated strictly inside @supports */
-  @supports ((animation-timeline: view()) and (animation-range: entry)) {
-    @keyframes ft-scroll-reveal {
-      from {
-        opacity: 0;
-        translate: 0 10px;
-      }
-      to {
-        opacity: 1;
-        translate: 0 0;
-      }
-    }
-
-    .scroll-reveal {
-      animation: ft-scroll-reveal linear both;
-      animation-timeline: view();
-      animation-range: entry 0% entry 35%;
     }
   }
 }
@@ -419,45 +559,6 @@
 
 .budget-progress[data-tone="over"]::-moz-progress-bar {
   background-color: var(--destructive);
-}
-
-/* Primary navigation sliding underline via CSS Anchor Positioning */
-.nav-tabs {
-  position: relative;
-}
-
-@supports (position-anchor: --active-tab) {
-  .nav-tabs [data-active="true"] {
-    anchor-name: --active-tab;
-  }
-
-  .nav-tabs::before {
-    content: "";
-    position: absolute;
-    position-anchor: --active-tab;
-    inset-inline-start: anchor(left);
-    inset-inline-end: anchor(right);
-    inset-block-end: 0;
-    height: 2px;
-    background-color: var(--primary);
-    pointer-events: none;
-  }
-
-  @media (prefers-reduced-motion: no-preference) {
-    .nav-tabs::before {
-      transition: inset 180ms var(--motion-ease);
-    }
-  }
-}
-
-@supports not (position-anchor: --active-tab) {
-  .nav-tabs::before {
-    content: none;
-  }
-
-  .nav-tabs [data-active="true"] {
-    border-block-end: 2px solid var(--primary);
-  }
 }
 
 /* Mobile bottom bar focus clearance (WCAG 2.4.11) and safe-area padding */
@@ -576,14 +677,6 @@
 
 /* Windows Forced Colors (High Contrast) support */
 @media (forced-colors: active) {
-  .nav-tabs::before {
-    background-color: CanvasText;
-  }
-
-  .nav-tabs [data-active="true"] {
-    border-block-end-color: CanvasText;
-  }
-
   .wake-rail::after {
     background-color: Highlight;
   }
@@ -611,8 +704,7 @@
 
 /* Native <dialog> modal / mobile bottom sheet */
 .editorial-dialog::backdrop {
-  background-color: rgba(14, 14, 16, 0.45);
-  backdrop-filter: blur(2px);
+  background-color: rgba(14, 14, 16, 0.48);
 }
 
 .editorial-dialog:not([open]) {
@@ -620,21 +712,34 @@
 }
 
 @media (prefers-reduced-motion: no-preference) {
+  .editorial-dialog {
+    opacity: 0;
+    translate: 0 12px;
+    transition-property: opacity, translate, display, overlay;
+    transition-duration: var(--motion-duration-exit);
+    transition-timing-function: var(--motion-ease-in);
+    transition-behavior: allow-discrete;
+  }
+
+  .editorial-dialog::backdrop {
+    opacity: 0;
+    transition-property: opacity, display, overlay;
+    transition-duration: var(--motion-duration-exit);
+    transition-timing-function: var(--motion-ease-in);
+    transition-behavior: allow-discrete;
+  }
+
   .editorial-dialog[open] {
     opacity: 1;
     translate: 0 0;
-    transition-property: opacity, translate, display, overlay;
-    transition-duration: 180ms;
-    transition-timing-function: var(--motion-ease);
-    transition-behavior: allow-discrete;
+    transition-duration: var(--motion-duration-enter);
+    transition-timing-function: var(--motion-ease-out);
   }
 
   .editorial-dialog[open]::backdrop {
     opacity: 1;
-    transition-property: opacity, display, overlay;
-    transition-duration: 180ms;
-    transition-timing-function: var(--motion-ease);
-    transition-behavior: allow-discrete;
+    transition-duration: var(--motion-duration-enter);
+    transition-timing-function: var(--motion-ease-out);
   }
 
   @starting-style {

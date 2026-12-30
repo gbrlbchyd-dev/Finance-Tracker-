@@ -19,7 +19,7 @@ import {
   Plus,
   Trash2,
 } from "lucide-react";
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { EditorialDialog } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -90,6 +90,7 @@ export function RecurringBillsSection({
 
   // Pay confirmation dialog/sheet state
   const [payingBillId, setPayingBillId] = useState<string | null>(null);
+  const lastPayBillRef = useRef<DashboardUpcomingBill | null>(null);
   const [payAccountId, setPayAccountId] = useState("");
   const [payCategoryId, setPayCategoryId] = useState("");
   const [payDate, setPayDate] = useState(() => asOfDate || getTodayIso());
@@ -122,6 +123,9 @@ export function RecurringBillsSection({
   const activePayBill = payingBillId
     ? upcomingBills.find((b) => b.id === payingBillId) ?? null
     : null;
+  if (activePayBill) {
+    lastPayBillRef.current = activePayBill;
+  }
 
   const isBillPaidOnDate = (bill: DashboardUpcomingBill, targetDate: string): boolean => {
     const key = `${bill.id}:${targetDate}`;
@@ -441,7 +445,7 @@ export function RecurringBillsSection({
       {showAddForm && (
         <form
           onSubmit={handleCreateBill}
-          className="space-y-4 border-t border-b border-border bg-surface p-4"
+          className="reveal-discrete space-y-4 border-t border-b border-border bg-surface p-4"
         >
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="space-y-1.5">
@@ -704,7 +708,7 @@ export function RecurringBillsSection({
                     </div>
                   </div>
                 ) : (
-                  <div className="space-y-3 border-l-2 border-primary bg-surface p-3">
+                  <div className="reveal-discrete space-y-3 border-l-2 border-primary bg-surface p-3">
                     <div className="grid gap-3 sm:grid-cols-2">
                       <div className="space-y-1">
                         <label
@@ -822,7 +826,7 @@ export function RecurringBillsSection({
       )}
 
       {(() => {
-        const bill = activePayBill;
+        const bill = activePayBill ?? lastPayBillRef.current;
         if (!bill) {
           return null;
         }
@@ -845,7 +849,7 @@ export function RecurringBillsSection({
 
         return (
           <EditorialDialog
-            open
+            open={Boolean(activePayBill)}
             onClose={() => {
               if (!busy) {
                 setPayingBillId(null);

@@ -7,6 +7,8 @@ import {
 } from "@/components/ledger/transaction-entry-form";
 import { Button } from "@/components/ui/button";
 import { ICON_STROKE_WIDTH } from "@/components/ui/icons";
+import { cn } from "@/lib/cn";
+import { MOTION_EXIT_MS, useAnimatedPresence } from "@/lib/motion";
 
 export interface QuickAddSheetProps {
   open: boolean;
@@ -37,6 +39,7 @@ export function QuickAddSheet({
   onGoToAccounts,
 }: QuickAddSheetProps) {
   const navigatingAwayRef = useRef(false);
+  const { mounted, dataState } = useAnimatedPresence(open, MOTION_EXIT_MS);
 
   useEffect(() => {
     if (!open) return;
@@ -62,24 +65,31 @@ export function QuickAddSheet({
     };
   }, [open, onClose, returnFocusRef]);
 
-  if (!open) {
+  if (!mounted) {
     return null;
   }
 
   return (
     <div
-      className="fixed inset-0 z-50 flex flex-col justify-end md:items-center md:justify-center md:p-4"
+      className={cn(
+        "fixed inset-0 z-50 flex flex-col justify-end md:items-center md:justify-center md:p-4",
+        dataState === "closed" && "pointer-events-none",
+      )}
       role="dialog"
       aria-modal="true"
       aria-label="Add transaction"
     >
       <div
         aria-hidden="true"
+        data-state={dataState}
         onClick={onClose}
-        className="fixed inset-0 bg-black/45"
+        className="motion-backdrop fixed inset-0 bg-black/48"
       />
 
-      <div className="relative z-10 flex max-h-[85vh] w-full flex-col overflow-hidden rounded-t-xl border-t border-border bg-surface text-foreground shadow-lg md:max-w-lg md:rounded-lg md:border">
+      <div
+        data-state={dataState}
+        className="motion-sheet relative z-10 flex max-h-[85vh] w-full flex-col overflow-hidden rounded-t-xl border-t border-border bg-surface text-foreground shadow-lg md:max-w-lg md:rounded-lg md:border"
+      >
         <div
           aria-hidden="true"
           className="mx-auto mt-2 h-1 w-9 shrink-0 rounded-full bg-border md:hidden"
@@ -93,7 +103,7 @@ export function QuickAddSheet({
             type="button"
             onClick={onClose}
             aria-label="Close add entry"
-            className="inline-flex min-h-11 min-w-11 shrink-0 touch-manipulation items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
+            className="motion-crisp inline-flex min-h-11 min-w-11 shrink-0 touch-manipulation items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
           >
             <X className="h-4 w-4" strokeWidth={ICON_STROKE_WIDTH} aria-hidden="true" />
           </button>

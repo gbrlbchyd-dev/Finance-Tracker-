@@ -58,8 +58,7 @@ export function PaydayMarginGauge({
             strokeLinecap="round"
             strokeDasharray={GAUGE_ARC_LENGTH}
             strokeDashoffset={dashOffset}
-            className="margin-gauge-fill motion-crisp"
-            style={{ transitionProperty: "stroke-dashoffset, stroke" }}
+            className="margin-gauge-fill"
           />
         </svg>
         <div className="pointer-events-none absolute inset-x-0 bottom-1 flex flex-col items-center text-center">
@@ -126,7 +125,7 @@ export function SegmentedShareBar({
         {nonZeroSegments.map((seg) => (
           <div
             key={seg.id}
-            className={`motion-crisp h-full first:rounded-l-full last:rounded-r-full ${SEGMENT_TONE_CLASSES[seg.tone]}`}
+            className={`h-full first:rounded-l-full last:rounded-r-full ${SEGMENT_TONE_CLASSES[seg.tone]}`}
             style={{ width: `${seg.sharePct}%` }}
             title={`${seg.label}: ${formatMinor(seg.valueMinor, currency)} (${seg.sharePct}%)`}
           />
@@ -201,8 +200,8 @@ export function HatchedLimitBar({
         className="h-3.5 w-full overflow-hidden rounded-full bg-muted"
       >
         <div
-          className={`motion-crisp h-full rounded-full ${HATCHED_TONE_CLASSES[tone]}`}
-          style={{ width: `${clampedPct}%` }}
+          className={`motion-data h-full w-full rounded-full ${HATCHED_TONE_CLASSES[tone]}`}
+          style={{ transform: `translateX(${clampedPct - 100}%)` }}
         />
       </div>
       <div className="flex flex-wrap items-baseline justify-between gap-2 text-xs text-muted-foreground">

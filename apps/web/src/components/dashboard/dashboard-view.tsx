@@ -16,6 +16,7 @@ import {
   ICON_STROKE_WIDTH,
   TRANSACTION_TYPE_ICONS,
 } from "@/components/ui/icons";
+import { scrollIntoViewCalm } from "@/lib/motion";
 import { RecurringBillsSection } from "./recurring-bills-section";
 
 type ChartMetricFilter = "all" | "income" | "expense";
@@ -160,7 +161,6 @@ function InteractiveCashflowChart({
                   ? Math.max(6, Math.round((point.expenseMinor / maxVal) * 100))
                   : 0;
               const isSelected = index === activeIndex;
-              const delayMs = `${index * 25}ms`;
 
               return (
                 <button
@@ -179,19 +179,31 @@ function InteractiveCashflowChart({
                   >
                     {showIncome && (
                       <span
-                        className={`motion-crisp bar-rise rounded-t-[3px] ${
+                        className={`h-full overflow-hidden rounded-t-[3px] ${
                           showExpense ? "w-1/2" : "w-3/4"
-                        } ${isSelected ? "bar-hatched-primary" : "bg-primary/45"}`}
-                        style={{ height: `${incomePct}%`, animationDelay: delayMs }}
-                      />
+                        }`}
+                      >
+                        <span
+                          className={`motion-data block h-full w-full rounded-t-[3px] ${
+                            isSelected ? "bar-hatched-primary" : "bg-primary/45"
+                          }`}
+                          style={{ transform: `translateY(${100 - incomePct}%)` }}
+                        />
+                      </span>
                     )}
                     {showExpense && (
                       <span
-                        className={`motion-crisp bar-rise rounded-t-[3px] ${
+                        className={`h-full overflow-hidden rounded-t-[3px] ${
                           showIncome ? "w-1/2" : "w-3/4"
-                        } ${isSelected ? "bar-hatched-warning" : "bg-warning/45"}`}
-                        style={{ height: `${expensePct}%`, animationDelay: delayMs }}
-                      />
+                        }`}
+                      >
+                        <span
+                          className={`motion-data block h-full w-full rounded-t-[3px] ${
+                            isSelected ? "bar-hatched-warning" : "bg-warning/45"
+                          }`}
+                          style={{ transform: `translateY(${100 - expensePct}%)` }}
+                        />
+                      </span>
                     )}
                   </span>
                   <span
@@ -306,7 +318,7 @@ export function DashboardView({
 }: DashboardViewProps) {
   const scrollToBills = (): void => {
     const el = document.getElementById("upcoming-bills");
-    el?.scrollIntoView({ behavior: "smooth", block: "start" });
+    scrollIntoViewCalm(el, "start");
   };
 
   if (!summary) {
