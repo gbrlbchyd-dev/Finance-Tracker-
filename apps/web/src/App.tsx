@@ -34,6 +34,8 @@ import { BudgetsSection } from "@/components/budgets/budgets-section";
 import { DashboardView } from "@/components/dashboard/dashboard-view";
 import { LandingPage } from "@/components/landing/landing-page";
 import { AccountsView } from "@/components/ledger/accounts-view";
+import { QuickAddSheet } from "@/components/ledger/quick-add-sheet";
+import type { EntryMode } from "@/components/ledger/transaction-entry-form";
 import { TransactionsView } from "@/components/ledger/transactions-view";
 import { OnboardingFlow } from "@/components/onboarding/onboarding-flow";
 import { DataExportPanel } from "@/components/security/data-export-panel";
@@ -169,6 +171,9 @@ export function App() {
     getStoredSidebarCollapsed(),
   );
   const [openTxFormTrigger, setOpenTxFormTrigger] = useState(0);
+  const [quickAddOpen, setQuickAddOpen] = useState(false);
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const quickAddTriggerRef = useRef<HTMLButtonElement | null>(null);
   const [unauthView, setUnauthView] = useState<UnauthView>("landing");
   const [authMode, setAuthMode] = useState<AuthMode>("login");
   const [googleEnabled, setGoogleEnabled] = useState(false);
@@ -451,6 +456,26 @@ export function App() {
     switchTab("transactions");
   };
 
+  useEffect(() => {
+    if (!toastMessage) return;
+    const timer = window.setTimeout(() => setToastMessage(null), 3200);
+    return () => window.clearTimeout(timer);
+  }, [toastMessage]);
+
+  const handleQuickAddSaved = async (savedMode: EntryMode): Promise<void> => {
+    setQuickAddOpen(false);
+    const message =
+      savedMode === "transfer"
+        ? "Transfer recorded."
+        : savedMode === "income"
+          ? "Income saved."
+          : savedMode === "expense"
+            ? "Expense saved."
+            : "Adjustment saved.";
+    setToastMessage(message);
+    await loadLedger(month, filterAccountId);
+  };
+
   const inspectAccount = (accountId: string): void => {
     setFilterAccountId(accountId);
     switchTab("transactions");
@@ -462,6 +487,8 @@ export function App() {
       await logoutAccount();
     } finally {
       setSigningOut(false);
+      setQuickAddOpen(false);
+      setToastMessage(null);
       setAccounts([]);
       setCategories([]);
       setTransactions([]);
@@ -867,9 +894,12 @@ export function App() {
             })}
 
             <button
+              ref={quickAddTriggerRef}
               type="button"
               aria-label="Add transaction"
-              onClick={openAddTransaction}
+              aria-haspopup="dialog"
+              aria-expanded={quickAddOpen}
+              onClick={() => setQuickAddOpen(true)}
               className="flex min-h-11 min-w-0 touch-manipulation flex-col items-center justify-center gap-1 rounded-lg px-0.5 py-1.5 text-[11px] leading-tight font-medium tracking-tight text-foreground"
             >
               <span className="inline-flex h-7 w-11 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-xs">
@@ -915,6 +945,30 @@ export function App() {
             })}
           </div>
         </nav>
+
+        <QuickAddSheet
+          open={quickAddOpen}
+          defaultCurrency={user.defaultCurrency}
+          accounts={accounts}
+          categories={categories}
+          initialAccountId={filterAccountId}
+          returnFocusRef={quickAddTriggerRef}
+          onClose={() => setQuickAddOpen(false)}
+          onSaved={handleQuickAddSaved}
+          onGoToAccounts={() => switchTab("accounts")}
+        />
+
+        {toastMessage && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="pointer-events-none fixed inset-x-0 bottom-[calc(5rem+env(safe-area-inset-bottom,0px))] z-40 flex justify-center px-4 lg:bottom-6"
+          >
+            <p className="rounded-lg border border-border bg-foreground px-4 py-2.5 text-sm font-medium text-background shadow-md">
+              {toastMessage}
+            </p>
+          </div>
+        )}
       </div>
     );
   }

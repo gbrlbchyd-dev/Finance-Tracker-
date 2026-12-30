@@ -10,7 +10,8 @@ import {
   type Transaction,
 } from "@finance-tracker/shared";
 import { Pencil, Plus, Search, Trash2, X } from "lucide-react";
-import { Fragment, useEffect, useState, type FormEvent } from "react";
+import { Fragment, useEffect, useState } from "react";
+import { TransactionEntryForm } from "@/components/ledger/transaction-entry-form";
 import { Button } from "@/components/ui/button";
 import {
   ICON_STROKE_WIDTH,
@@ -20,14 +21,11 @@ import { Input } from "@/components/ui/input";
 import { Select, type SelectOption } from "@/components/ui/select";
 import {
   ApiClientError,
-  createTransaction,
-  createTransfer,
   deleteTransaction,
   updateTransaction,
 } from "@/lib/api";
-import { getLocalDateIso, getMonthSelectOptions } from "@/lib/date";
+import { getMonthSelectOptions } from "@/lib/date";
 
-type EntryMode = NonTransferTransactionType | "transfer";
 type TypeFilter = "all" | "expense" | "income" | "transfer" | "adjustment";
 
 const TYPE_FILTER_OPTIONS: ReadonlyArray<{ value: TypeFilter; label: string }> = [
@@ -49,8 +47,6 @@ const ACCOUNT_TYPE_LABELS: Record<Account["type"], string> = {
 
 const SELECT_CLASS =
   "motion-crisp min-h-11 w-full rounded-md border border-border-control bg-surface px-3 py-2 text-base text-foreground";
-
-const getTodayIso = getLocalDateIso;
 
 export interface TransactionsViewProps {
   defaultCurrency: string;
@@ -86,13 +82,6 @@ export function TransactionsView({
   const [showForm, setShowForm] = useState(false);
   const [typeFilter, setTypeFilter] = useState<TypeFilter>("all");
   const [searchQuery, setSearchQuery] = useState("");
-  const [mode, setMode] = useState<EntryMode>("expense");
-  const [accountId, setAccountId] = useState(accounts[0]?.id ?? "");
-  const [toAccountId, setToAccountId] = useState(accounts[1]?.id ?? "");
-  const [categoryId, setCategoryId] = useState("");
-  const [amount, setAmount] = useState("");
-  const [occurredOn, setOccurredOn] = useState(() => getTodayIso());
-  const [note, setNote] = useState("");
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [editingTxId, setEditingTxId] = useState<string | null>(null);
   const [editType, setEditType] = useState<NonTransferTransactionType>("expense");
@@ -109,27 +98,6 @@ export function TransactionsView({
       setShowForm(true);
     }
   }, [openFormTrigger]);
-
-  useEffect(() => {
-    if (accounts.length === 0) {
-      setAccountId("");
-      setToAccountId("");
-      return;
-    }
-    if (!accountId || !accounts.some((a) => a.id === accountId)) {
-      setAccountId(accounts[0]?.id ?? "");
-    }
-    if (!toAccountId || !accounts.some((a) => a.id === toAccountId)) {
-      setToAccountId(accounts[1]?.id ?? accounts[0]?.id ?? "");
-    }
-  }, [accounts, accountId, toAccountId]);
-
-  const selectedAccount =
-    accounts.find((a) => a.id === (accountId || accounts[0]?.id)) ?? accounts[0];
-  const entryCurrency = selectedAccount?.currency ?? defaultCurrency;
-  const availableCategories = categories.filter((c) =>
-    mode === "income" || mode === "expense" ? c.kind === mode : false,
-  );
 
   const normalizedQuery = searchQuery.trim().toLowerCase();
   const isFiltered = typeFilter !== "all" || normalizedQuery.length > 0;
@@ -193,85 +161,6 @@ export function TransactionsView({
         },
       )
     : summary;
-
-  const handleSubmit = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
-    event.preventDefault();
-    setError(null);
-
-    const effectiveFromId = accountId || accounts[0]?.id || "";
-    if (!effectiveFromId) {
-      setError("Add an account before logging transactions.");
-      return;
-    }
-
-    const minor = parseToMinor(amount, entryCurrency);
-    if (minor === null) {
-      const decimals = getCurrencyMinorUnits(entryCurrency);
-      setError(
-        `Enter a valid amount with up to ${decimals} decimal place${decimals === 1 ? "" : "s"}.`,
-      );
-      return;
-    }
-
-    setBusy(true);
-    try {
-      if (mode === "transfer") {
-        const effectiveToId = toAccountId || accounts[1]?.id || "";
-        if (!effectiveToId || effectiveToId === effectiveFromId) {
-          setError("Choose two different accounts for a transfer.");
-          setBusy(false);
-          return;
-        }
-        if (minor <= 0) {
-          setError("Enter a transfer amount greater than zero.");
-          setBusy(false);
-          return;
-        }
-        await createTransfer({
-          fromAccountId: effectiveFromId,
-          toAccountId: effectiveToId,
-          amountMinor: minor,
-          occurredOn,
-          note: note.trim() || null,
-        });
-      } else {
-        if (mode === "adjustment" ? minor === 0 : minor <= 0) {
-          setError(
-            mode === "adjustment"
-              ? "Enter a non-zero signed adjustment amount."
-              : "Enter an amount greater than zero.",
-          );
-          setBusy(false);
-          return;
-        }
-        await createTransaction({
-          accountId: effectiveFromId,
-          categoryId:
-            (mode === "income" || mode === "expense") && categoryId
-              ? categoryId
-              : null,
-          type: mode,
-          amountMinor: minor,
-          occurredOn,
-          note: note.trim() || null,
-        });
-      }
-
-      setAmount("");
-      setNote("");
-      setCategoryId("");
-      setShowForm(false);
-      await onRefresh();
-    } catch (err) {
-      setError(
-        err instanceof ApiClientError
-          ? err.message
-          : "Could not save entry. Please try again.",
-      );
-    } finally {
-      setBusy(false);
-    }
-  };
 
   const handleDelete = async (id: string): Promise<void> => {
     setBusy(true);
@@ -568,148 +457,17 @@ export function TransactionsView({
       )}
 
       {showForm && (
-        <form onSubmit={handleSubmit} noValidate className="space-y-4 border-b border-border pb-6">
-          <div className="grid grid-cols-2 gap-1 border-b border-border sm:grid-cols-4" role="group" aria-label="Entry type">
-            {(
-              [
-                { value: "expense", label: "Expense" },
-                { value: "income", label: "Income" },
-                { value: "transfer", label: "Transfer" },
-                { value: "adjustment", label: "Adjustment" },
-              ] as const
-            ).map((item) => (
-              <button
-                key={item.value}
-                type="button"
-                aria-pressed={mode === item.value}
-                onClick={() => {
-                  setMode(item.value);
-                  setCategoryId("");
-                  setError(null);
-                }}
-                className={
-                  mode === item.value
-                    ? "motion-crisp min-h-11 border-b-2 border-primary pb-2 text-sm font-medium text-foreground"
-                    : "motion-crisp min-h-11 border-b-2 border-transparent pb-2 text-sm font-medium text-muted-foreground hover:text-foreground"
-                }
-              >
-                {item.label}
-              </button>
-            ))}
-          </div>
-
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <div className="space-y-1.5">
-              <label htmlFor="tx-account" className="block text-sm font-medium">
-                {mode === "transfer" ? "From account" : "Account"}
-              </label>
-              <select
-                id="tx-account"
-                value={accountId || accounts[0]?.id || ""}
-                onChange={(e) => setAccountId(e.target.value)}
-                className={SELECT_CLASS}
-              >
-                {accounts.map((acc) => (
-                  <option key={acc.id} value={acc.id}>
-                    {acc.name} ({acc.currency})
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            {mode === "transfer" ? (
-              <div className="space-y-1.5">
-                <label htmlFor="tx-to-account" className="block text-sm font-medium">
-                  To account
-                </label>
-                <select
-                  id="tx-to-account"
-                  value={toAccountId || accounts[1]?.id || ""}
-                  onChange={(e) => setToAccountId(e.target.value)}
-                  className={SELECT_CLASS}
-                >
-                  {accounts.map((acc) => (
-                    <option key={acc.id} value={acc.id}>
-                      {acc.name} ({acc.currency})
-                    </option>
-                  ))}
-                </select>
-              </div>
-            ) : (
-              (mode === "income" || mode === "expense") && (
-                <div className="space-y-1.5">
-                  <label htmlFor="tx-category" className="block text-sm font-medium">
-                    Category (optional)
-                  </label>
-                  <select
-                    id="tx-category"
-                    value={categoryId}
-                    onChange={(e) => setCategoryId(e.target.value)}
-                    className={SELECT_CLASS}
-                  >
-                    <option value="">Uncategorized</option>
-                    {availableCategories.map((cat) => (
-                      <option key={cat.id} value={cat.id}>
-                        {cat.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              )
-            )}
-
-            <div className="space-y-1.5">
-              <label htmlFor="tx-amount" className="block text-sm font-medium">
-                Amount ({entryCurrency})
-              </label>
-              <Input
-                id="tx-amount"
-                type="text"
-                inputMode="decimal"
-                required
-                value={amount}
-                onChange={(e) => setAmount(e.target.value)}
-                placeholder={mode === "adjustment" ? "-50.00 or 50.00" : "0.00"}
-                className="tabular-mono"
-              />
-            </div>
-
-            <div className="space-y-1.5">
-              <label htmlFor="tx-date" className="block text-sm font-medium">
-                Date
-              </label>
-              <Input
-                id="tx-date"
-                type="date"
-                required
-                value={occurredOn}
-                onChange={(e) => setOccurredOn(e.target.value)}
-                className="tabular-mono"
-              />
-            </div>
-          </div>
-
-          <div className="space-y-1.5">
-            <label htmlFor="tx-note" className="block text-sm font-medium">
-              Note (optional)
-            </label>
-            <Input
-              id="tx-note"
-              maxLength={500}
-              value={note}
-              onChange={(e) => setNote(e.target.value)}
-              placeholder="Coffee, salary, wallet top-up…"
-            />
-          </div>
-
-          <Button type="submit" className="w-full sm:w-auto" disabled={busy}>
-            {busy
-              ? "Saving…"
-              : mode === "transfer"
-                ? "Record paired transfer"
-                : "Save transaction"}
-          </Button>
-        </form>
+        <TransactionEntryForm
+          variant="inline"
+          defaultCurrency={defaultCurrency}
+          accounts={accounts}
+          categories={categories}
+          initialAccountId={filterAccountId}
+          onSaved={async () => {
+            setShowForm(false);
+            await onRefresh();
+          }}
+        />
       )}
 
       {loading && transactions.length === 0 ? (
