@@ -62,7 +62,11 @@ import {
   warmUpServer,
 } from "@/lib/api";
 import { getLocalDateIso, getLocalMonthIso } from "@/lib/date";
-import { runViewTransition } from "@/lib/motion";
+import {
+  MOTION_EXIT_MS,
+  runViewTransition,
+  useAnimatedPresence,
+} from "@/lib/motion";
 import {
   applyThemePreference,
   getStoredTheme,
@@ -176,7 +180,13 @@ export function App() {
   );
   const [openTxFormTrigger, setOpenTxFormTrigger] = useState(0);
   const [quickAddOpen, setQuickAddOpen] = useState(false);
-  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [toast, setToast] = useState<{ id: number; text: string } | null>(null);
+  const lastToastRef = useRef<string>("");
+  const toastSeqRef = useRef(0);
+  const toastPresence = useAnimatedPresence(Boolean(toast), MOTION_EXIT_MS);
+  if (toast) {
+    lastToastRef.current = toast.text;
+  }
   const quickAddTriggerRef = useRef<HTMLButtonElement | null>(null);
   const [unauthView, setUnauthView] = useState<UnauthView>("landing");
   const [authMode, setAuthMode] = useState<AuthMode>("login");
@@ -529,10 +539,10 @@ export function App() {
   };
 
   useEffect(() => {
-    if (!toastMessage) return;
-    const timer = window.setTimeout(() => setToastMessage(null), 3200);
+    if (!toast) return;
+    const timer = window.setTimeout(() => setToast(null), 3200);
     return () => window.clearTimeout(timer);
-  }, [toastMessage]);
+  }, [toast]);
 
   const handleQuickAddSaved = async (savedMode: EntryMode): Promise<void> => {
     setQuickAddOpen(false);
@@ -544,7 +554,7 @@ export function App() {
           : savedMode === "expense"
             ? "Expense saved."
             : "Adjustment saved.";
-    setToastMessage(message);
+    setToast({ id: (toastSeqRef.current += 1), text: message });
     await loadLedger(month, filterAccountId);
   };
 
@@ -560,7 +570,7 @@ export function App() {
     } finally {
       setSigningOut(false);
       setQuickAddOpen(false);
-      setToastMessage(null);
+      setToast(null);
       setAccounts([]);
       setCategories([]);
       setTransactions([]);
@@ -957,7 +967,7 @@ export function App() {
                   }`}
                 >
                   <span
-                    className={`inline-flex h-7 w-11 items-center justify-center rounded-full ${
+                    className={`motion-transform inline-flex h-7 w-11 items-center justify-center rounded-full motion-safe:active:scale-[0.96] ${
                       active ? "bg-primary-wash text-primary-text" : "bg-transparent"
                     }`}
                   >
@@ -981,7 +991,7 @@ export function App() {
               onClick={() => setQuickAddOpen(true)}
               className="flex min-h-11 min-w-0 touch-manipulation flex-col items-center justify-center gap-1 rounded-lg px-0.5 py-1.5 text-[11px] leading-tight font-medium tracking-tight text-foreground"
             >
-              <span className="inline-flex h-7 w-11 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-xs">
+              <span className="motion-transform inline-flex h-7 w-11 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-xs motion-safe:active:scale-[0.96]">
                 <Plus
                   className="h-5 w-5 shrink-0"
                   strokeWidth={2.25}
@@ -1008,7 +1018,7 @@ export function App() {
                   }`}
                 >
                   <span
-                    className={`inline-flex h-7 w-11 items-center justify-center rounded-full ${
+                    className={`motion-transform inline-flex h-7 w-11 items-center justify-center rounded-full motion-safe:active:scale-[0.96] ${
                       active ? "bg-primary-wash text-primary-text" : "bg-transparent"
                     }`}
                   >
@@ -1037,14 +1047,17 @@ export function App() {
           onGoToAccounts={() => switchTab("accounts")}
         />
 
-        {toastMessage && (
+        {toastPresence.mounted && (
           <div
             role="status"
             aria-live="polite"
             className="pointer-events-none fixed inset-x-0 bottom-[calc(5rem+env(safe-area-inset-bottom,0px))] z-40 flex justify-center px-4 lg:bottom-6"
           >
-            <p className="rounded-lg border border-border bg-foreground px-4 py-2.5 text-sm font-medium text-background shadow-md">
-              {toastMessage}
+            <p
+              data-state={toastPresence.dataState}
+              className="motion-toast rounded-lg border border-border bg-foreground px-4 py-2.5 text-sm font-medium text-background shadow-md"
+            >
+              {lastToastRef.current}
             </p>
           </div>
         )}

@@ -1,6 +1,8 @@
 import { ChevronDown, LogOut, ShieldCheck } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { ICON_STROKE_WIDTH } from "@/components/ui/icons";
+import { cn } from "@/lib/cn";
+import { MOTION_EXIT_MS, useAnimatedPresence } from "@/lib/motion";
 import type { ThemePreference } from "@/lib/theme";
 
 const THEME_OPTIONS: ReadonlyArray<{ value: ThemePreference; label: string }> = [
@@ -40,8 +42,10 @@ function getAccountShortLabel(email: string): string {
  * Unified Account & Settings menu shared across mobile and desktop headers.
  * Consolidates Account summary, Appearance (`System` / `Light` / `Dark`),
  * `Security & preferences`, and visually separated `Sign out` behind a single
- * 44x44px trigger. Intentionally omits mount-fade (`@starting-style`) and
- * button color transitions so taps and theme flips never blink on mobile.
+ * 44x44px trigger. Animates the container popover smoothly on open/close while
+ * keeping inner button color transitions off so taps and theme flips never blink.
+ * Calls `dismissImmediately()` before route changes so `app-header`'s View
+ * Transition snapshot never captures a closing menu.
  */
 export function AccountMenu({
   email,
@@ -55,6 +59,10 @@ export function AccountMenu({
   onSignOut,
 }: AccountMenuProps) {
   const [open, setOpen] = useState(false);
+  const { mounted, dataState, dismissImmediately } = useAnimatedPresence(
+    open,
+    MOTION_EXIT_MS,
+  );
   const containerRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const prevRouteKeyRef = useRef(routeKey);
@@ -68,11 +76,12 @@ export function AccountMenu({
   useEffect(() => {
     if (prevRouteKeyRef.current !== routeKey) {
       prevRouteKeyRef.current = routeKey;
-      if (open) {
+      if (open || mounted) {
+        dismissImmediately();
         setOpen(false);
       }
     }
-  }, [routeKey, open]);
+  }, [routeKey, open, mounted, dismissImmediately]);
 
   useEffect(() => {
     if (!open) return;
@@ -127,7 +136,7 @@ export function AccountMenu({
           {shortLabel}
         </span>
         <ChevronDown
-          className={`hidden h-3.5 w-3.5 shrink-0 text-muted-foreground lg:inline ${
+          className={`motion-transform hidden h-3.5 w-3.5 shrink-0 text-muted-foreground lg:inline ${
             open ? "rotate-180" : ""
           }`}
           strokeWidth={ICON_STROKE_WIDTH}
@@ -135,11 +144,15 @@ export function AccountMenu({
         />
       </button>
 
-      {open && (
+      {mounted && (
         <div
           id={panelId}
+          data-state={dataState}
           aria-labelledby={headingId}
-          className="absolute top-[calc(100%+0.5rem)] right-0 z-40 w-[min(20rem,calc(100vw-2rem))] overflow-hidden rounded-lg border border-border bg-surface shadow-sm"
+          className={cn(
+            "motion-popover absolute top-[calc(100%+0.5rem)] right-0 z-40 w-[min(20rem,calc(100vw-2rem))] origin-top-right overflow-hidden rounded-lg border border-border bg-surface shadow-sm",
+            dataState === "closed" && "pointer-events-none",
+          )}
         >
           <div className="border-b border-border px-4 py-3">
             <p
@@ -188,6 +201,7 @@ export function AccountMenu({
               type="button"
               aria-current={isSecurityActive ? "page" : undefined}
               onClick={() => {
+                dismissImmediately();
                 setOpen(false);
                 onOpenSecurity();
               }}
@@ -211,6 +225,7 @@ export function AccountMenu({
               type="button"
               disabled={signingOut}
               onClick={() => {
+                dismissImmediately();
                 setOpen(false);
                 onSignOut();
               }}

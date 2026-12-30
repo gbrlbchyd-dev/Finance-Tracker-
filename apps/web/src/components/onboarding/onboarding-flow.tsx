@@ -298,7 +298,7 @@ export function OnboardingFlow({
           </span>
         </div>
         <div
-          className="h-1 w-full bg-muted"
+          className="h-1 w-full overflow-hidden bg-muted"
           role="progressbar"
           aria-valuenow={step}
           aria-valuemin={1}
@@ -306,8 +306,8 @@ export function OnboardingFlow({
           aria-label="Setup progress"
         >
           <div
-            className="motion-crisp h-full bg-primary"
-            style={{ width: `${(step / 3) * 100}%` }}
+            className="motion-data h-full w-full origin-left bg-primary"
+            style={{ transform: `scaleX(${step / 3})` }}
           />
         </div>
       </div>

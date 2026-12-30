@@ -8,6 +8,7 @@ import {
 } from "react";
 import { ICON_STROKE_WIDTH } from "@/components/ui/icons";
 import { cn } from "@/lib/cn";
+import { MOTION_EXIT_MS, useAnimatedPresence } from "@/lib/motion";
 
 export interface EditorialDialogProps {
   open: boolean;
@@ -35,6 +36,7 @@ export function EditorialDialog({
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const titleId = useId();
   const descriptionId = useId();
+  const { mounted } = useAnimatedPresence(open, MOTION_EXIT_MS);
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -71,7 +73,7 @@ export function EditorialDialog({
       )}
       {...({ closedby: "any" } as Record<string, string>)}
     >
-      {open && (
+      {mounted && (
         <div className="max-h-[88dvh] overflow-y-auto p-5 sm:p-6">
           <div className="flex items-start justify-between gap-3 border-b border-border pb-4">
             <div className="min-w-0 space-y-1">

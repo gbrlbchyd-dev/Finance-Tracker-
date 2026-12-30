@@ -1,4 +1,8 @@
+import { useCallback, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
+
+/** Matches `--motion-duration-exit` in `apps/web/src/styles/globals.css`. */
+export const MOTION_EXIT_MS = 140;
 
 interface ViewTransitionLike {
   finished: Promise<void>;
@@ -6,6 +10,102 @@ interface ViewTransitionLike {
 
 interface ViewTransitionDocument {
   startViewTransition?: (update: () => void) => ViewTransitionLike;
+}
+
+/**
+ * Returns `true` when the user has requested reduced motion via OS/browser settings.
+ */
+export function prefersReducedMotion(): boolean {
+  return (
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches
+  );
+}
+
+/**
+ * Smoothly scrolls an element into view only when motion is allowed; falls back
+ * to instant scrolling (`behavior: "auto"`) under `prefers-reduced-motion: reduce`.
+ */
+export function scrollIntoViewCalm(
+  element: Element | null | undefined,
+  block: ScrollLogicalPosition = "start",
+): void {
+  if (!element || typeof element.scrollIntoView !== "function") {
+    return;
+  }
+  element.scrollIntoView({
+    behavior: prefersReducedMotion() ? "auto" : "smooth",
+    block,
+  });
+}
+
+export interface AnimatedPresenceState {
+  /** Keep the DOM mounted while open or while the exit animation finishes. */
+  mounted: boolean;
+  /** Feed to `data-state` for matching CSS enter/exit keyframes. */
+  dataState: "open" | "closed";
+  /** Unmount immediately without waiting for the exit timer (e.g., on route transitions). */
+  dismissImmediately: () => void;
+}
+
+/**
+ * Lightweight zero-dependency presence hook for overlays, sheets, popovers, and toasts.
+ * Keeps elements mounted for `exitDurationMs` when `open` transitions from `true` to
+ * `false` so compositor exit keyframes can run cleanly, while immediately unmounting
+ * when `prefers-reduced-motion: reduce` is active.
+ */
+export function useAnimatedPresence(
+  open: boolean,
+  exitDurationMs: number = MOTION_EXIT_MS,
+): AnimatedPresenceState {
+  const [internalMounted, setInternalMounted] = useState(open);
+  const timerRef = useRef<number | null>(null);
+
+  const clearTimer = useCallback((): void => {
+    if (timerRef.current !== null && typeof window !== "undefined") {
+      window.clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+  }, []);
+
+  const dismissImmediately = useCallback((): void => {
+    clearTimer();
+    setInternalMounted(false);
+  }, [clearTimer]);
+
+  useEffect(() => {
+    clearTimer();
+
+    if (open) {
+      setInternalMounted(true);
+      return;
+    }
+
+    if (!internalMounted) {
+      return;
+    }
+
+    if (exitDurationMs <= 0 || prefersReducedMotion() || typeof window === "undefined") {
+      setInternalMounted(false);
+      return;
+    }
+
+    timerRef.current = window.setTimeout(() => {
+      timerRef.current = null;
+      setInternalMounted(false);
+    }, exitDurationMs);
+
+    return clearTimer;
+  }, [open, exitDurationMs, internalMounted, clearTimer]);
+
+  useEffect(() => clearTimer, [clearTimer]);
+
+  return {
+    mounted: open || internalMounted,
+    dataState: open ? "open" : "closed",
+    dismissImmediately,
+  };
 }
 
 function focusElementById(focusTargetId: string | undefined): void {
@@ -32,14 +132,9 @@ export function runViewTransition(
     return;
   }
 
-  const prefersReduced =
-    typeof window !== "undefined" &&
-    typeof window.matchMedia === "function" &&
-    window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-
   const doc = document as unknown as ViewTransitionDocument;
 
-  if (prefersReduced || typeof doc.startViewTransition !== "function") {
+  if (prefersReducedMotion() || typeof doc.startViewTransition !== "function") {
     update();
     if (focusTargetId && typeof requestAnimationFrame === "function") {
       requestAnimationFrame(() => focusElementById(focusTargetId));

@@ -151,7 +151,7 @@ export function TwoFactorPanel({
         <span className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-border-control bg-surface px-2.5 py-1 text-xs font-medium text-foreground">
           <span>{user.totpEnabled ? "Manage" : "Set up"}</span>
           <ChevronDown
-            className={`h-3.5 w-3.5 shrink-0 text-muted-foreground motion-safe:transition-transform motion-safe:duration-150 ${
+            className={`motion-transform h-3.5 w-3.5 shrink-0 text-muted-foreground ${
               isOpen ? "rotate-180" : ""
             }`}
             strokeWidth={ICON_STROKE_WIDTH}
@@ -163,7 +163,7 @@ export function TwoFactorPanel({
       {isOpen && (
         <div
           id="two-factor-panel-content"
-          className="mt-2 space-y-4 border-t border-border pt-4 pb-2"
+          className="reveal-discrete mt-2 space-y-4 border-t border-border pt-4 pb-2"
         >
         {message && (
           <p className="text-sm text-foreground" role="status">
