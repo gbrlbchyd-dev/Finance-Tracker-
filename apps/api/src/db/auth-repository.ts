@@ -1,3 +1,4 @@
+import { AppError } from "../lib/errors.js";
 import type { DatabasePool } from "./pool.js";
 import type {
   AuthRepository,
@@ -15,6 +16,7 @@ interface RawUserRow {
   onboarding_completed_at: Date | null;
   totp_secret_encrypted: string | null;
   totp_enabled: boolean;
+  totp_last_used_step: string | number | null;
   created_at: Date;
   updated_at: Date;
 }
@@ -33,11 +35,16 @@ const USER_SELECT_COLUMNS = `
   onboarding_completed_at,
   totp_secret_encrypted,
   totp_enabled,
+  totp_last_used_step,
   created_at,
   updated_at
 `;
 
 function mapUserRow(row: RawUserRow): UserRecord {
+  const step =
+    row.totp_last_used_step === null || row.totp_last_used_step === undefined
+      ? null
+      : Number(row.totp_last_used_step);
   return {
     id: row.id,
     email: row.email,
@@ -49,6 +56,7 @@ function mapUserRow(row: RawUserRow): UserRecord {
       : null,
     totpSecretEncrypted: row.totp_secret_encrypted,
     totpEnabled: row.totp_enabled,
+    totpLastUsedStep: Number.isSafeInteger(step) ? step : null,
     createdAt: row.created_at.toISOString(),
     updatedAt: row.updated_at.toISOString(),
   };
@@ -92,6 +100,7 @@ export function createPgAuthRepository(pool: DatabasePool): AuthRepository {
             u.onboarding_completed_at,
             u.totp_secret_encrypted,
             u.totp_enabled,
+            u.totp_last_used_step,
             u.created_at,
             u.updated_at
           FROM oauth_identities oi
@@ -113,19 +122,49 @@ export function createPgAuthRepository(pool: DatabasePool): AuthRepository {
           FROM users
           WHERE lower(email) = lower($1)
           LIMIT 1
+          FOR UPDATE
           `,
           [normalizedEmail],
         );
         const emailRow = existingUser.rows[0];
         if (emailRow) {
-          await client.query(
+          const existingProviderLink = await client.query<{
+            provider_user_id: string;
+          }>(
             `
-            INSERT INTO oauth_identities (user_id, provider, provider_user_id, email)
-            VALUES ($1, 'google', $2, $3)
-            ON CONFLICT DO NOTHING
+            SELECT provider_user_id
+            FROM oauth_identities
+            WHERE user_id = $1 AND provider = 'google'
+            LIMIT 1
             `,
-            [emailRow.id, providerUserId, normalizedEmail],
+            [emailRow.id],
           );
+          const linkedSub = existingProviderLink.rows[0]?.provider_user_id;
+          if (linkedSub && linkedSub !== providerUserId) {
+            throw new AppError({
+              statusCode: 409,
+              code: "OAUTH_IDENTITY_CONFLICT",
+              message:
+                "This email is already linked to a different Google account.",
+            });
+          }
+          if (!linkedSub && emailRow.password_hash !== null) {
+            throw new AppError({
+              statusCode: 409,
+              code: "OAUTH_EMAIL_EXISTS",
+              message:
+                "An account with this email already uses a password. Please sign in with your password instead.",
+            });
+          }
+          if (!linkedSub) {
+            await client.query(
+              `
+              INSERT INTO oauth_identities (user_id, provider, provider_user_id, email)
+              VALUES ($1, 'google', $2, $3)
+              `,
+              [emailRow.id, providerUserId, normalizedEmail],
+            );
+          }
           await client.query("COMMIT");
           return { user: mapUserRow(emailRow), isNew: false };
         }
@@ -212,6 +251,7 @@ export function createPgAuthRepository(pool: DatabasePool): AuthRepository {
           u.onboarding_completed_at,
           u.totp_secret_encrypted,
           u.totp_enabled,
+          u.totp_last_used_step,
           u.created_at,
           u.updated_at
         FROM sessions s
@@ -246,7 +286,7 @@ export function createPgAuthRepository(pool: DatabasePool): AuthRepository {
       await pool.query(
         `
         UPDATE users
-        SET totp_secret_encrypted = $2, totp_enabled = FALSE
+        SET totp_secret_encrypted = $2, totp_enabled = FALSE, totp_last_used_step = NULL
         WHERE id = $1
         `,
         [userId, encryptedSecret],
@@ -286,6 +326,19 @@ export function createPgAuthRepository(pool: DatabasePool): AuthRepository {
       }
     },
 
+    async consumeTotpStep(userId, step): Promise<boolean> {
+      const result = await pool.query(
+        `
+        UPDATE users
+        SET totp_last_used_step = $2::bigint
+        WHERE id = $1
+          AND (totp_last_used_step IS NULL OR totp_last_used_step < $2::bigint)
+        `,
+        [userId, String(step)],
+      );
+      return (result.rowCount ?? 0) === 1;
+    },
+
     async listUnusedRecoveryCodes(userId): Promise<RecoveryCodeRecord[]> {
       const result = await pool.query<{ id: string; code_hash: string }>(
         `
@@ -320,7 +373,7 @@ export function createPgAuthRepository(pool: DatabasePool): AuthRepository {
         await client.query(
           `
           UPDATE users
-          SET totp_enabled = FALSE, totp_secret_encrypted = NULL
+          SET totp_enabled = FALSE, totp_secret_encrypted = NULL, totp_last_used_step = NULL
           WHERE id = $1
           `,
           [userId],

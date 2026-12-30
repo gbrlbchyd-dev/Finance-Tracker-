@@ -15,13 +15,12 @@ import {
   createSessionAuthMiddleware,
   type AuthVariables,
 } from "../middleware/auth.js";
+import { createRateLimiter } from "../middleware/rate-limit.js";
 
 function renderCsvForDataset(
   snapshot: ExportJsonResponse,
   dataset: ExportDataset,
 ): string {
-  const defaultCurrency = snapshot.profile.defaultCurrency;
-
   switch (dataset) {
     case "transactions":
       return serializeCsv(snapshot.transactions, [
@@ -60,10 +59,10 @@ function renderCsvForDataset(
       return serializeCsv(snapshot.recurringBills, [
         { header: "name", value: (b) => b.name },
         { header: "status", value: (b) => b.status },
-        { header: "currency", value: () => defaultCurrency },
+        { header: "currency", value: (b) => b.currency },
         {
           header: "amount",
-          value: (b) => minorToPlainDecimal(b.amountMinor, defaultCurrency),
+          value: (b) => minorToPlainDecimal(b.amountMinor, b.currency),
           trustedNumeric: true,
         },
         { header: "due_day", value: (b) => b.dueDay, trustedNumeric: true },
@@ -79,10 +78,10 @@ function renderCsvForDataset(
       return serializeCsv(snapshot.budgets, [
         { header: "month", value: (b) => b.month },
         { header: "category_name", value: (b) => b.categoryName },
-        { header: "currency", value: () => defaultCurrency },
+        { header: "currency", value: (b) => b.currency },
         {
           header: "limit",
-          value: (b) => minorToPlainDecimal(b.limitMinor, defaultCurrency),
+          value: (b) => minorToPlainDecimal(b.limitMinor, b.currency),
           trustedNumeric: true,
         },
         { header: "rollover", value: (b) => b.rollover },
@@ -94,10 +93,23 @@ export function createExportRoutes(options: {
   authRepo: AuthRepository;
   slice5Repo: Slice5Repository;
   cookieSecure: boolean;
+  rateLimitMax?: number;
   now?: () => number;
 }): Hono<{ Variables: AuthVariables }> {
   const router = new Hono<{ Variables: AuthVariables }>();
   const nowFn = options.now ?? (() => Date.now());
+  const exportLimiter = createRateLimiter({
+    keyPrefix: "export",
+    max: options.rateLimitMax ?? 10,
+    windowMs: 15 * 60 * 1000,
+    keyFn: (c) => {
+      const user = (c.get as (key: string) => unknown)("authUser") as
+        | { id?: string }
+        | undefined;
+      return user?.id ?? "unknown";
+    },
+    now: options.now,
+  });
 
   router.use(
     "*",
@@ -107,6 +119,7 @@ export function createExportRoutes(options: {
       now: options.now,
     }),
   );
+  router.use("*", exportLimiter.middleware);
 
   router.get("/json", async (c) => {
     const user = c.get("authUser");

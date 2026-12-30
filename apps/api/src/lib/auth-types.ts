@@ -9,6 +9,7 @@ export interface UserRecord {
   onboardingCompletedAt: string | null;
   totpSecretEncrypted: string | null;
   totpEnabled: boolean;
+  totpLastUsedStep: number | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -48,6 +49,7 @@ export interface AuthRepository {
     userId: string,
     codeHashes: string[],
   ): Promise<void>;
+  consumeTotpStep(userId: string, step: number): Promise<boolean>;
   listUnusedRecoveryCodes(userId: string): Promise<RecoveryCodeRecord[]>;
   markRecoveryCodeUsed(userId: string, codeId: string): Promise<boolean>;
   disableTotp(userId: string): Promise<void>;

@@ -108,6 +108,7 @@ function createHarness() {
         onboardingCompletedAt: nowIso,
         totpSecretEncrypted: null,
         totpEnabled: false,
+        totpLastUsedStep: null,
         createdAt: nowIso,
         updatedAt: nowIso,
       };
@@ -131,6 +132,7 @@ function createHarness() {
         onboardingCompletedAt: nowIso,
         totpSecretEncrypted: null,
         totpEnabled: false,
+        totpLastUsedStep: null,
         createdAt: nowIso,
         updatedAt: nowIso,
       };
@@ -167,6 +169,9 @@ function createHarness() {
     },
     async markRecoveryCodeUsed() {
       return false;
+    },
+    async consumeTotpStep() {
+      return true;
     },
     async disableTotp() {},
     async updateUserProfile() {
@@ -216,12 +221,22 @@ function createHarness() {
     async deleteAccount(userId, accountId) {
       const row = accounts.get(accountId);
       if (!row || row.userId !== userId) return false;
-      accounts.delete(accountId);
+      const pairIds = new Set<string>();
+      for (const tx of transactions.values()) {
+        if (tx.userId === userId && tx.accountId === accountId && tx.transferPairId) {
+          pairIds.add(tx.transferPairId);
+        }
+      }
       for (const [id, tx] of transactions.entries()) {
-        if (tx.accountId === accountId && tx.userId === userId) {
+        if (
+          tx.userId === userId &&
+          (tx.accountId === accountId ||
+            (tx.transferPairId !== null && pairIds.has(tx.transferPairId)))
+        ) {
           transactions.delete(id);
         }
       }
+      accounts.delete(accountId);
       return true;
     },
     async listCategories(userId) {
@@ -256,6 +271,18 @@ function createHarness() {
     async updateCategory(input) {
       const row = categories.get(input.categoryId);
       if (!row || row.userId !== input.userId) return null;
+      if (input.kind !== undefined && input.kind !== row.kind) {
+        const inUse = [...transactions.values()].some(
+          (tx) => tx.userId === input.userId && tx.categoryId === row.id,
+        );
+        if (inUse) {
+          throw new AppError({
+            statusCode: 409,
+            code: "CATEGORY_IN_USE",
+            message: "Cannot change category kind while it is used by existing transactions or budgets.",
+          });
+        }
+      }
       if (input.name !== undefined) row.name = input.name;
       if (input.kind !== undefined) row.kind = input.kind;
       return { id: row.id, name: row.name, kind: row.kind };
@@ -294,10 +321,11 @@ function createHarness() {
               netCashflowMinor: 0,
             },
           );
+      const page = filtered.slice(input.offset, input.offset + input.limit);
       return {
-        transactions: filtered
-          .slice(input.offset, input.offset + input.limit)
-          .map(toTransaction),
+        transactions: page.map(toTransaction),
+        totalCount: filtered.length,
+        hasMore: input.offset + page.length < filtered.length,
         summary: {
           incomeMinor: summary.incomeMinor,
           expenseMinor: summary.expenseMinor,
@@ -650,6 +678,58 @@ describe("ledger routes (accounts, categories, transactions, paired transfers)",
       ).json(),
     );
     expect(afterDel.transactions).toHaveLength(1);
+    expect(afterDel.totalCount).toBe(1);
+    expect(afterDel.hasMore).toBe(false);
     expect(afterDel.transactions[0]?.id).toBe(tx.id);
+
+    // Changing kind of a category in use returns 409 CATEGORY_IN_USE
+    const badCatUpdate = await app.request(`/api/categories/${cat.id}`, {
+      method: "PATCH",
+      headers: {
+        "Content-Type": "application/json",
+        Origin: ORIGIN,
+        Cookie: userA,
+      },
+      body: JSON.stringify({ kind: "income" }),
+    });
+    expect(badCatUpdate.status).toBe(409);
+    expect(
+      ApiErrorResponseSchema.parse(await badCatUpdate.json()).error.code,
+    ).toBe("CATEGORY_IN_USE");
+
+    // Deleting an account also deletes counterparty transfer legs
+    const transfer2Res = await app.request("/api/transactions/transfer", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Origin: ORIGIN,
+        Cookie: userA,
+      },
+      body: JSON.stringify({
+        fromAccountId: acc1.id,
+        toAccountId: acc2.id,
+        amountMinor: 10_000,
+        occurredOn: "2027-01-12",
+        note: "Second transfer",
+      }),
+    });
+    expect(transfer2Res.status).toBe(201);
+
+    const delAcc1 = await app.request(`/api/accounts/${acc1.id}`, {
+      method: "DELETE",
+      headers: { Origin: ORIGIN, Cookie: userA },
+    });
+    expect(delAcc1.status).toBe(200);
+
+    const afterAccDel = TransactionsListResponseSchema.parse(
+      await (
+        await app.request("/api/transactions?month=2027-01", {
+          headers: { Cookie: userA },
+        })
+      ).json(),
+    );
+    expect(afterAccDel.totalCount).toBe(1);
+    expect(afterAccDel.transactions).toHaveLength(1);
+    expect(afterAccDel.transactions[0]?.id).toBe(tx.id);
   });
 });

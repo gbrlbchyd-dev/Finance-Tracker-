@@ -10,6 +10,7 @@ export interface Slice5Repository {
   createBudget(input: {
     userId: string;
     categoryId: string;
+    currency?: string;
     month: string;
     limitMinor: number;
     rollover: boolean;

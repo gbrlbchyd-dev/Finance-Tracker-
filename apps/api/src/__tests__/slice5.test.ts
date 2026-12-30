@@ -30,7 +30,7 @@ function createTestLogger(): Logger {
   };
 }
 
-function createHarness() {
+function createHarness(options?: { exportRateLimitMax?: number }) {
   const users = new Map<string, UserRecord>();
   const sessions = new Map<string, { userId: string; expiresAt: string }>();
   const categories = new Map<string, Category & { userId: string }>();
@@ -41,6 +41,7 @@ function createHarness() {
       userId: string;
       categoryId: string;
       month: string;
+      currency: string;
       limitMinor: number;
       rollover: boolean;
     }
@@ -60,6 +61,7 @@ function createHarness() {
         onboardingCompletedAt: nowIso,
         totpSecretEncrypted: "enc:secret:must-never-leak",
         totpEnabled: false,
+        totpLastUsedStep: null,
         createdAt: nowIso,
         updatedAt: nowIso,
       };
@@ -83,6 +85,7 @@ function createHarness() {
         onboardingCompletedAt: nowIso,
         totpSecretEncrypted: null,
         totpEnabled: false,
+        totpLastUsedStep: null,
         createdAt: nowIso,
         updatedAt: nowIso,
       };
@@ -120,6 +123,9 @@ function createHarness() {
     async markRecoveryCodeUsed() {
       return false;
     },
+    async consumeTotpStep() {
+      return true;
+    },
     async disableTotp() {},
     async updateUserProfile() {
       return null;
@@ -131,6 +137,7 @@ function createHarness() {
     userId: string;
     categoryId: string;
     month: string;
+    currency: string;
     limitMinor: number;
     rollover: boolean;
   }): Budget => {
@@ -140,7 +147,8 @@ function createHarness() {
       (b) =>
         b.userId === row.userId &&
         b.categoryId === row.categoryId &&
-        b.month === prevMonth,
+        b.month === prevMonth &&
+        b.currency === row.currency,
     );
     const spentMinor =
       expenseSpend.get(`${row.userId}:${row.categoryId}:${row.month}`) ?? 0;
@@ -160,6 +168,7 @@ function createHarness() {
       categoryId: row.categoryId,
       categoryName: cat?.name ?? "Unknown",
       month: row.month,
+      currency: row.currency,
       limitMinor: row.limitMinor,
       rollover: row.rollover,
       spentMinor,
@@ -183,15 +192,17 @@ function createHarness() {
       const rows = [...budgets.values()]
         .filter((b) => b.userId === userId && b.month === month)
         .map(toBudget);
+      const primaryRows = rows.filter((b) => b.currency === user.defaultCurrency);
       return {
         month,
         currency: user.defaultCurrency,
-        totalLimitMinor: rows.reduce((sum, b) => sum + b.effectiveLimitMinor, 0),
-        totalSpentMinor: rows.reduce((sum, b) => sum + b.spentMinor, 0),
+        totalLimitMinor: primaryRows.reduce((sum, b) => sum + b.effectiveLimitMinor, 0),
+        totalSpentMinor: primaryRows.reduce((sum, b) => sum + b.spentMinor, 0),
         budgets: rows,
       };
     },
     async createBudget(input) {
+      const user = users.get(input.userId);
       const cat = categories.get(input.categoryId);
       if (!cat || cat.userId !== input.userId) {
         throw new AppError({
@@ -223,6 +234,7 @@ function createHarness() {
       const row = {
         id: randomUUID(),
         ...input,
+        currency: input.currency ?? user?.defaultCurrency ?? "PHP",
       };
       budgets.set(row.id, row);
       return toBudget(row);
@@ -259,6 +271,7 @@ function createHarness() {
           categoryId: b.categoryId,
           categoryName: categories.get(b.categoryId)?.name ?? "Unknown",
           month: b.month,
+          currency: b.currency,
           limitMinor: b.limitMinor,
           rollover: b.rollover,
         }));
@@ -325,6 +338,10 @@ function createHarness() {
       sessionTtlHours: 24,
       totpEncryptionKey: KEY,
       now: () => FIXED_NOW_MS,
+      rateLimitMax:
+        options?.exportRateLimitMax !== undefined
+          ? { export: options.exportRateLimitMax }
+          : undefined,
     },
   });
 
@@ -537,5 +554,30 @@ describe("Slice 5 budgets, export, and security headers", () => {
       headers: { Cookie: alice.cookie },
     });
     expect(badCsv.status).toBe(400);
+  });
+
+  it("rate limits repeated export requests per user", async () => {
+    const { app, registerAndGetCookie } = createHarness({
+      exportRateLimitMax: 2,
+    });
+    const alice = await registerAndGetCookie("rate-export@example.com");
+
+    const first = await app.request("/api/export/json", {
+      headers: { Cookie: alice.cookie },
+    });
+    const second = await app.request("/api/export/csv?dataset=transactions", {
+      headers: { Cookie: alice.cookie },
+    });
+    const third = await app.request("/api/export/json", {
+      headers: { Cookie: alice.cookie },
+    });
+
+    expect(first.status).toBe(200);
+    expect(second.status).toBe(200);
+    expect(third.status).toBe(429);
+    expect(third.headers.get("retry-after")).toBeTruthy();
+    expect(ApiErrorResponseSchema.parse(await third.json()).error.code).toBe(
+      "RATE_LIMITED",
+    );
   });
 });

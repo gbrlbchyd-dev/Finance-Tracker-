@@ -50,6 +50,7 @@ export interface AuthAppConfig {
     register?: number;
     login?: number;
     twoFactor?: number;
+    export?: number;
   };
 }
 
@@ -206,6 +207,7 @@ export function createApp(deps: AppDependencies): Hono<{
           authRepo: deps.auth.authRepo,
           slice5Repo: deps.auth.slice5Repo,
           cookieSecure: deps.auth.cookieSecure,
+          rateLimitMax: deps.auth.rateLimitMax?.export,
           now: deps.auth.now,
         }),
       );

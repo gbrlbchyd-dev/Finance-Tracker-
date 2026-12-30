@@ -2,10 +2,8 @@ import type { ExportDataset } from "@finance-tracker/shared";
 import { Download } from "lucide-react";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
+import { Select } from "@/components/ui/select";
 import { ApiClientError, downloadExportFile } from "@/lib/api";
-
-const SELECT_CLASS =
-  "motion-crisp min-h-11 w-full rounded-md border border-border-control bg-surface px-3 py-2 text-base text-foreground sm:w-56";
 
 const DATASET_OPTIONS: ReadonlyArray<{ value: ExportDataset; label: string }> = [
   { value: "transactions", label: "Transactions" },
@@ -96,25 +94,21 @@ export function DataExportPanel() {
         </div>
 
         <div className="flex flex-wrap items-end justify-between gap-3 border-t border-border pt-4">
-          <div className="space-y-1.5">
-            <label
-              htmlFor="export-dataset"
+          <div className="w-full space-y-1.5 sm:w-56">
+            <span
+              id="export-dataset-label"
               className="block text-sm font-medium text-foreground"
             >
               Spreadsheet export (CSV)
-            </label>
-            <select
+            </span>
+            <Select
               id="export-dataset"
+              labelId="export-dataset-label"
+              sheetTitle="Select CSV dataset"
               value={dataset}
-              onChange={(e) => setDataset(e.target.value as ExportDataset)}
-              className={SELECT_CLASS}
-            >
-              {DATASET_OPTIONS.map((option) => (
-                <option key={option.value} value={option.value}>
-                  {option.label}
-                </option>
-              ))}
-            </select>
+              options={DATASET_OPTIONS}
+              onChange={(value) => setDataset(value as ExportDataset)}
+            />
           </div>
 
           <Button

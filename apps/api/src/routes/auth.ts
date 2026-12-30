@@ -49,7 +49,7 @@ import {
   generateRecoveryCodes,
   generateTotpSecret,
   hashRecoveryCode,
-  verifyTotpCode,
+  matchTotpStep,
 } from "../lib/totp.js";
 import { parseJsonBody } from "../lib/validation.js";
 import {
@@ -143,7 +143,13 @@ async function verifySecondFactor(options: {
       options.user.totpSecretEncrypted,
       options.encryptionKey,
     );
-    return verifyTotpCode(secret, options.totpCode, { nowMs: options.nowMs });
+    const matchedStep = matchTotpStep(secret, options.totpCode, {
+      nowMs: options.nowMs,
+    });
+    if (matchedStep === null) {
+      return false;
+    }
+    return options.authRepo.consumeTotpStep(options.user.id, matchedStep);
   }
 
   if (options.recoveryCode) {
@@ -339,10 +345,24 @@ export function createAuthRoutes(
       return redirectToFrontend(c, "/?auth_error=google_email_unverified");
     }
 
-    const { user, isNew } = await options.authRepo.findOrCreateGoogleUser({
-      providerUserId: profile.sub,
-      email: profile.email,
-    });
+    let oauthResult: Awaited<ReturnType<AuthRepository["findOrCreateGoogleUser"]>>;
+    try {
+      oauthResult = await options.authRepo.findOrCreateGoogleUser({
+        providerUserId: profile.sub,
+        email: profile.email,
+      });
+    } catch (error) {
+      if (error instanceof AppError) {
+        if (error.code === "OAUTH_IDENTITY_CONFLICT") {
+          return redirectToFrontend(c, "/?auth_error=google_conflict");
+        }
+        if (error.code === "OAUTH_EMAIL_EXISTS") {
+          return redirectToFrontend(c, "/?auth_error=google_email_exists");
+        }
+      }
+      throw error;
+    }
+    const { user, isNew } = oauthResult;
 
     if (user.totpEnabled) {
       const mfaPayload: OAuthMfaPayload = { userId: user.id, issuedAt: now() };
@@ -599,8 +619,8 @@ export function createAuthRoutes(
       user.totpSecretEncrypted,
       options.totpEncryptionKey,
     );
-    const valid = verifyTotpCode(secret, body.code, { nowMs: now() });
-    if (!valid) {
+    const matchedStep = matchTotpStep(secret, body.code, { nowMs: now() });
+    if (matchedStep === null) {
       throw new AppError({
         statusCode: 401,
         code: "INVALID_MFA_CODE",
@@ -615,6 +635,7 @@ export function createAuthRoutes(
         hashRecoveryCode(code, options.totpEncryptionKey),
       );
       await options.authRepo.enableTotpWithRecoveryCodes(user.id, codeHashes);
+      await options.authRepo.consumeTotpStep(user.id, matchedStep);
       options.logger.info("Two-factor authentication enabled", {
         requestId: c.get("requestId"),
         userId: user.id,
@@ -626,6 +647,19 @@ export function createAuthRoutes(
         recoveryCodes,
       });
       return c.json(payload, 200);
+    }
+
+    const consumed = await options.authRepo.consumeTotpStep(
+      user.id,
+      matchedStep,
+    );
+    if (!consumed) {
+      throw new AppError({
+        statusCode: 401,
+        code: "INVALID_MFA_CODE",
+        message:
+          "That 6-digit code was already used. Wait for a new code and try again.",
+      });
     }
 
     return c.json(

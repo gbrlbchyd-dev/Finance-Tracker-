@@ -109,6 +109,10 @@ const OAUTH_ERROR_MESSAGES: Record<string, string> = {
   google_cancelled: "Google sign-in was cancelled. No changes were made.",
   google_state_invalid: "That sign-in attempt expired or was invalid. Please try again.",
   google_email_unverified: "Please verify your email address with Google before signing in.",
+  google_conflict:
+    "This email is already linked to a different Google account. Sign in with the original account.",
+  google_email_exists:
+    "An account with this email already exists. Sign in with your password instead.",
   google_failed: "We could not finish signing in with Google. Please try again.",
 };
 
@@ -188,6 +192,9 @@ export function App() {
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [transactions, setTransactions] = useState<Transaction[]>([]);
+  const [transactionsTotalCount, setTransactionsTotalCount] = useState(0);
+  const [transactionsHasMore, setTransactionsHasMore] = useState(false);
+  const [loadingMoreTransactions, setLoadingMoreTransactions] = useState(false);
   const [summary, setSummary] = useState<CashflowSummary>(EMPTY_SUMMARY);
   const [recurringBills, setRecurringBills] = useState<RecurringBill[]>([]);
   const [budgetsData, setBudgetsData] = useState<BudgetsListResponse | null>(
@@ -204,9 +211,11 @@ export function App() {
   const [filterAccountId, setFilterAccountId] = useState("");
   const [ledgerLoading, setLedgerLoading] = useState(false);
   const [ledgerError, setLedgerError] = useState<string | null>(null);
+  const loadSeqRef = useRef(0);
 
   const loadLedger = useCallback(
     async (targetMonth: string, targetAccountId: string) => {
+      const requestSeq = (loadSeqRef.current += 1);
       setLedgerLoading(true);
       setLedgerError(null);
       try {
@@ -245,6 +254,10 @@ export function App() {
             : listBudgets(currentMonth),
         ]);
 
+        if (requestSeq !== loadSeqRef.current) {
+          return;
+        }
+
         setAccounts(accRes.accounts);
         setCategories(catRes.categories);
         setRecurringBills(billsRes.bills);
@@ -260,28 +273,87 @@ export function App() {
           setFilterAccountId("");
           if (isCurrentMonth && overviewTxRes) {
             setTransactions(overviewTxRes.transactions);
+            setTransactionsTotalCount(overviewTxRes.totalCount);
+            setTransactionsHasMore(overviewTxRes.hasMore);
             setSummary(overviewTxRes.summary);
           } else {
             const unfilteredRes = await listTransactions({ month: effectiveMonth });
+            if (requestSeq !== loadSeqRef.current) {
+              return;
+            }
             setTransactions(unfilteredRes.transactions);
+            setTransactionsTotalCount(unfilteredRes.totalCount);
+            setTransactionsHasMore(unfilteredRes.hasMore);
             setSummary(unfilteredRes.summary);
           }
         } else {
           setTransactions(txRes.transactions);
+          setTransactionsTotalCount(txRes.totalCount);
+          setTransactionsHasMore(txRes.hasMore);
           setSummary(txRes.summary);
         }
       } catch (err) {
+        if (requestSeq !== loadSeqRef.current) {
+          return;
+        }
         setLedgerError(
           err instanceof ApiClientError
             ? err.message
             : "Could not load your finances right now.",
         );
       } finally {
-        setLedgerLoading(false);
+        if (requestSeq === loadSeqRef.current) {
+          setLedgerLoading(false);
+        }
       }
     },
     [],
   );
+
+  const loadMoreTransactions = useCallback(async () => {
+    if (loadingMoreTransactions || !transactionsHasMore) {
+      return;
+    }
+    const requestSeq = loadSeqRef.current;
+    const effectiveMonth = month || getCurrentMonthIso();
+    setLoadingMoreTransactions(true);
+    setLedgerError(null);
+    try {
+      const nextPage = await listTransactions({
+        month: effectiveMonth,
+        accountId: filterAccountId || undefined,
+        offset: transactions.length,
+      });
+      if (requestSeq !== loadSeqRef.current) {
+        return;
+      }
+      setTransactions((prev) => {
+        const seen = new Set(prev.map((tx) => tx.id));
+        const fresh = nextPage.transactions.filter((tx) => !seen.has(tx.id));
+        return [...prev, ...fresh];
+      });
+      setTransactionsTotalCount(nextPage.totalCount);
+      setTransactionsHasMore(nextPage.hasMore);
+      setSummary(nextPage.summary);
+    } catch (err) {
+      if (requestSeq !== loadSeqRef.current) {
+        return;
+      }
+      setLedgerError(
+        err instanceof ApiClientError
+          ? err.message
+          : "Could not load older transactions right now.",
+      );
+    } finally {
+      setLoadingMoreTransactions(false);
+    }
+  }, [
+    filterAccountId,
+    loadingMoreTransactions,
+    month,
+    transactions.length,
+    transactionsHasMore,
+  ]);
 
   const runWarmUp = useCallback((externalSignal?: AbortSignal) => {
     warmupAbortRef.current?.abort();
@@ -492,6 +564,9 @@ export function App() {
       setAccounts([]);
       setCategories([]);
       setTransactions([]);
+      setTransactionsTotalCount(0);
+      setTransactionsHasMore(false);
+      setLoadingMoreTransactions(false);
       setSummary(EMPTY_SUMMARY);
       setRecurringBills([]);
       setBudgetsData(null);
@@ -774,10 +849,14 @@ export function App() {
                   categories={categories}
                   transactions={transactions}
                   summary={summary}
+                  totalCount={transactionsTotalCount}
+                  hasMore={transactionsHasMore}
                   loading={ledgerLoading}
+                  loadingMore={loadingMoreTransactions}
                   openFormTrigger={openTxFormTrigger}
                   onMonthChange={setMonth}
                   onFilterAccountChange={setFilterAccountId}
+                  onLoadMore={loadMoreTransactions}
                   onGoToAccounts={() => switchTab("accounts")}
                   onRefresh={() => loadLedger(month, filterAccountId)}
                 />

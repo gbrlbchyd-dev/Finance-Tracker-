@@ -87,6 +87,7 @@ export type OnboardingAccount = z.infer<typeof OnboardingAccountSchema>;
 export const OnboardingRecurringBillSchema = z.object({
   id: z.string().uuid(),
   accountId: z.string().uuid().nullable(),
+  currency: CurrencyCodeSchema,
   name: z.string().min(1),
   amountMinor: z.number().int().safe().positive(),
   dueDay: z.number().int().min(1).max(31),

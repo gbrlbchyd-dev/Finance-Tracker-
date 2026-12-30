@@ -21,6 +21,7 @@ interface RawUserRow {
   onboarding_completed_at: Date | null;
   totp_secret_encrypted: string | null;
   totp_enabled: boolean;
+  totp_last_used_step: string | number | null;
   created_at: Date;
   updated_at: Date;
 }
@@ -37,6 +38,7 @@ interface RawAccountRow {
 interface RawRecurringBillRow {
   id: string;
   account_id: string | null;
+  currency: string;
   name: string;
   amount_minor: string;
   due_day: number;
@@ -46,6 +48,10 @@ interface RawRecurringBillRow {
 }
 
 function mapUserRow(row: RawUserRow): UserRecord {
+  const step =
+    row.totp_last_used_step === null || row.totp_last_used_step === undefined
+      ? null
+      : Number(row.totp_last_used_step);
   return {
     id: row.id,
     email: row.email,
@@ -57,6 +63,7 @@ function mapUserRow(row: RawUserRow): UserRecord {
       : null,
     totpSecretEncrypted: row.totp_secret_encrypted,
     totpEnabled: row.totp_enabled,
+    totpLastUsedStep: Number.isSafeInteger(step) ? step : null,
     createdAt: row.created_at.toISOString(),
     updatedAt: row.updated_at.toISOString(),
   };
@@ -77,6 +84,7 @@ function mapRecurringBillRow(row: RawRecurringBillRow): OnboardingRecurringBill 
   return {
     id: row.id,
     accountId: row.account_id,
+    currency: row.currency.trim().toUpperCase(),
     name: row.name,
     amountMinor: Number(row.amount_minor),
     dueDay: row.due_day,
@@ -142,6 +150,7 @@ export function createPgOnboardingRepository(
             onboarding_completed_at,
             totp_secret_encrypted,
             totp_enabled,
+            totp_last_used_step,
             created_at,
             updated_at
           `,
@@ -192,6 +201,7 @@ export function createPgOnboardingRepository(
             INSERT INTO recurring_bills (
               user_id,
               account_id,
+              currency,
               name,
               amount_minor,
               due_day,
@@ -199,10 +209,11 @@ export function createPgOnboardingRepository(
               remaining_installments,
               status
             )
-            VALUES ($1, $2, $3, $4::bigint, $5, $6::date, $7, 'active')
+            VALUES ($1, $2, $3, $4, $5::bigint, $6, $7::date, $8, 'active')
             RETURNING
               id,
               account_id,
+              currency,
               name,
               amount_minor,
               due_day,
@@ -213,6 +224,7 @@ export function createPgOnboardingRepository(
             [
               input.userId,
               createdAccount.id,
+              input.defaultCurrency,
               input.recurringBill.name,
               String(input.recurringBill.amountMinor),
               input.recurringBill.dueDay,

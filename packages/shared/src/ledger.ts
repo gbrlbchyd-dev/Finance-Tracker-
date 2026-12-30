@@ -255,6 +255,8 @@ export type CashflowSummary = z.infer<typeof CashflowSummarySchema>;
 export const TransactionsListResponseSchema = z.object({
   transactions: z.array(TransactionSchema),
   summary: CashflowSummarySchema,
+  totalCount: z.number().int().nonnegative(),
+  hasMore: z.boolean(),
 });
 export type TransactionsListResponse = z.infer<
   typeof TransactionsListResponseSchema

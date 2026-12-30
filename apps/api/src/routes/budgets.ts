@@ -75,6 +75,7 @@ export function createBudgetsRoutes(options: {
       userId: user.id,
       categoryId: body.categoryId,
       month: body.month,
+      currency: body.currency ?? user.defaultCurrency,
       limitMinor: body.limitMinor,
       rollover: body.rollover,
     });

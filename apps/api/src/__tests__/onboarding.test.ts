@@ -39,6 +39,7 @@ function createHarness() {
         onboardingCompletedAt: null,
         totpSecretEncrypted: null,
         totpEnabled: false,
+        totpLastUsedStep: null,
         createdAt: nowIso,
         updatedAt: nowIso,
       };
@@ -62,6 +63,7 @@ function createHarness() {
         onboardingCompletedAt: null,
         totpSecretEncrypted: null,
         totpEnabled: false,
+        totpLastUsedStep: null,
         createdAt: nowIso,
         updatedAt: nowIso,
       };
@@ -97,6 +99,9 @@ function createHarness() {
     },
     async markRecoveryCodeUsed() {
       return false;
+    },
+    async consumeTotpStep() {
+      return true;
     },
     async disableTotp() {},
     async updateUserProfile() {
@@ -142,6 +147,7 @@ function createHarness() {
             id: randomUUID(),
             accountId: account.id,
             name: input.recurringBill.name,
+            currency: input.defaultCurrency,
             amountMinor: input.recurringBill.amountMinor,
             dueDay: input.recurringBill.dueDay,
             nextDueDate: input.recurringBill.nextDueDate,

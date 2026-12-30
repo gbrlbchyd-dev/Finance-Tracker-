@@ -309,11 +309,43 @@ export function createPgLedgerRepository(pool: DatabasePool): LedgerRepository {
     },
 
     async deleteAccount(userId, accountId): Promise<boolean> {
-      const res = await pool.query(
-        "DELETE FROM accounts WHERE user_id = $1 AND id = $2",
-        [userId, accountId],
-      );
-      return (res.rowCount ?? 0) > 0;
+      const client = await pool.connect();
+      try {
+        await client.query("BEGIN");
+        const existsRes = await client.query<{ id: string }>(
+          "SELECT id FROM accounts WHERE user_id = $1 AND id = $2 FOR UPDATE",
+          [userId, accountId],
+        );
+        if ((existsRes.rowCount ?? 0) === 0) {
+          await client.query("ROLLBACK");
+          return false;
+        }
+        await client.query(
+          `
+          DELETE FROM transactions
+          WHERE user_id = $1
+            AND transfer_pair_id IN (
+              SELECT transfer_pair_id
+              FROM transactions
+              WHERE user_id = $1
+                AND account_id = $2
+                AND transfer_pair_id IS NOT NULL
+            )
+          `,
+          [userId, accountId],
+        );
+        const res = await client.query(
+          "DELETE FROM accounts WHERE user_id = $1 AND id = $2",
+          [userId, accountId],
+        );
+        await client.query("COMMIT");
+        return (res.rowCount ?? 0) > 0;
+      } catch (error) {
+        await client.query("ROLLBACK");
+        throw error;
+      } finally {
+        client.release();
+      }
     },
 
     async listCategories(userId): Promise<Category[]> {
@@ -392,8 +424,41 @@ export function createPgLedgerRepository(pool: DatabasePool): LedgerRepository {
         return row ? mapCategoryRow(row) : null;
       }
 
+      const client = await pool.connect();
       try {
-        const res = await pool.query<RawCategoryRow>(
+        await client.query("BEGIN");
+        const existingRes = await client.query<RawCategoryRow>(
+          "SELECT id, name, kind FROM categories WHERE user_id = $1 AND id = $2 FOR UPDATE",
+          [input.userId, input.categoryId],
+        );
+        const existing = existingRes.rows[0];
+        if (!existing) {
+          await client.query("ROLLBACK");
+          return null;
+        }
+        if (input.kind !== undefined && input.kind !== existing.kind) {
+          const refRes = await client.query<{
+            has_tx: boolean;
+            has_budget: boolean;
+          }>(
+            `
+            SELECT
+              EXISTS(SELECT 1 FROM transactions WHERE user_id = $1 AND category_id = $2) AS has_tx,
+              EXISTS(SELECT 1 FROM budgets WHERE user_id = $1 AND category_id = $2) AS has_budget
+            `,
+            [input.userId, input.categoryId],
+          );
+          const refs = refRes.rows[0];
+          if (refs?.has_tx || refs?.has_budget) {
+            throw new AppError({
+              statusCode: 409,
+              code: "CATEGORY_IN_USE",
+              message:
+                "Cannot change category type while transactions or budgets use it.",
+            });
+          }
+        }
+        const res = await client.query<RawCategoryRow>(
           `
           UPDATE categories
           SET ${sets.join(", ")}
@@ -402,9 +467,11 @@ export function createPgLedgerRepository(pool: DatabasePool): LedgerRepository {
           `,
           params,
         );
+        await client.query("COMMIT");
         const row = res.rows[0];
         return row ? mapCategoryRow(row) : null;
       } catch (error) {
+        await client.query("ROLLBACK");
         if (isPgUniqueViolation(error)) {
           throw new AppError({
             statusCode: 409,
@@ -413,6 +480,8 @@ export function createPgLedgerRepository(pool: DatabasePool): LedgerRepository {
           });
         }
         throw error;
+      } finally {
+        client.release();
       }
     },
 
@@ -427,6 +496,8 @@ export function createPgLedgerRepository(pool: DatabasePool): LedgerRepository {
     async listTransactions(input): Promise<{
       transactions: Transaction[];
       summary: CashflowSummary;
+      totalCount: number;
+      hasMore: boolean;
     }> {
       const conditions: string[] = ["t.user_id = $1"];
       const filterParams: unknown[] = [input.userId];
@@ -465,37 +536,47 @@ export function createPgLedgerRepository(pool: DatabasePool): LedgerRepository {
       }
       const summaryWhereClause = summaryConditions.join(" AND ");
 
-      const summaryRes = await pool.query<RawSummaryRow>(
-        `
-        SELECT
-          COALESCE(SUM(t.amount_minor) FILTER (WHERE t.type = 'income'), 0)::bigint AS income_minor,
-          COALESCE(SUM(t.amount_minor) FILTER (WHERE t.type = 'expense'), 0)::bigint AS expense_minor,
-          COALESCE(SUM(t.amount_minor) FILTER (WHERE t.type = 'adjustment'), 0)::bigint AS adjustment_minor
-        FROM transactions t
-        INNER JOIN accounts a ON a.id = t.account_id AND a.user_id = t.user_id
-        WHERE ${summaryWhereClause}
-        `,
-        summaryParams,
-      );
-
       const listParams = [...filterParams, input.limit, input.offset];
       const limitIdx = filterParams.length + 1;
       const offsetIdx = filterParams.length + 2;
 
-      const listRes = await pool.query<RawTransactionRow>(
-        `
-        ${TRANSACTION_JOIN_SELECT}
-        WHERE ${whereClause}
-        ORDER BY t.occurred_on DESC, t.created_at DESC
-        LIMIT $${limitIdx} OFFSET $${offsetIdx}
-        `,
-        listParams,
-      );
+      const [summaryRes, countRes, listRes] = await Promise.all([
+        pool.query<RawSummaryRow>(
+          `
+          SELECT
+            COALESCE(SUM(t.amount_minor) FILTER (WHERE t.type = 'income'), 0)::bigint AS income_minor,
+            COALESCE(SUM(t.amount_minor) FILTER (WHERE t.type = 'expense'), 0)::bigint AS expense_minor,
+            COALESCE(SUM(t.amount_minor) FILTER (WHERE t.type = 'adjustment'), 0)::bigint AS adjustment_minor
+          FROM transactions t
+          INNER JOIN accounts a ON a.id = t.account_id AND a.user_id = t.user_id
+          WHERE ${summaryWhereClause}
+          `,
+          summaryParams,
+        ),
+        pool.query<{ total_count: number }>(
+          `
+          SELECT COUNT(*)::int AS total_count
+          FROM transactions t
+          WHERE ${whereClause}
+          `,
+          filterParams,
+        ),
+        pool.query<RawTransactionRow>(
+          `
+          ${TRANSACTION_JOIN_SELECT}
+          WHERE ${whereClause}
+          ORDER BY t.occurred_on DESC, t.created_at DESC
+          LIMIT $${limitIdx} OFFSET $${offsetIdx}
+          `,
+          listParams,
+        ),
+      ]);
 
       const sumRow = summaryRes.rows[0];
       const incomeMinor = Number(sumRow?.income_minor ?? "0");
       const expenseMinor = Number(sumRow?.expense_minor ?? "0");
       const adjustmentMinor = Number(sumRow?.adjustment_minor ?? "0");
+      const totalCount = Number(countRes.rows[0]?.total_count ?? 0);
 
       return {
         transactions: listRes.rows.map(mapTransactionRow),
@@ -505,6 +586,8 @@ export function createPgLedgerRepository(pool: DatabasePool): LedgerRepository {
           adjustmentMinor,
           netCashflowMinor: incomeMinor - expenseMinor + adjustmentMinor,
         },
+        totalCount,
+        hasMore: input.offset + listRes.rows.length < totalCount,
       };
     },
 
@@ -696,10 +779,12 @@ export function createPgLedgerRepository(pool: DatabasePool): LedgerRepository {
         const existingRes = await client.query<{
           id: string;
           type: TransactionType;
+          amount_minor: string;
+          category_id: string | null;
           transfer_pair_id: string | null;
         }>(
           `
-          SELECT id, type, transfer_pair_id
+          SELECT id, type, amount_minor, category_id, transfer_pair_id
           FROM transactions
           WHERE user_id = $1 AND id = $2
           FOR UPDATE
@@ -770,21 +855,23 @@ export function createPgLedgerRepository(pool: DatabasePool): LedgerRepository {
         }
 
         const nextType = input.type ?? existing.type;
-        if (input.amountMinor !== undefined) {
-          if (nextType === "adjustment" && input.amountMinor === 0) {
-            throw new AppError({
-              statusCode: 400,
-              code: "VALIDATION_ERROR",
-              message: "Enter a non-zero adjustment amount.",
-            });
-          }
-          if (nextType !== "adjustment" && input.amountMinor <= 0) {
-            throw new AppError({
-              statusCode: 400,
-              code: "VALIDATION_ERROR",
-              message: "Enter a positive amount.",
-            });
-          }
+        const effectiveAmountMinor =
+          input.amountMinor !== undefined
+            ? input.amountMinor
+            : Number(existing.amount_minor);
+        if (nextType === "adjustment" && effectiveAmountMinor === 0) {
+          throw new AppError({
+            statusCode: 400,
+            code: "VALIDATION_ERROR",
+            message: "Enter a non-zero adjustment amount.",
+          });
+        }
+        if (nextType !== "adjustment" && effectiveAmountMinor <= 0) {
+          throw new AppError({
+            statusCode: 400,
+            code: "VALIDATION_ERROR",
+            message: "Enter a positive amount.",
+          });
         }
 
         if (input.accountId !== undefined) {
@@ -802,13 +889,38 @@ export function createPgLedgerRepository(pool: DatabasePool): LedgerRepository {
           }
         }
 
-        if (input.categoryId) {
+        let resolvedCategoryUpdate: string | null | undefined = input.categoryId;
+        if (nextType === "adjustment") {
+          if (input.categoryId) {
+            throw new AppError({
+              statusCode: 400,
+              code: "CATEGORY_KIND_MISMATCH",
+              message: "Adjustments cannot have an income or expense category.",
+            });
+          }
+          if (existing.category_id !== null && input.categoryId === undefined) {
+            resolvedCategoryUpdate = null;
+          }
+        } else if (input.categoryId) {
           await verifyCategoryForType(
             client,
             input.userId,
             input.categoryId,
             nextType,
           );
+        } else if (
+          input.type !== undefined &&
+          input.categoryId === undefined &&
+          existing.category_id !== null
+        ) {
+          const existingCatRes = await client.query<{ kind: CategoryKind }>(
+            "SELECT kind FROM categories WHERE user_id = $1 AND id = $2 LIMIT 1",
+            [input.userId, existing.category_id],
+          );
+          const existingKind = existingCatRes.rows[0]?.kind;
+          if (!existingKind || existingKind !== nextType) {
+            resolvedCategoryUpdate = null;
+          }
         }
 
         const sets: string[] = [];
@@ -817,8 +929,8 @@ export function createPgLedgerRepository(pool: DatabasePool): LedgerRepository {
           params.push(input.accountId);
           sets.push(`account_id = $${params.length}`);
         }
-        if (input.categoryId !== undefined) {
-          params.push(input.categoryId);
+        if (resolvedCategoryUpdate !== undefined) {
+          params.push(resolvedCategoryUpdate);
           sets.push(`category_id = $${params.length}`);
         }
         if (input.type !== undefined) {
