@@ -221,7 +221,9 @@ export function createApp(deps: AppDependencies): Hono<{
   }
 
   if (serveStaticWeb && deps.webDistDir) {
-    registerStaticWebRoutes(app, deps.webDistDir);
+    registerStaticWebRoutes(app, deps.webDistDir, {
+      canonicalOrigin: deps.auth?.frontendOrigin,
+    });
   }
 
   app.notFound(createNotFoundHandler());

@@ -45,8 +45,12 @@ describe("single-origin static web serving", () => {
     await mkdir(path.join(tempDir, "assets"), { recursive: true });
     await writeFile(
       path.join(tempDir, "index.html"),
-      "<!doctype html><html><body><div id='root'>Paymargin</div></body></html>",
+      '<!doctype html><html><head><meta property="og:image" content="/og-image.png" /><meta name="twitter:image" content="/og-image.png" /></head><body><div id="root">Paymargin</div></body></html>',
       "utf8",
+    );
+    await writeFile(
+      path.join(tempDir, "og-image.png"),
+      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
     );
     await writeFile(
       path.join(tempDir, "favicon.svg"),
@@ -106,17 +110,38 @@ describe("single-origin static web serving", () => {
       "strict-origin-when-cross-origin",
     );
     expect(res.headers.get("strict-transport-security")).toContain("max-age=");
+    expect(res.headers.get("cross-origin-resource-policy")).toBe("same-site");
     const csp = res.headers.get("content-security-policy") ?? "";
     expect(csp).toContain("default-src 'self'");
     expect(csp).toContain("connect-src 'self'");
     expect(csp).toContain("upgrade-insecure-requests");
-    expect(await res.text()).toContain("Paymargin");
+    const html = await res.text();
+    expect(html).toContain("Paymargin");
+    expect(html).toContain(
+      '<meta property="og:image" content="https://web.example.com/og-image.png" />',
+    );
+    expect(html).toContain(
+      '<meta name="twitter:image" content="https://web.example.com/og-image.png" />',
+    );
+    expect(html).toContain(
+      '<meta property="og:url" content="https://web.example.com/" />',
+    );
+    expect(html).toContain('<link rel="canonical" href="https://web.example.com/" />');
   });
 
-  it("serves favicon.svg and site.webmanifest with correct MIME types", async () => {
+  it("serves og-image.png, favicon.svg, and site.webmanifest with correct headers", async () => {
+    const ogRes = await app.request("/og-image.png");
+    expect(ogRes.status).toBe(200);
+    expect(ogRes.headers.get("content-type")).toBe("image/png");
+    expect(ogRes.headers.get("cache-control")).toBe("public, max-age=86400");
+    expect(ogRes.headers.get("cross-origin-resource-policy")).toBe("cross-origin");
+    expect(ogRes.headers.get("x-content-type-options")).toBe("nosniff");
+
     const iconRes = await app.request("/favicon.svg");
     expect(iconRes.status).toBe(200);
     expect(iconRes.headers.get("content-type")).toContain("image/svg+xml");
+    expect(iconRes.headers.get("cache-control")).toBe("public, max-age=86400");
+    expect(iconRes.headers.get("cross-origin-resource-policy")).toBe("cross-origin");
     expect(iconRes.headers.get("x-content-type-options")).toBe("nosniff");
 
     const manifestRes = await app.request("/site.webmanifest");
