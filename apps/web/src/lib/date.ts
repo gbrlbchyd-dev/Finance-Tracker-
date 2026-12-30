@@ -61,3 +61,35 @@ export function getMonthSelectOptions(
       keywords: value,
     }));
 }
+
+export function formatTransactionGroupDate(
+  isoDate: string,
+  now: Date = new Date(),
+): string {
+  if (isoDate === getLocalDateIso(now)) {
+    return "Today";
+  }
+  if (isoDate === getLocalSuggestedDateIso(-1, now)) {
+    return "Yesterday";
+  }
+  const parts = isoDate.split("-");
+  const year = Number(parts[0]);
+  const month = Number(parts[1]);
+  const day = Number(parts[2]);
+  if (
+    !Number.isInteger(year) ||
+    !Number.isInteger(month) ||
+    !Number.isInteger(day) ||
+    month < 1 ||
+    month > 12 ||
+    day < 1 ||
+    day > 31
+  ) {
+    return isoDate;
+  }
+  return new Date(year, month - 1, day).toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  });
+}
