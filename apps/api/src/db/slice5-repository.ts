@@ -22,6 +22,7 @@ interface RawBudgetRow {
   id: string;
   category_id: string;
   category_name: string;
+  currency: string;
   month: string;
   limit_minor: string;
   rollover: boolean;
@@ -29,6 +30,7 @@ interface RawBudgetRow {
 
 interface RawCategorySpendRow {
   category_id: string;
+  currency: string;
   month: string;
   spent_minor: string;
 }
@@ -81,6 +83,7 @@ interface RawRecurringBillRow {
   id: string;
   account_id: string | null;
   account_name: string | null;
+  currency: string;
   name: string;
   amount_minor: string;
   due_day: number;
@@ -148,6 +151,7 @@ export function createPgSlice5Repository(
             b.id,
             b.category_id,
             c.name AS category_name,
+            b.currency,
             b.month,
             b.limit_minor,
             b.rollover
@@ -159,9 +163,13 @@ export function createPgSlice5Repository(
           `,
           [userId, month],
         ),
-        pool.query<{ category_id: string; limit_minor: string }>(
+        pool.query<{
+          category_id: string;
+          currency: string;
+          limit_minor: string;
+        }>(
           `
-          SELECT category_id, limit_minor
+          SELECT category_id, currency, limit_minor
           FROM budgets
           WHERE user_id = $1 AND month = $2
           `,
@@ -171,6 +179,7 @@ export function createPgSlice5Repository(
           `
           SELECT
             t.category_id,
+            a.currency,
             TO_CHAR(t.occurred_on, 'YYYY-MM') AS month,
             COALESCE(SUM(t.amount_minor), 0)::bigint AS spent_minor
           FROM transactions t
@@ -180,24 +189,28 @@ export function createPgSlice5Repository(
             t.user_id = $1
             AND t.type = 'expense'
             AND t.category_id IS NOT NULL
-            AND a.currency = $2
-            AND t.occurred_on >= $3::date
-            AND t.occurred_on < ($4::date + INTERVAL '1 month')
-          GROUP BY t.category_id, TO_CHAR(t.occurred_on, 'YYYY-MM')
+            AND t.occurred_on >= $2::date
+            AND t.occurred_on < ($3::date + INTERVAL '1 month')
+          GROUP BY t.category_id, a.currency, TO_CHAR(t.occurred_on, 'YYYY-MM')
           `,
-          [userId, currency, `${prevMonth}-01`, `${month}-01`],
+          [userId, `${prevMonth}-01`, `${month}-01`],
         ),
       ]);
 
-      const prevLimitByCategory = new Map<string, number>();
+      const prevLimitByCatCurrency = new Map<string, number>();
       for (const row of prevBudgetsRes.rows) {
-        prevLimitByCategory.set(row.category_id, Number(row.limit_minor));
+        const rowCurrency = row.currency.trim().toUpperCase();
+        prevLimitByCatCurrency.set(
+          `${row.category_id}:${rowCurrency}`,
+          Number(row.limit_minor),
+        );
       }
 
-      const spentByCatMonth = new Map<string, number>();
+      const spentByCatCurrencyMonth = new Map<string, number>();
       for (const row of spendRes.rows) {
-        spentByCatMonth.set(
-          `${row.category_id}:${row.month}`,
+        const rowCurrency = row.currency.trim().toUpperCase();
+        spentByCatCurrencyMonth.set(
+          `${row.category_id}:${rowCurrency}:${row.month}`,
           Number(row.spent_minor),
         );
       }
@@ -206,12 +219,19 @@ export function createPgSlice5Repository(
       let totalSpent = 0n;
 
       const budgets: Budget[] = budgetsRes.rows.map((row) => {
+        const budgetCurrency = row.currency.trim().toUpperCase();
         const limitMinor = Number(row.limit_minor);
         const spentMinor =
-          spentByCatMonth.get(`${row.category_id}:${month}`) ?? 0;
-        const prevLimitMinor = prevLimitByCategory.get(row.category_id) ?? null;
+          spentByCatCurrencyMonth.get(
+            `${row.category_id}:${budgetCurrency}:${month}`,
+          ) ?? 0;
+        const prevLimitMinor =
+          prevLimitByCatCurrency.get(`${row.category_id}:${budgetCurrency}`) ??
+          null;
         const prevSpentMinor =
-          spentByCatMonth.get(`${row.category_id}:${prevMonth}`) ?? 0;
+          spentByCatCurrencyMonth.get(
+            `${row.category_id}:${budgetCurrency}:${prevMonth}`,
+          ) ?? 0;
 
         const metrics = computeBudgetMetrics({
           limitMinor,
@@ -221,13 +241,16 @@ export function createPgSlice5Repository(
           rollover: row.rollover,
         });
 
-        totalLimit += BigInt(metrics.effectiveLimitMinor);
-        totalSpent += BigInt(spentMinor);
+        if (budgetCurrency === currency) {
+          totalLimit += BigInt(metrics.effectiveLimitMinor);
+          totalSpent += BigInt(spentMinor);
+        }
 
         return {
           id: row.id,
           categoryId: row.category_id,
           categoryName: row.category_name,
+          currency: budgetCurrency,
           month: row.month.trim(),
           limitMinor,
           rollover: row.rollover,
@@ -275,15 +298,26 @@ export function createPgSlice5Repository(
       }
 
       try {
+        let budgetCurrency = input.currency?.trim().toUpperCase();
+        if (!budgetCurrency) {
+          const userRes = await pool.query<{ default_currency: string }>(
+            "SELECT default_currency FROM users WHERE id = $1 LIMIT 1",
+            [input.userId],
+          );
+          budgetCurrency = userRes.rows[0]?.default_currency
+            ?.trim()
+            .toUpperCase() ?? "PHP";
+        }
         const insertRes = await pool.query<{ id: string }>(
           `
-          INSERT INTO budgets (user_id, category_id, month, limit_minor, rollover)
-          VALUES ($1, $2, $3, $4::bigint, $5)
+          INSERT INTO budgets (user_id, category_id, currency, month, limit_minor, rollover)
+          VALUES ($1, $2, $3, $4, $5::bigint, $6)
           RETURNING id
           `,
           [
             input.userId,
             input.categoryId,
+            budgetCurrency,
             input.month,
             String(input.limitMinor),
             input.rollover,
@@ -443,6 +477,7 @@ export function createPgSlice5Repository(
               rb.id,
               rb.account_id,
               a.name AS account_name,
+              rb.currency,
               rb.name,
               rb.amount_minor,
               rb.due_day,
@@ -465,6 +500,7 @@ export function createPgSlice5Repository(
               b.id,
               b.category_id,
               c.name AS category_name,
+              b.currency,
               b.month,
               b.limit_minor,
               b.rollover
@@ -525,6 +561,7 @@ export function createPgSlice5Repository(
         id: row.id,
         accountId: row.account_id,
         accountName: row.account_name,
+        currency: row.currency.trim().toUpperCase(),
         name: row.name,
         amountMinor: Number(row.amount_minor),
         dueDay: Number(row.due_day),
@@ -539,6 +576,7 @@ export function createPgSlice5Repository(
         id: row.id,
         categoryId: row.category_id,
         categoryName: row.category_name,
+        currency: row.currency.trim().toUpperCase(),
         month: row.month.trim(),
         limitMinor: Number(row.limit_minor),
         rollover: row.rollover,

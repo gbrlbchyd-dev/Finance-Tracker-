@@ -68,10 +68,14 @@ export interface TransactionsViewProps {
   categories: Category[];
   transactions: Transaction[];
   summary: CashflowSummary;
+  totalCount?: number;
+  hasMore?: boolean;
   loading: boolean;
+  loadingMore?: boolean;
   openFormTrigger?: number;
   onMonthChange: (month: string) => void;
   onFilterAccountChange: (accountId: string) => void;
+  onLoadMore?: () => Promise<void>;
   onGoToAccounts: () => void;
   onRefresh: () => Promise<void>;
 }
@@ -84,10 +88,14 @@ export function TransactionsView({
   categories,
   transactions,
   summary,
+  totalCount,
+  hasMore = false,
   loading,
+  loadingMore = false,
   openFormTrigger,
   onMonthChange,
   onFilterAccountChange,
+  onLoadMore,
   onGoToAccounts,
   onRefresh,
 }: TransactionsViewProps) {
@@ -630,8 +638,9 @@ export function TransactionsView({
         <div className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <p className="tabular-mono text-xs text-muted-foreground">
-              {sortedTransactions.length}{" "}
-              {sortedTransactions.length === 1 ? "entry" : "entries"}
+              {hasMore && totalCount !== undefined && totalCount > transactions.length
+                ? `${sortedTransactions.length} loaded of ${totalCount} ${totalCount === 1 ? "entry" : "entries"}`
+                : `${sortedTransactions.length} ${sortedTransactions.length === 1 ? "entry" : "entries"}`}
             </p>
             <div className="flex items-center gap-2">
               <span id="tx-sort-label" className="sr-only">
@@ -1088,20 +1097,39 @@ export function TransactionsView({
             })}
           </div>
 
-          {visibleCount < sortedTransactions.length && (
+          {(visibleCount < sortedTransactions.length || (hasMore && onLoadMore)) && (
             <div className="flex flex-col items-center justify-between gap-3 pt-1 sm:flex-row">
               <p className="tabular-mono text-xs text-muted-foreground">
                 Showing {visibleTransactions.length} of{" "}
-                {sortedTransactions.length}
+                {hasMore && totalCount !== undefined
+                  ? totalCount
+                  : sortedTransactions.length}
               </p>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => setVisibleCount((prev) => prev + PAGE_SIZE)}
-              >
-                Show more
-              </Button>
+              {visibleCount < sortedTransactions.length ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setVisibleCount((prev) => prev + PAGE_SIZE)}
+                >
+                  Show more
+                </Button>
+              ) : (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={loadingMore}
+                  onClick={() => {
+                    if (onLoadMore) {
+                      setVisibleCount((prev) => prev + PAGE_SIZE);
+                      void onLoadMore();
+                    }
+                  }}
+                >
+                  {loadingMore ? "Loading…" : "Load older entries"}
+                </Button>
+              )}
             </div>
           )}
         </div>

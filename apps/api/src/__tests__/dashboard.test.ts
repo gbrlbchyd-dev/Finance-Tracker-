@@ -88,6 +88,7 @@ function createHarness() {
       accountId: row.accountId,
       accountName: acc && acc.userId === row.userId ? acc.name : null,
       name: row.name,
+      currency: row.currency,
       amountMinor: row.amountMinor,
       dueDay: row.dueDay,
       nextDueDate: row.nextDueDate,
@@ -110,6 +111,7 @@ function createHarness() {
         onboardingCompletedAt: nowIso,
         totpSecretEncrypted: null,
         totpEnabled: false,
+        totpLastUsedStep: null,
         createdAt: nowIso,
         updatedAt: nowIso,
       };
@@ -134,6 +136,7 @@ function createHarness() {
         onboardingCompletedAt: nowIso,
         totpSecretEncrypted: null,
         totpEnabled: false,
+        totpLastUsedStep: null,
         createdAt: nowIso,
         updatedAt: nowIso,
       };
@@ -171,6 +174,9 @@ function createHarness() {
     async markRecoveryCodeUsed() {
       return false;
     },
+    async consumeTotpStep() {
+      return true;
+    },
     async disableTotp() {},
     async updateUserProfile() {
       return null;
@@ -194,6 +200,8 @@ function createHarness() {
       return row && row.userId === userId ? toBill(row) : null;
     },
     async createRecurringBill(input) {
+      const owner = users.get(input.userId);
+      const billCurrency = input.currency ?? owner?.defaultCurrency ?? "PHP";
       if (input.accountId) {
         const acc = accounts.get(input.accountId);
         if (!acc || acc.userId !== input.userId) {
@@ -201,6 +209,13 @@ function createHarness() {
             statusCode: 404,
             code: "ACCOUNT_NOT_FOUND",
             message: "The selected account was not found.",
+          });
+        }
+        if (acc.currency !== billCurrency) {
+          throw new AppError({
+            statusCode: 400,
+            code: "CURRENCY_MISMATCH",
+            message: `Choose a ${billCurrency} account for this bill.`,
           });
         }
       }
@@ -211,6 +226,7 @@ function createHarness() {
         accountId: input.accountId,
         accountName: null,
         name: input.name,
+        currency: billCurrency,
         amountMinor: input.amountMinor,
         dueDay: input.dueDay,
         nextDueDate: input.nextDueDate,
@@ -232,6 +248,13 @@ function createHarness() {
             statusCode: 404,
             code: "ACCOUNT_NOT_FOUND",
             message: "The selected account was not found.",
+          });
+        }
+        if (acc.currency !== row.currency) {
+          throw new AppError({
+            statusCode: 400,
+            code: "CURRENCY_MISMATCH",
+            message: `Choose a ${row.currency} account for this bill.`,
           });
         }
       }
@@ -283,12 +306,11 @@ function createHarness() {
             message: "The selected account was not found.",
           });
         }
-        const owner = users.get(input.userId);
-        if (owner && acc.currency !== owner.defaultCurrency) {
+        if (acc.currency !== row.currency) {
           throw new AppError({
             statusCode: 400,
             code: "CURRENCY_MISMATCH",
-            message: `Choose a ${owner.defaultCurrency} account to pay this bill, or turn off recording a transaction.`,
+            message: `Choose a ${row.currency} account to pay this bill, or turn off recording a transaction.`,
           });
         }
         let resolvedCategoryId: string | null = null;
@@ -398,13 +420,17 @@ function createHarness() {
         ...bill,
         daysUntilDue: daysBetweenIsoDates(input.asOfDate, bill.nextDueDate),
         isDueBeforePayday: Boolean(
-          user.payCycleNextDate && bill.nextDueDate < user.payCycleNextDate,
+          user.payCycleNextDate &&
+            bill.currency === user.defaultCurrency &&
+            bill.nextDueDate < user.payCycleNextDate,
         ),
       }));
 
       const safeToSpend = calculateSafeToSpend({
         liquidBalanceMinor: liquidPrimary,
-        upcomingBills: activeBills,
+        upcomingBills: activeBills.filter(
+          (b) => b.currency === user.defaultCurrency,
+        ),
         nextPaydayDate: user.payCycleNextDate,
         asOfDate: input.asOfDate,
       });
@@ -1058,5 +1084,67 @@ describe("Recurring bills & dashboard summary routes", () => {
     const paid = PayRecurringBillResponseSchema.parse(await okRes.json());
     expect(paid.transaction?.categoryId).toBe(expenseCat.id);
     expect(paid.transaction?.categoryName).toBe("Bills & Utilities");
+  });
+
+  it("isolates foreign-currency recurring bills from defaultCurrency Safe-to-Spend and allows matching-currency payment", async () => {
+    const { app, registerAndGetCookie, seedAccount } = createHarness();
+    const alice = await registerAndGetCookie("multi-fx-bill@example.com");
+    seedAccount(alice.userId, {
+      name: "BPI PHP",
+      currency: "PHP",
+      openingBalanceMinor: 500_000,
+    });
+    const usdAcc = seedAccount(alice.userId, {
+      name: "Wise USD",
+      currency: "USD",
+      openingBalanceMinor: 20_000,
+    });
+
+    const usdBillRes = await app.request("/api/recurring-bills", {
+      method: "POST",
+      headers: {
+        Origin: ORIGIN,
+        Cookie: alice.cookie,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        accountId: usdAcc.id,
+        name: "Cloud Hosting",
+        currency: "USD",
+        amountMinor: 2_000,
+        nextDueDate: "2027-01-05",
+      }),
+    });
+    expect(usdBillRes.status).toBe(201);
+    const usdBill = RecurringBillResponseSchema.parse(await usdBillRes.json()).bill;
+    expect(usdBill.currency).toBe("USD");
+
+    const summaryRes = await app.request(
+      "/api/dashboard/summary?month=2026-12&asOf=2026-12-27",
+      { headers: { Cookie: alice.cookie } },
+    );
+    expect(summaryRes.status).toBe(200);
+    const summary = DashboardSummaryResponseSchema.parse(await summaryRes.json());
+    expect(summary.safeToSpend.reservedBillsMinor).toBe(0);
+    expect(summary.safeToSpend.safeToSpendMinor).toBe(500_000);
+    expect(
+      summary.upcomingBills.find((b) => b.id === usdBill.id)?.isDueBeforePayday,
+    ).toBe(false);
+
+    const payUsdRes = await app.request(`/api/recurring-bills/${usdBill.id}/pay`, {
+      method: "POST",
+      headers: {
+        Origin: ORIGIN,
+        Cookie: alice.cookie,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        accountId: usdAcc.id,
+        recordTransaction: true,
+      }),
+    });
+    expect(payUsdRes.status).toBe(200);
+    const paidUsd = PayRecurringBillResponseSchema.parse(await payUsdRes.json());
+    expect(paidUsd.transaction?.accountCurrency).toBe("USD");
   });
 });

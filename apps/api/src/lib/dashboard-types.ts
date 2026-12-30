@@ -15,6 +15,7 @@ export interface DashboardRepository {
   createRecurringBill(input: {
     userId: string;
     accountId: string | null;
+    currency?: string;
     name: string;
     amountMinor: number;
     dueDay: number;

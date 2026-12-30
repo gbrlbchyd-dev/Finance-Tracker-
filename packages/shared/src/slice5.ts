@@ -84,6 +84,7 @@ export const BudgetSchema = z.object({
   id: UuidSchema,
   categoryId: UuidSchema,
   categoryName: z.string().min(1),
+  currency: CurrencyCodeSchema,
   month: IsoMonthSchema,
   limitMinor: z.number().int().safe().nonnegative(),
   rollover: z.boolean(),
@@ -97,6 +98,7 @@ export type Budget = z.infer<typeof BudgetSchema>;
 
 export const CreateBudgetRequestSchema = z.object({
   categoryId: UuidSchema,
+  currency: CurrencyCodeSchema.optional(),
   month: IsoMonthSchema,
   limitMinor: z
     .number()
@@ -157,6 +159,7 @@ export const ExportBudgetRecordSchema = z.object({
   id: UuidSchema,
   categoryId: UuidSchema,
   categoryName: z.string().min(1),
+  currency: CurrencyCodeSchema,
   month: IsoMonthSchema,
   limitMinor: z.number().int().safe().nonnegative(),
   rollover: z.boolean(),

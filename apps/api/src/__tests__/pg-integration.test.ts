@@ -430,27 +430,141 @@ describe.skipIf(!INTEGRATION_DATABASE_URL)(
       expect(exported.budgets).toHaveLength(1);
     });
 
-    it("supports nullable password_hash and oauth_identities via 0003_google_oauth.sql", async () => {
+    it("enforces strict Google OAuth sub binding via 0003_google_oauth.sql", async () => {
       const authRepo = createPgAuthRepository(pool);
+      const originalSub = `sub-${randomUUID()}`;
       const first = await authRepo.findOrCreateGoogleUser({
-        providerUserId: `sub-${randomUUID()}`,
+        providerUserId: originalSub,
         email: googleTestEmail,
       });
       expect(first.isNew).toBe(true);
       expect(first.user.passwordHash).toBeNull();
 
-      const second = await authRepo.findOrCreateGoogleUser({
-        providerUserId: `sub-relink-${randomUUID()}`,
+      const sameSub = await authRepo.findOrCreateGoogleUser({
+        providerUserId: originalSub,
         email: googleTestEmail.toUpperCase(),
       });
-      expect(second.isNew).toBe(false);
-      expect(second.user.id).toBe(first.user.id);
+      expect(sameSub.isNew).toBe(false);
+      expect(sameSub.user.id).toBe(first.user.id);
+
+      await expect(
+        authRepo.findOrCreateGoogleUser({
+          providerUserId: `sub-conflict-${randomUUID()}`,
+          email: googleTestEmail.toUpperCase(),
+        }),
+      ).rejects.toMatchObject({ code: "OAUTH_IDENTITY_CONFLICT" });
 
       const oidRes = await pool.query<{ count: string }>(
         "SELECT COUNT(*)::text AS count FROM oauth_identities WHERE user_id = $1",
         [first.user.id],
       );
-      expect(Number(oidRes.rows[0]?.count ?? "0")).toBeGreaterThanOrEqual(1);
+      expect(Number(oidRes.rows[0]?.count ?? "0")).toBe(1);
+    });
+
+    it("cleans up counterparty transfer legs on account delete and prevents TOTP step replay", async () => {
+      const authRepo = createPgAuthRepository(pool);
+      const ledgerRepo = createPgLedgerRepository(pool);
+
+      const user = await authRepo.createUser({
+        email: `integrity-${randomUUID()}@example.com`,
+        passwordHash: "hash-not-used-for-login",
+      });
+      try {
+        const firstStepOk = await authRepo.consumeTotpStep(user.id, 58_894_240);
+        const replayStepOk = await authRepo.consumeTotpStep(user.id, 58_894_240);
+        const olderStepOk = await authRepo.consumeTotpStep(user.id, 58_894_239);
+        const nextStepOk = await authRepo.consumeTotpStep(user.id, 58_894_241);
+        expect(firstStepOk).toBe(true);
+        expect(replayStepOk).toBe(false);
+        expect(olderStepOk).toBe(false);
+        expect(nextStepOk).toBe(true);
+
+        const accA = await ledgerRepo.createAccount({
+          userId: user.id,
+          name: "Checking",
+          type: "bank",
+          currency: "PHP",
+          openingBalanceMinor: 50_000,
+          isLiquid: true,
+        });
+        const accB = await ledgerRepo.createAccount({
+          userId: user.id,
+          name: "Wallet",
+          type: "e_wallet",
+          currency: "PHP",
+          openingBalanceMinor: 10_000,
+          isLiquid: true,
+        });
+
+        await ledgerRepo.createTransfer({
+          userId: user.id,
+          fromAccountId: accA.id,
+          toAccountId: accB.id,
+          amountMinor: 5_000,
+          occurredOn: "2027-01-10",
+          note: "Rebalance",
+        });
+
+        const deleted = await ledgerRepo.deleteAccount(user.id, accA.id);
+        expect(deleted).toBe(true);
+
+        const remaining = await ledgerRepo.listTransactions({
+          userId: user.id,
+          limit: 50,
+          offset: 0,
+        });
+        expect(remaining.totalCount).toBe(0);
+        expect(remaining.hasMore).toBe(false);
+        expect(remaining.transactions).toHaveLength(0);
+
+        const expCat = await ledgerRepo.createCategory({
+          userId: user.id,
+          name: "Food",
+          kind: "expense",
+        });
+        const negAdj = await ledgerRepo.createTransaction({
+          userId: user.id,
+          accountId: accB.id,
+          categoryId: null,
+          type: "adjustment",
+          amountMinor: -500,
+          occurredOn: "2027-01-11",
+          note: "Rounding fix",
+        });
+        await expect(
+          ledgerRepo.updateTransaction({
+            userId: user.id,
+            transactionId: negAdj.id,
+            type: "expense",
+          }),
+        ).rejects.toMatchObject({ statusCode: 400 });
+
+        const expTx = await ledgerRepo.createTransaction({
+          userId: user.id,
+          accountId: accB.id,
+          categoryId: expCat.id,
+          type: "expense",
+          amountMinor: 1_000,
+          occurredOn: "2027-01-12",
+          note: "Lunch",
+        });
+        await expect(
+          ledgerRepo.updateCategory({
+            userId: user.id,
+            categoryId: expCat.id,
+            kind: "income",
+          }),
+        ).rejects.toMatchObject({ code: "CATEGORY_IN_USE" });
+
+        const switched = await ledgerRepo.updateTransaction({
+          userId: user.id,
+          transactionId: expTx.id,
+          type: "income",
+        });
+        expect(switched?.categoryId).toBeNull();
+      } finally {
+        await pool.query("DELETE FROM users WHERE id = $1", [user.id]);
+      }
     });
   },
 );

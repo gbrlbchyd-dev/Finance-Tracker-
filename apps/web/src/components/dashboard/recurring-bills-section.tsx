@@ -23,6 +23,7 @@ import { useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { EditorialDialog } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { Select } from "@/components/ui/select";
 import {
   ApiClientError,
   createRecurringBill,
@@ -112,6 +113,8 @@ export function RecurringBillsSection({
   const [notice, setNotice] = useState<string | null>(null);
 
   const matchingAccounts = accounts.filter((acc) => acc.currency === currency);
+  const getMatchingAccounts = (billCurrency: string): Account[] =>
+    accounts.filter((acc) => acc.currency === billCurrency);
   const expenseCategories = categories.filter((cat) => cat.kind === "expense");
   const hasForeignAccounts = accounts.length > matchingAccounts.length;
   const inactiveBills = allBills.filter((bill) => bill.status !== "active");
@@ -129,6 +132,7 @@ export function RecurringBillsSection({
     return recentTransactions.some(
       (tx) =>
         tx.type === "expense" &&
+        tx.accountCurrency === bill.currency &&
         tx.amountMinor === bill.amountMinor &&
         tx.note === expectedNote &&
         tx.occurredOn === targetDate,
@@ -142,10 +146,11 @@ export function RecurringBillsSection({
     setConfirmDeleteId(null);
     setEditingBillId(null);
     setPayingBillId(bill.id);
+    const billAccounts = getMatchingAccounts(bill.currency);
     const linkedMatching = bill.accountId
-      ? matchingAccounts.find((a) => a.id === bill.accountId)?.id
+      ? billAccounts.find((a) => a.id === bill.accountId)?.id
       : undefined;
-    const defaultAccount = linkedMatching ?? matchingAccounts[0]?.id ?? "";
+    const defaultAccount = linkedMatching ?? billAccounts[0]?.id ?? "";
     setPayAccountId(defaultAccount);
     setPayCategoryId("");
     setPayDate(todayIso);
@@ -159,10 +164,11 @@ export function RecurringBillsSection({
     setPayingBillId(null);
     setEditingBillId(bill.id);
     setEditName(bill.name);
-    setEditAmount(minorToPlainDecimal(bill.amountMinor, currency));
+    setEditAmount(minorToPlainDecimal(bill.amountMinor, bill.currency));
     setEditNextDueDate(bill.nextDueDate);
+    const billAccounts = getMatchingAccounts(bill.currency);
     setEditAccountId(
-      bill.accountId && matchingAccounts.some((a) => a.id === bill.accountId)
+      bill.accountId && billAccounts.some((a) => a.id === bill.accountId)
         ? bill.accountId
         : "",
     );
@@ -183,9 +189,9 @@ export function RecurringBillsSection({
       return;
     }
 
-    const amountMinor = parseToMinor(editAmount, currency);
+    const amountMinor = parseToMinor(editAmount, bill.currency);
     if (amountMinor === null || amountMinor <= 0) {
-      const decimals = getCurrencyMinorUnits(currency);
+      const decimals = getCurrencyMinorUnits(bill.currency);
       setError(
         `Enter a positive amount with up to ${decimals} decimal place${decimals === 1 ? "" : "s"}.`,
       );
@@ -270,6 +276,7 @@ export function RecurringBillsSection({
     try {
       await createRecurringBill({
         name: trimmedName,
+        currency,
         amountMinor,
         nextDueDate,
         accountId: accountId || null,
@@ -492,25 +499,27 @@ export function RecurringBillsSection({
             </div>
 
             <div className="space-y-1.5">
-              <label
-                htmlFor="bill-account"
+              <span
+                id="bill-account-label"
                 className="block text-sm font-medium text-foreground"
               >
                 Default wallet (optional)
-              </label>
-              <select
+              </span>
+              <Select
                 id="bill-account"
+                labelId="bill-account-label"
+                sheetTitle="Select default wallet"
                 value={accountId}
-                onChange={(e) => setAccountId(e.target.value)}
-                className={SELECT_CLASS}
-              >
-                <option value="">Choose when paying</option>
-                {matchingAccounts.map((acc) => (
-                  <option key={acc.id} value={acc.id}>
-                    {acc.name} ({acc.currency})
-                  </option>
-                ))}
-              </select>
+                options={[
+                  { value: "", label: "Choose when paying" },
+                  ...matchingAccounts.map((acc) => ({
+                    value: acc.id,
+                    label: acc.name,
+                    meta: [acc.currency],
+                  })),
+                ]}
+                onChange={setAccountId}
+              />
               {hasForeignAccounts && (
                 <p className="text-xs text-muted-foreground">
                   Only {currency} accounts are shown for bill payments.
@@ -572,6 +581,7 @@ export function RecurringBillsSection({
             const countdown = formatDueCountdown(bill.daysUntilDue);
             const isEditing = editingBillId === bill.id;
             const isConfirmingDelete = confirmDeleteId === bill.id;
+            const billMatchingAccounts = getMatchingAccounts(bill.currency);
 
             return (
               <li key={bill.id} className="space-y-3 py-4">
@@ -579,6 +589,11 @@ export function RecurringBillsSection({
                   <div className="min-w-0 flex-1 space-y-1">
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                       <p className="font-medium text-foreground">{bill.name}</p>
+                      {bill.currency !== currency && (
+                        <span className="tabular-mono text-xs text-muted-foreground">
+                          {bill.currency}
+                        </span>
+                      )}
                       {bill.isDueBeforePayday && (
                         <span className="border-b border-primary text-xs font-medium text-primary-text">
                           Reserved
@@ -609,7 +624,7 @@ export function RecurringBillsSection({
 
                   <div className="flex items-center gap-2">
                     <p className="tabular-mono text-base font-medium text-foreground">
-                      {formatMinor(bill.amountMinor, currency)}
+                      {formatMinor(bill.amountMinor, bill.currency)}
                     </p>
                   </div>
                 </div>
@@ -711,7 +726,7 @@ export function RecurringBillsSection({
                           htmlFor={`edit-bill-amount-${bill.id}`}
                           className="block text-xs font-medium text-foreground"
                         >
-                          Amount ({currency})
+                          Amount ({bill.currency})
                         </label>
                         <Input
                           id={`edit-bill-amount-${bill.id}`}
@@ -738,25 +753,27 @@ export function RecurringBillsSection({
                         />
                       </div>
                       <div className="space-y-1">
-                        <label
-                          htmlFor={`edit-bill-account-${bill.id}`}
+                        <span
+                          id={`edit-bill-account-label-${bill.id}`}
                           className="block text-xs font-medium text-foreground"
                         >
-                          Default wallet ({currency})
-                        </label>
-                        <select
+                          Default wallet ({bill.currency})
+                        </span>
+                        <Select
                           id={`edit-bill-account-${bill.id}`}
+                          labelId={`edit-bill-account-label-${bill.id}`}
+                          sheetTitle="Select default wallet"
                           value={editAccountId}
-                          onChange={(e) => setEditAccountId(e.target.value)}
-                          className={SELECT_CLASS}
-                        >
-                          <option value="">Choose when paying</option>
-                          {matchingAccounts.map((acc) => (
-                            <option key={acc.id} value={acc.id}>
-                              {acc.name} ({acc.currency})
-                            </option>
-                          ))}
-                        </select>
+                          options={[
+                            { value: "", label: "Choose when paying" },
+                            ...billMatchingAccounts.map((acc) => ({
+                              value: acc.id,
+                              label: acc.name,
+                              meta: [acc.currency],
+                            })),
+                          ]}
+                          onChange={setEditAccountId}
+                        />
                       </div>
                       <div className="space-y-1 sm:col-span-2">
                         <label
@@ -809,13 +826,15 @@ export function RecurringBillsSection({
         if (!bill) {
           return null;
         }
+        const billAccounts = getMatchingAccounts(bill.currency);
+        const billHasForeignAccounts = accounts.length > billAccounts.length;
         const isFinalInstallment =
           bill.remainingInstallments !== null && bill.remainingInstallments <= 1;
         const newNextDueDate = isFinalInstallment
           ? "Completed (final installment)"
           : advanceDueDateByOneMonth(bill.nextDueDate, bill.dueDay);
         const selectedAccountName = recordTx
-          ? matchingAccounts.find((acc) => acc.id === payAccountId)?.name ??
+          ? billAccounts.find((acc) => acc.id === payAccountId)?.name ??
             "Select an account"
           : "Not recorded in Transactions";
         const alreadyPaidToday = isBillPaidOnDate(bill, todayIso);
@@ -847,7 +866,7 @@ export function RecurringBillsSection({
                 <div className="flex items-baseline justify-between gap-3 py-2.5">
                   <dt className="text-xs text-muted-foreground">Amount</dt>
                   <dd className="tabular-mono font-semibold text-foreground">
-                    {formatMinor(bill.amountMinor, currency)}
+                    {formatMinor(bill.amountMinor, bill.currency)}
                   </dd>
                 </div>
                 <div className="flex items-baseline justify-between gap-3 py-2.5">
@@ -934,19 +953,19 @@ export function RecurringBillsSection({
                     htmlFor={`pay-account-${bill.id}`}
                     className="block text-xs font-medium text-foreground"
                   >
-                    Paid from account ({currency})
+                    Paid from account ({bill.currency})
                   </label>
                   <select
                     id={`pay-account-${bill.id}`}
                     value={payAccountId}
-                    disabled={!recordTx || matchingAccounts.length === 0}
+                    disabled={!recordTx || billAccounts.length === 0}
                     onChange={(e) => setPayAccountId(e.target.value)}
                     className={SELECT_CLASS}
                   >
-                    {matchingAccounts.length === 0 ? (
-                      <option value="">No {currency} accounts yet</option>
+                    {billAccounts.length === 0 ? (
+                      <option value="">No {bill.currency} accounts yet</option>
                     ) : (
-                      matchingAccounts.map((acc) => (
+                      billAccounts.map((acc) => (
                         <option key={acc.id} value={acc.id}>
                           {acc.name} (
                           {formatMinor(acc.currentBalanceMinor, acc.currency)})
@@ -957,9 +976,9 @@ export function RecurringBillsSection({
                 </div>
               </div>
 
-              {hasForeignAccounts && (
+              {billHasForeignAccounts && (
                 <p className="text-xs text-muted-foreground">
-                  Only {currency} accounts can record this bill payment.
+                  Only {bill.currency} accounts can record this bill payment.
                 </p>
               )}
 
@@ -967,12 +986,12 @@ export function RecurringBillsSection({
                 <input
                   type="checkbox"
                   checked={recordTx}
-                  disabled={matchingAccounts.length === 0}
+                  disabled={billAccounts.length === 0}
                   onChange={(e) => setRecordTx(e.target.checked)}
                   className="h-4 w-4 accent-primary"
                 />
                 <span>
-                  Record {formatMinor(bill.amountMinor, currency)} expense in
+                  Record {formatMinor(bill.amountMinor, bill.currency)} expense in
                   Transactions
                 </span>
               </label>
@@ -1056,7 +1075,7 @@ export function RecurringBillsSection({
                   <p className="font-medium text-muted-foreground">{bill.name}</p>
                   <p className="tabular-mono flex flex-wrap gap-x-2.5 text-xs text-muted-foreground">
                     <span>{bill.status === "completed" ? "Completed" : "Paused"}</span>
-                    <span>{formatMinor(bill.amountMinor, currency)}</span>
+                    <span>{formatMinor(bill.amountMinor, bill.currency)}</span>
                   </p>
                 </div>
                 <div className="flex items-center gap-1">

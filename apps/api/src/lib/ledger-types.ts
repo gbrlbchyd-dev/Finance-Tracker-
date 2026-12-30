@@ -55,7 +55,12 @@ export interface LedgerRepository {
     type?: TransactionType;
     limit: number;
     offset: number;
-  }): Promise<{ transactions: Transaction[]; summary: CashflowSummary }>;
+  }): Promise<{
+    transactions: Transaction[];
+    summary: CashflowSummary;
+    totalCount: number;
+    hasMore: boolean;
+  }>;
   createTransaction(input: {
     userId: string;
     accountId: string;

@@ -92,34 +92,38 @@ export function generateTotpCode(
   return String(binaryCode % mod).padStart(digits, "0");
 }
 
-export function verifyTotpCode(
+export function matchTotpStep(
   secret: string,
   code: string,
   options: { nowMs?: number; window?: number; stepSeconds?: number } = {},
-): boolean {
+): number | null {
   const trimmed = code.trim();
   if (!/^\d{6}$/.test(trimmed)) {
-    return false;
+    return null;
   }
 
   const nowMs = options.nowMs ?? Date.now();
   const window = options.window ?? 1;
   const stepSeconds = options.stepSeconds ?? 30;
-  let matched = false;
+  let matchedStep: number | null = null;
 
   for (let delta = -window; delta <= window; delta += 1) {
-    const candidate = generateTotpCode(
-      secret,
-      nowMs + delta * stepSeconds * 1000,
-      stepSeconds,
-      6,
-    );
+    const stepTimeMs = nowMs + delta * stepSeconds * 1000;
+    const candidate = generateTotpCode(secret, stepTimeMs, stepSeconds, 6);
     if (constantTimeEqual(candidate, trimmed)) {
-      matched = true;
+      matchedStep = Math.floor(stepTimeMs / 1000 / stepSeconds);
     }
   }
 
-  return matched;
+  return matchedStep;
+}
+
+export function verifyTotpCode(
+  secret: string,
+  code: string,
+  options: { nowMs?: number; window?: number; stepSeconds?: number } = {},
+): boolean {
+  return matchTotpStep(secret, code, options) !== null;
 }
 
 export function generateRecoveryCodes(count = 8): string[] {

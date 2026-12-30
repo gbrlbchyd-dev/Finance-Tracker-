@@ -9,6 +9,7 @@ import {
 import { useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Select } from "@/components/ui/select";
 import { ApiClientError, completeOnboarding } from "@/lib/api";
 import { getLocalSuggestedDateIso } from "@/lib/date";
 
@@ -23,8 +24,10 @@ const ACCOUNT_TYPE_OPTIONS: ReadonlyArray<{ value: AccountType; label: string }>
   { value: "other", label: "Other" },
 ];
 
-const SELECT_CLASS =
-  "motion-crisp min-h-11 w-full rounded-md border border-border-control bg-surface px-3 py-2 text-base text-foreground";
+const CURRENCY_OPTIONS = SUPPORTED_CURRENCIES.map((code) => ({
+  value: code,
+  label: code,
+}));
 
 const getSuggestedDate = getLocalSuggestedDateIso;
 
@@ -335,31 +338,26 @@ export function OnboardingFlow({
           {step === 1 && (
             <>
               <div className="space-y-1.5">
-                <label
-                  htmlFor="onboard-currency"
+                <span
+                  id="onboard-currency-label"
                   className="block text-sm font-medium"
                 >
                   Base currency
-                </label>
+                </span>
                 <p
                   id="onboard-currency-hint"
                   className="text-xs text-muted-foreground"
                 >
                   Choose the main currency you earn and spend in.
                 </p>
-                <select
+                <Select
                   id="onboard-currency"
+                  labelId="onboard-currency-label"
+                  sheetTitle="Select base currency"
                   value={defaultCurrency}
-                  onChange={(e) => setDefaultCurrency(e.target.value)}
-                  aria-describedby="onboard-currency-hint"
-                  className={SELECT_CLASS}
-                >
-                  {SUPPORTED_CURRENCIES.map((code) => (
-                    <option key={code} value={code}>
-                      {code}
-                    </option>
-                  ))}
-                </select>
+                  options={CURRENCY_OPTIONS}
+                  onChange={setDefaultCurrency}
+                />
               </div>
 
               <div className="space-y-1.5">
@@ -423,26 +421,22 @@ export function OnboardingFlow({
               </div>
 
               <div className="space-y-1.5">
-                <label
-                  htmlFor="onboard-account-type"
+                <span
+                  id="onboard-account-type-label"
                   className="block text-sm font-medium"
                 >
                   Account type
-                </label>
-                <select
+                </span>
+                <Select
                   id="onboard-account-type"
+                  labelId="onboard-account-type-label"
+                  sheetTitle="Select account type"
                   value={accountType}
-                  onChange={(e) =>
-                    handleAccountTypeChange(e.target.value as AccountType)
+                  options={ACCOUNT_TYPE_OPTIONS}
+                  onChange={(value) =>
+                    handleAccountTypeChange(value as AccountType)
                   }
-                  className={SELECT_CLASS}
-                >
-                  {ACCOUNT_TYPE_OPTIONS.map((option) => (
-                    <option key={option.value} value={option.value}>
-                      {option.label}
-                    </option>
-                  ))}
-                </select>
+                />
               </div>
 
               <div className="space-y-1.5">

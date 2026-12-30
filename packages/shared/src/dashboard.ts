@@ -69,6 +69,7 @@ export const RecurringBillSchema = z.object({
   id: UuidSchema,
   accountId: UuidSchema.nullable(),
   accountName: z.string().nullable(),
+  currency: CurrencyCodeSchema,
   name: z.string().min(1),
   amountMinor: z.number().int().safe().positive(),
   dueDay: z.number().int().min(1).max(31),
@@ -82,6 +83,7 @@ export type RecurringBill = z.infer<typeof RecurringBillSchema>;
 
 export const CreateRecurringBillRequestSchema = z.object({
   accountId: UuidSchema.nullish(),
+  currency: CurrencyCodeSchema.optional(),
   name: z
     .string()
     .trim()

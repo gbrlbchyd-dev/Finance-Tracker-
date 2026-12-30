@@ -14,6 +14,7 @@ import { Button } from "@/components/ui/button";
 import { SegmentedShareBar } from "@/components/ui/data-viz";
 import { ACCOUNT_TYPE_ICONS, ICON_STROKE_WIDTH } from "@/components/ui/icons";
 import { Input } from "@/components/ui/input";
+import { Select } from "@/components/ui/select";
 import {
   ApiClientError,
   createAccount,
@@ -39,8 +40,15 @@ const ACCOUNT_TYPES: ReadonlyArray<{ value: AccountType; label: string }> = [
   { value: "other", label: "Other" },
 ];
 
-const SELECT_CLASS =
-  "motion-crisp min-h-11 w-full rounded-md border border-border-control bg-surface px-3 py-2 text-base text-foreground";
+const CURRENCY_OPTIONS = SUPPORTED_CURRENCIES.map((code) => ({
+  value: code,
+  label: code,
+}));
+
+const CATEGORY_KIND_OPTIONS: ReadonlyArray<{ value: CategoryKind; label: string }> = [
+  { value: "expense", label: "Expense" },
+  { value: "income", label: "Income" },
+];
 
 export interface AccountsViewProps {
   defaultCurrency: string;
@@ -324,42 +332,40 @@ export function AccountsView({
                 />
               </div>
               <div className="space-y-1.5">
-                <label htmlFor="acc-type" className="block text-sm font-medium">
+                <span
+                  id="acc-type-label"
+                  className="block text-sm font-medium"
+                >
                   Type
-                </label>
-                <select
+                </span>
+                <Select
                   id="acc-type"
+                  labelId="acc-type-label"
+                  sheetTitle="Select account type"
                   value={type}
-                  onChange={(e) => {
-                    const next = e.target.value as AccountType;
+                  options={ACCOUNT_TYPES}
+                  onChange={(value) => {
+                    const next = value as AccountType;
                     setType(next);
                     setIsLiquid(next !== "credit");
                   }}
-                  className={SELECT_CLASS}
-                >
-                  {ACCOUNT_TYPES.map((option) => (
-                    <option key={option.value} value={option.value}>
-                      {option.label}
-                    </option>
-                  ))}
-                </select>
+                />
               </div>
               <div className="space-y-1.5">
-                <label htmlFor="acc-currency" className="block text-sm font-medium">
-                  Currency
-                </label>
-                <select
-                  id="acc-currency"
-                  value={currency}
-                  onChange={(e) => setCurrency(e.target.value)}
-                  className={SELECT_CLASS}
+                <span
+                  id="acc-currency-label"
+                  className="block text-sm font-medium"
                 >
-                  {SUPPORTED_CURRENCIES.map((code) => (
-                    <option key={code} value={code}>
-                      {code}
-                    </option>
-                  ))}
-                </select>
+                  Currency
+                </span>
+                <Select
+                  id="acc-currency"
+                  labelId="acc-currency-label"
+                  sheetTitle="Select currency"
+                  value={currency}
+                  options={CURRENCY_OPTIONS}
+                  onChange={setCurrency}
+                />
               </div>
               <div className="space-y-1.5">
                 <label htmlFor="acc-opening" className="block text-sm font-medium">
@@ -480,7 +486,7 @@ export function AccountsView({
                     ) : (
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="text-xs text-destructive">
-                          Deletes its transactions too.
+                          Deletes its transactions and paired transfers too.
                         </span>
                         <Button
                           variant="outline"
@@ -532,18 +538,20 @@ export function AccountsView({
               />
             </div>
             <div className="w-full space-y-1.5 sm:w-36">
-              <label htmlFor="cat-kind" className="block text-sm font-medium">
-                Kind
-              </label>
-              <select
-                id="cat-kind"
-                value={categoryKind}
-                onChange={(e) => setCategoryKind(e.target.value as CategoryKind)}
-                className={SELECT_CLASS}
+              <span
+                id="cat-kind-label"
+                className="block text-sm font-medium"
               >
-                <option value="expense">Expense</option>
-                <option value="income">Income</option>
-              </select>
+                Kind
+              </span>
+              <Select
+                id="cat-kind"
+                labelId="cat-kind-label"
+                sheetTitle="Select category kind"
+                value={categoryKind}
+                options={CATEGORY_KIND_OPTIONS}
+                onChange={(value) => setCategoryKind(value as CategoryKind)}
+              />
             </div>
             <Button type="submit" variant="outline" disabled={busy}>
               Add

@@ -66,6 +66,7 @@ export function createRecurringBillsRoutes(options: {
       userId: user.id,
       accountId: body.accountId ?? null,
       name: body.name,
+      currency: body.currency ?? user.defaultCurrency,
       amountMinor: body.amountMinor,
       dueDay: body.dueDay ?? derivedDueDay,
       nextDueDate: body.nextDueDate,

@@ -7,10 +7,13 @@ import {
 import { useEffect, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Select } from "@/components/ui/select";
 import { ApiClientError, updateProfile } from "@/lib/api";
 
-const SELECT_CLASS =
-  "motion-crisp min-h-11 w-full rounded-md border border-border-control bg-surface px-3 py-2 text-base text-foreground";
+const CURRENCY_OPTIONS = SUPPORTED_CURRENCIES.map((code) => ({
+  value: code,
+  label: code,
+}));
 
 export interface ProfilePreferencesPanelProps {
   user: AuthenticatedUser;
@@ -124,30 +127,26 @@ export function ProfilePreferencesPanel({
           </div>
 
           <div className="space-y-1.5">
-            <label
-              htmlFor="pref-default-currency"
+            <span
+              id="pref-default-currency-label"
               className="block text-sm font-medium text-foreground"
             >
-              Base currency (ISO 4217)
-            </label>
-            <select
+              Base currency
+            </span>
+            <Select
               id="pref-default-currency"
+              labelId="pref-default-currency-label"
+              sheetTitle="Select base currency"
               value={defaultCurrency}
-              onChange={(e) => setDefaultCurrency(e.target.value)}
-              className={SELECT_CLASS}
-            >
-              {SUPPORTED_CURRENCIES.map((code) => (
-                <option key={code} value={code}>
-                  {code}
-                </option>
-              ))}
-            </select>
+              options={CURRENCY_OPTIONS}
+              onChange={setDefaultCurrency}
+            />
           </div>
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-2">
           <p className="text-xs text-muted-foreground">
-            Changing base currency does not convert existing account balances.
+            Changing base currency does not convert existing accounts, bills, or budgets.
           </p>
           <Button type="submit" disabled={busy}>
             {busy ? "Saving…" : "Save preferences"}

@@ -30,6 +30,7 @@ function createStubAuthRepo(): AuthRepository {
     enableTotpWithRecoveryCodes: vi.fn(),
     listUnusedRecoveryCodes: vi.fn(async () => []),
     markRecoveryCodeUsed: vi.fn(async () => false),
+    consumeTotpStep: vi.fn(async () => true),
     disableTotp: vi.fn(),
     updateUserProfile: vi.fn(async () => null),
   };

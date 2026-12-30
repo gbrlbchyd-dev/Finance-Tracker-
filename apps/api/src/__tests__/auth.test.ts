@@ -15,6 +15,7 @@ import type {
   UserRecord,
 } from "../lib/auth-types.js";
 import { deriveEncryptionKey } from "../lib/crypto.js";
+import { AppError } from "../lib/errors.js";
 import type { Logger } from "../lib/logger.js";
 import { generateTotpCode } from "../lib/totp.js";
 
@@ -55,6 +56,7 @@ function createMemoryAuthRepo(): AuthRepository {
         onboardingCompletedAt: null,
         totpSecretEncrypted: null,
         totpEnabled: false,
+        totpLastUsedStep: null,
         createdAt: nowIso,
         updatedAt: nowIso,
       };
@@ -72,6 +74,25 @@ function createMemoryAuthRepo(): AuthRepository {
       const normalized = email.toLowerCase();
       for (const existing of users.values()) {
         if (existing.email.toLowerCase() === normalized) {
+          const linkedSub = [...oauthIdentities.entries()].find(
+            ([key, uid]) => key.startsWith("google:") && uid === existing.id,
+          );
+          if (linkedSub) {
+            throw new AppError({
+              statusCode: 409,
+              code: "OAUTH_IDENTITY_CONFLICT",
+              message:
+                "This email is already linked to a different Google account.",
+            });
+          }
+          if (existing.passwordHash !== null) {
+            throw new AppError({
+              statusCode: 409,
+              code: "OAUTH_EMAIL_EXISTS",
+              message:
+                "An account with this email already exists. Sign in with your password instead.",
+            });
+          }
           oauthIdentities.set(`google:${providerUserId}`, existing.id);
           return { user: existing, isNew: false };
         }
@@ -86,6 +107,7 @@ function createMemoryAuthRepo(): AuthRepository {
         onboardingCompletedAt: null,
         totpSecretEncrypted: null,
         totpEnabled: false,
+        totpLastUsedStep: null,
         createdAt: nowIso,
         updatedAt: nowIso,
       };
@@ -122,6 +144,7 @@ function createMemoryAuthRepo(): AuthRepository {
       if (user) {
         user.totpSecretEncrypted = encryptedSecret;
         user.totpEnabled = false;
+        user.totpLastUsedStep = null;
       }
     },
     async enableTotpWithRecoveryCodes(userId, codeHashes) {
@@ -137,6 +160,15 @@ function createMemoryAuthRepo(): AuthRepository {
           usedAt: null,
         })),
       );
+    },
+    async consumeTotpStep(userId, step) {
+      const user = users.get(userId);
+      if (!user) return false;
+      if (user.totpLastUsedStep !== null && user.totpLastUsedStep >= step) {
+        return false;
+      }
+      user.totpLastUsedStep = step;
+      return true;
     },
     async listUnusedRecoveryCodes(userId) {
       return (recoveryCodes.get(userId) ?? [])
@@ -155,6 +187,7 @@ function createMemoryAuthRepo(): AuthRepository {
       if (user) {
         user.totpEnabled = false;
         user.totpSecretEncrypted = null;
+        user.totpLastUsedStep = null;
       }
       recoveryCodes.delete(userId);
     },
@@ -274,7 +307,7 @@ describe("auth & optional TOTP 2FA routes", () => {
   });
 
   it("supports full optional TOTP 2FA setup, login challenge, single-use recovery code, and disable", async () => {
-    const fixedNow = 1_766_827_200_000;
+    let currentNow = 1_766_827_200_000;
     const authRepo = createMemoryAuthRepo();
     const app = createApp({
       checkDatabase: async () => ({ status: "connected", latencyMs: 5 }),
@@ -285,7 +318,7 @@ describe("auth & optional TOTP 2FA routes", () => {
         cookieSecure: false,
         sessionTtlHours: 168,
         totpEncryptionKey: KEY,
-        now: () => fixedNow,
+        now: () => currentNow,
       },
     });
 
@@ -306,7 +339,7 @@ describe("auth & optional TOTP 2FA routes", () => {
     expect(setupRes.status).toBe(200);
     const setup = TotpSetupResponseSchema.parse(await setupRes.json());
     expect(setup.issuer).toBe("Paymargin");
-    const totpCode = generateTotpCode(setup.secret, fixedNow);
+    const setupTotpCode = generateTotpCode(setup.secret, currentNow);
 
     const verifyRes = await app.request("/api/auth/2fa/verify", {
       method: "POST",
@@ -315,12 +348,27 @@ describe("auth & optional TOTP 2FA routes", () => {
         Origin: ORIGIN,
         Cookie: cookie,
       },
-      body: JSON.stringify({ code: totpCode }),
+      body: JSON.stringify({ code: setupTotpCode }),
     });
     expect(verifyRes.status).toBe(200);
     const verified = TotpVerifyResponseSchema.parse(await verifyRes.json());
     expect(verified.recoveryCodes).toHaveLength(8);
     const recoveryCode = verified.recoveryCodes?.[0] ?? "";
+
+    // Replaying the setup TOTP code within the same 30s window is rejected
+    const totpReplayRes = await app.request("/api/auth/2fa/verify", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Origin: ORIGIN,
+        Cookie: cookie,
+      },
+      body: JSON.stringify({ code: setupTotpCode }),
+    });
+    expect(totpReplayRes.status).toBe(401);
+    expect(
+      ApiErrorResponseSchema.parse(await totpReplayRes.json()).error.code,
+    ).toBe("INVALID_MFA_CODE");
 
     await app.request("/api/auth/logout", {
       method: "POST",
@@ -371,6 +419,9 @@ describe("auth & optional TOTP 2FA routes", () => {
     });
     expect(replayRes.status).toBe(401);
 
+    // Advance one 30s step before disabling 2FA with a fresh TOTP code
+    currentNow += 30_000;
+    const disableTotpCode = generateTotpCode(setup.secret, currentNow);
     const disableRes = await app.request("/api/auth/2fa/disable", {
       method: "POST",
       headers: {
@@ -380,7 +431,7 @@ describe("auth & optional TOTP 2FA routes", () => {
       },
       body: JSON.stringify({
         password: "strong-passphrase-123",
-        totpCode,
+        totpCode: disableTotpCode,
       }),
     });
     expect(disableRes.status).toBe(200);
@@ -494,8 +545,8 @@ describe("auth & optional TOTP 2FA routes", () => {
     );
   });
 
-  it("completes Google OAuth PKCE flow, links verified emails, enforces MFA, and handles passwordless 2FA disable", async () => {
-    const fixedNow = 1_766_827_200_000;
+  it("completes Google OAuth PKCE flow, enforces MFA, blocks pre-hijacking, and handles passwordless 2FA disable", async () => {
+    let currentNow = 1_766_827_200_000;
     const authRepo = createMemoryAuthRepo();
     let mockProfile = {
       sub: "google-sub-123",
@@ -515,7 +566,7 @@ describe("auth & optional TOTP 2FA routes", () => {
         cookieSecure: false,
         sessionTtlHours: 168,
         totpEncryptionKey: KEY,
-        now: () => fixedNow,
+        now: () => currentNow,
         googleOAuth: {
           clientId: "test-client-id.apps.googleusercontent.com",
           clientSecret: "test-client-secret",
@@ -592,7 +643,7 @@ describe("auth & optional TOTP 2FA routes", () => {
       headers: { Origin: ORIGIN, Cookie: sessionPair },
     });
     const setup = TotpSetupResponseSchema.parse(await setupRes.json());
-    const totpCode = generateTotpCode(setup.secret, fixedNow);
+    const setupTotpCode = generateTotpCode(setup.secret, currentNow);
     const verifyRes = await app.request("/api/auth/2fa/verify", {
       method: "POST",
       headers: {
@@ -600,7 +651,7 @@ describe("auth & optional TOTP 2FA routes", () => {
         Origin: ORIGIN,
         Cookie: sessionPair,
       },
-      body: JSON.stringify({ code: totpCode }),
+      body: JSON.stringify({ code: setupTotpCode }),
     });
     expect(verifyRes.status).toBe(200);
 
@@ -625,6 +676,9 @@ describe("auth & optional TOTP 2FA routes", () => {
         ?.split(";")[0] ?? "";
     expect(mfaCookie).toContain("pm_oauth_mfa=");
 
+    // Advance one 30s step so MFA login uses a fresh TOTP code
+    currentNow += 30_000;
+    const mfaTotpCode = generateTotpCode(setup.secret, currentNow);
     const mfaVerifyRes = await app.request("/api/auth/google/mfa", {
       method: "POST",
       headers: {
@@ -632,7 +686,7 @@ describe("auth & optional TOTP 2FA routes", () => {
         Origin: ORIGIN,
         Cookie: mfaCookie,
       },
-      body: JSON.stringify({ totpCode }),
+      body: JSON.stringify({ totpCode: mfaTotpCode }),
     });
     expect(mfaVerifyRes.status).toBe(200);
     const mfaSessionPair =
@@ -642,7 +696,20 @@ describe("auth & optional TOTP 2FA routes", () => {
         ?.split(";")[0] ?? "";
     expect(mfaSessionPair).toContain("ft_session=");
 
-    // 7. Passwordless user can disable 2FA with valid TOTP code and no password
+    // 7. Passwordless user can disable 2FA with a fresh TOTP code and no password
+    const replayDisableRes = await app.request("/api/auth/2fa/disable", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Origin: ORIGIN,
+        Cookie: mfaSessionPair,
+      },
+      body: JSON.stringify({ totpCode: mfaTotpCode }),
+    });
+    expect(replayDisableRes.status).toBe(401);
+
+    currentNow += 30_000;
+    const disableTotpCode = generateTotpCode(setup.secret, currentNow);
     const disableRes = await app.request("/api/auth/2fa/disable", {
       method: "POST",
       headers: {
@@ -650,11 +717,30 @@ describe("auth & optional TOTP 2FA routes", () => {
         Origin: ORIGIN,
         Cookie: mfaSessionPair,
       },
-      body: JSON.stringify({ totpCode }),
+      body: JSON.stringify({ totpCode: disableTotpCode }),
     });
     expect(disableRes.status).toBe(200);
 
-    // 8. Links to an existing password account when emailVerified=true
+    // 8. Rejects linking a different Google sub to an already-linked email
+    const startConflict = await app.request("/api/auth/google/start");
+    const stateConflict =
+      new URL(startConflict.headers.get("location") ?? "").searchParams.get("state") ?? "";
+    const stateCookieConflict = extractCookieHeader(startConflict);
+    mockProfile = {
+      sub: "google-sub-attacker",
+      email: "oauth-new@example.com",
+      emailVerified: true,
+    };
+    const conflictCbRes = await app.request(
+      `/api/auth/google/callback?code=valid-code-conflict&state=${encodeURIComponent(stateConflict)}`,
+      { headers: { Cookie: stateCookieConflict } },
+    );
+    expect(conflictCbRes.status).toBe(302);
+    expect(conflictCbRes.headers.get("location")).toBe(
+      `${ORIGIN}/?auth_error=google_conflict`,
+    );
+
+    // 9. Rejects auto-linking Google OAuth to an existing password account
     await app.request("/api/auth/register", {
       method: "POST",
       headers: { "Content-Type": "application/json", Origin: ORIGIN },
@@ -676,18 +762,8 @@ describe("auth & optional TOTP 2FA routes", () => {
       { headers: { Cookie: stateCookie3 } },
     );
     expect(linkCbRes.status).toBe(302);
-    expect(linkCbRes.headers.get("location")).toBe(`${ORIGIN}/`);
-    const linkedSession =
-      linkCbRes.headers
-        .getSetCookie()
-        .find((c) => c.startsWith("ft_session="))
-        ?.split(";")[0] ?? "";
-    const linkedMe = MeResponseSchema.parse(
-      await (
-        await app.request("/api/me", { headers: { Cookie: linkedSession } })
-      ).json(),
+    expect(linkCbRes.headers.get("location")).toBe(
+      `${ORIGIN}/?auth_error=google_email_exists`,
     );
-    expect(linkedMe.user.email).toBe("existing@example.com");
-    expect(linkedMe.user.hasPassword).toBe(true);
   });
 });

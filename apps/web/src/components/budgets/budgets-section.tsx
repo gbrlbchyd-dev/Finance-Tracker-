@@ -37,9 +37,6 @@ const STARTER_CATEGORIES: ReadonlyArray<{
   { name: "Salary", kind: "income" },
 ];
 
-const SELECT_CLASS =
-  "motion-crisp min-h-11 w-full rounded-md border border-border-control bg-surface px-3 py-2 text-base text-foreground";
-
 const SHARE_TONES: ReadonlyArray<ShareSegmentTone> = [
   "primary",
   "warning",
@@ -85,6 +82,8 @@ export function BudgetsSection({
 
   const currency = budgetsData?.currency ?? defaultCurrency;
   const budgets = budgetsData?.budgets ?? [];
+  const primaryBudgets = budgets.filter((b) => b.currency === currency);
+  const hasForeignBudgets = budgets.length > primaryBudgets.length;
   const budgetedCategoryIds = new Set(budgets.map((b) => b.categoryId));
   const expenseCategories = categories.filter((c) => c.kind === "expense");
   const availableCategories = expenseCategories.filter(
@@ -100,7 +99,7 @@ export function BudgetsSection({
   const overallRemaining = totalLimit - totalSpent;
 
   const breakdownBaseTotal = totalSpent > 0 ? totalSpent : totalLimit;
-  const breakdownSorted = [...budgets].sort((a, b) => {
+  const breakdownSorted = [...primaryBudgets].sort((a, b) => {
     const aVal = totalSpent > 0 ? a.spentMinor : a.effectiveLimitMinor;
     const bVal = totalSpent > 0 ? b.spentMinor : b.effectiveLimitMinor;
     return bVal - aVal;
@@ -143,7 +142,7 @@ export function BudgetsSection({
     setNotice(null);
     setConfirmDeleteId(null);
     setEditingId(budget.id);
-    setEditLimit(minorToPlainDecimal(budget.limitMinor, currency));
+    setEditLimit(minorToPlainDecimal(budget.limitMinor, budget.currency));
     setEditRollover(budget.rollover);
   };
 
@@ -172,6 +171,7 @@ export function BudgetsSection({
     try {
       const res = await createBudget({
         categoryId: targetCategoryId,
+        currency,
         month,
         limitMinor: minor,
         rollover,
@@ -195,9 +195,9 @@ export function BudgetsSection({
     setError(null);
     setNotice(null);
 
-    const minor = parseToMinor(editLimit, currency);
+    const minor = parseToMinor(editLimit, budget.currency);
     if (minor === null || minor < 0) {
-      const decimals = getCurrencyMinorUnits(currency);
+      const decimals = getCurrencyMinorUnits(budget.currency);
       setError(
         `Enter a valid limit with up to ${decimals} decimal place${decimals === 1 ? "" : "s"}.`,
       );
@@ -286,7 +286,7 @@ export function BudgetsSection({
           <p className="tabular-mono flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-muted-foreground">
             <span>{month}</span>
             <span>
-              {budgetsData && budgets.length > 0
+              {budgetsData && primaryBudgets.length > 0
                 ? `${formatMinor(budgetsData.totalSpentMinor, currency)} of ${formatMinor(budgetsData.totalLimitMinor, currency)} spent`
                 : `Limits in ${currency}`}
             </span>
@@ -353,7 +353,7 @@ export function BudgetsSection({
       </div>
 
       {/* 2-column summary dashboard: Hatched limit bar + Cost breakdown */}
-      {budgetsData && budgets.length > 0 && (
+      {budgetsData && primaryBudgets.length > 0 && (
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
           <div className="panel-container space-y-4 rounded-lg border border-border bg-surface p-5">
             <div className="space-y-0.5">
@@ -386,14 +386,15 @@ export function BudgetsSection({
               </h2>
               <p className="text-xs text-muted-foreground">
                 {totalSpent > 0
-                  ? `Share of ${formatMinor(totalSpent, currency)} spent across ${budgets.length} categories`
+                  ? `Share of ${formatMinor(totalSpent, currency)} spent across ${primaryBudgets.length} ${primaryBudgets.length === 1 ? "category" : "categories"}`
                   : `Share of ${formatMinor(totalLimit, currency)} budgeted (no spend logged yet)`}
+                {hasForeignBudgets ? ` (${currency} budgets only)` : ""}
               </p>
             </div>
             <SegmentedShareBar
               currency={currency}
               segments={breakdownSegments}
-              ariaLabel={`Category breakdown across ${budgets.length} budgets`}
+              ariaLabel={`Category breakdown across ${primaryBudgets.length} ${currency} budgets`}
             />
           </div>
         </div>
@@ -424,24 +425,23 @@ export function BudgetsSection({
         >
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="space-y-1.5">
-              <label
-                htmlFor="budget-category"
+              <span
+                id="budget-category-label"
                 className="block text-sm font-medium text-foreground"
               >
                 Expense category
-              </label>
-              <select
+              </span>
+              <Select
                 id="budget-category"
+                labelId="budget-category-label"
+                sheetTitle="Select expense category"
                 value={categoryId || availableCategories[0]?.id || ""}
-                onChange={(e) => setCategoryId(e.target.value)}
-                className={SELECT_CLASS}
-              >
-                {availableCategories.map((cat) => (
-                  <option key={cat.id} value={cat.id}>
-                    {cat.name}
-                  </option>
-                ))}
-              </select>
+                options={availableCategories.map((cat) => ({
+                  value: cat.id,
+                  label: cat.name,
+                }))}
+                onChange={setCategoryId}
+              />
             </div>
 
             <div className="space-y-1.5">
@@ -522,19 +522,24 @@ export function BudgetsSection({
               <li key={budget.id} className="space-y-2.5 py-4">
                 <div className="flex flex-wrap items-baseline justify-between gap-2">
                   <div className="min-w-0">
-                    <p className="font-medium text-foreground">
-                      {budget.categoryName}
+                    <p className="flex flex-wrap items-center gap-x-2 font-medium text-foreground">
+                      <span>{budget.categoryName}</span>
+                      {budget.currency !== currency && (
+                        <span className="tabular-mono text-xs font-normal text-muted-foreground">
+                          {budget.currency}
+                        </span>
+                      )}
                       {budget.rollover && (
-                        <span className="ml-2 rounded bg-muted px-1.5 py-0.5 text-[11px] font-normal text-muted-foreground">
+                        <span className="rounded bg-muted px-1.5 py-0.5 text-[11px] font-normal text-muted-foreground">
                           Rollover
                         </span>
                       )}
                     </p>
                     <p className="tabular-mono text-xs text-muted-foreground">
-                      {formatMinor(budget.spentMinor, currency)} of{" "}
-                      {formatMinor(budget.effectiveLimitMinor, currency)}
+                      {formatMinor(budget.spentMinor, budget.currency)} of{" "}
+                      {formatMinor(budget.effectiveLimitMinor, budget.currency)}
                       {budget.carryoverMinor > 0
-                        ? ` (+${formatMinor(budget.carryoverMinor, currency)} carried over)`
+                        ? ` (+${formatMinor(budget.carryoverMinor, budget.currency)} carried over)`
                         : ""}
                     </p>
                   </div>
@@ -550,8 +555,8 @@ export function BudgetsSection({
                   >
                     <span>
                       {isOver
-                        ? `${formatMinor(Math.abs(budget.remainingMinor), currency)} over`
-                        : `${formatMinor(budget.remainingMinor, currency)} left`}
+                        ? `${formatMinor(Math.abs(budget.remainingMinor), budget.currency)} over`
+                        : `${formatMinor(budget.remainingMinor, budget.currency)} left`}
                     </span>
                     <span className="text-xs text-muted-foreground">
                       {budget.utilizationPct}%
@@ -627,7 +632,7 @@ export function BudgetsSection({
                         htmlFor={`edit-budget-${budget.id}`}
                         className="block text-xs font-medium text-foreground"
                       >
-                        Base monthly limit ({currency})
+                        Base monthly limit ({budget.currency})
                       </label>
                       <Input
                         id={`edit-budget-${budget.id}`}

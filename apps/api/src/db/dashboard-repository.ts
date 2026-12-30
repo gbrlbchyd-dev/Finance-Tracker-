@@ -21,6 +21,7 @@ interface RawRecurringBillRow {
   id: string;
   account_id: string | null;
   account_name: string | null;
+  currency: string;
   name: string;
   amount_minor: string;
   due_day: number;
@@ -76,6 +77,7 @@ const RECURRING_BILL_SELECT = `
     rb.id,
     rb.account_id,
     a.name AS account_name,
+    rb.currency,
     rb.name,
     rb.amount_minor,
     rb.due_day,
@@ -141,6 +143,7 @@ function mapRecurringBillRow(row: RawRecurringBillRow): RecurringBill {
     id: row.id,
     accountId: row.account_id,
     accountName: row.account_name,
+    currency: row.currency.trim().toUpperCase(),
     name: row.name,
     amountMinor: Number(row.amount_minor),
     dueDay: Number(row.due_day),
@@ -254,8 +257,30 @@ export function createPgDashboardRepository(
     },
 
     async createRecurringBill(input): Promise<RecurringBill> {
+      let billCurrency = input.currency?.trim().toUpperCase();
       if (input.accountId) {
-        await verifyAccountOwnership(pool, input.userId, input.accountId);
+        const accountCurrency = await verifyAccountOwnership(
+          pool,
+          input.userId,
+          input.accountId,
+        );
+        if (!billCurrency) {
+          billCurrency = accountCurrency;
+        } else if (billCurrency !== accountCurrency) {
+          throw new AppError({
+            statusCode: 400,
+            code: "CURRENCY_MISMATCH",
+            message: `Choose a ${billCurrency} account for this bill.`,
+          });
+        }
+      }
+      if (!billCurrency) {
+        const userRes = await pool.query<{ default_currency: string }>(
+          "SELECT default_currency FROM users WHERE id = $1 LIMIT 1",
+          [input.userId],
+        );
+        billCurrency =
+          userRes.rows[0]?.default_currency?.trim().toUpperCase() ?? "PHP";
       }
 
       const res = await pool.query<{ id: string }>(
@@ -263,6 +288,7 @@ export function createPgDashboardRepository(
         INSERT INTO recurring_bills (
           user_id,
           account_id,
+          currency,
           name,
           amount_minor,
           due_day,
@@ -270,12 +296,13 @@ export function createPgDashboardRepository(
           remaining_installments,
           status
         )
-        VALUES ($1, $2, $3, $4::bigint, $5::smallint, $6::date, $7, 'active')
+        VALUES ($1, $2, $3, $4, $5::bigint, $6::smallint, $7::date, $8, 'active')
         RETURNING id
         `,
         [
           input.userId,
           input.accountId,
+          billCurrency,
           input.name,
           String(input.amountMinor),
           input.dueDay,
@@ -296,7 +323,26 @@ export function createPgDashboardRepository(
 
     async updateRecurringBill(input): Promise<RecurringBill | null> {
       if (input.accountId) {
-        await verifyAccountOwnership(pool, input.userId, input.accountId);
+        const accountCurrency = await verifyAccountOwnership(
+          pool,
+          input.userId,
+          input.accountId,
+        );
+        const existingBill = await getBillByIdWithClient(
+          pool,
+          input.userId,
+          input.billId,
+        );
+        if (!existingBill) {
+          return null;
+        }
+        if (accountCurrency !== existingBill.currency) {
+          throw new AppError({
+            statusCode: 400,
+            code: "CURRENCY_MISMATCH",
+            message: `Choose a ${existingBill.currency} account for this bill.`,
+          });
+        }
       }
 
       const sets: string[] = [];
@@ -369,6 +415,7 @@ export function createPgDashboardRepository(
         const existingRes = await client.query<{
           id: string;
           account_id: string | null;
+          currency: string;
           name: string;
           amount_minor: string;
           due_day: number;
@@ -380,6 +427,7 @@ export function createPgDashboardRepository(
           SELECT
             id,
             account_id,
+            currency,
             name,
             amount_minor,
             due_day,
@@ -409,6 +457,7 @@ export function createPgDashboardRepository(
 
         const resolvedAccountId =
           input.accountId !== undefined ? input.accountId : existing.account_id;
+        const billCurrency = existing.currency.trim().toUpperCase();
 
         let createdTx: Transaction | null = null;
         if (input.recordTransaction) {
@@ -426,20 +475,11 @@ export function createPgDashboardRepository(
             input.userId,
             resolvedAccountId,
           );
-          const userCurrencyRes = await client.query<{
-            default_currency: string;
-          }>(
-            "SELECT default_currency FROM users WHERE id = $1 LIMIT 1 FOR SHARE",
-            [input.userId],
-          );
-          const defaultCurrency = userCurrencyRes.rows[0]?.default_currency
-            ?.trim()
-            .toUpperCase();
-          if (defaultCurrency && accountCurrency !== defaultCurrency) {
+          if (accountCurrency !== billCurrency) {
             throw new AppError({
               statusCode: 400,
               code: "CURRENCY_MISMATCH",
-              message: `Choose a ${defaultCurrency} account to pay this bill, or turn off recording a transaction.`,
+              message: `Choose a ${billCurrency} account to pay this bill, or turn off recording a transaction.`,
             });
           }
 
@@ -669,13 +709,17 @@ export function createPgDashboardRepository(
         ...bill,
         daysUntilDue: daysBetweenIsoDates(input.asOfDate, bill.nextDueDate),
         isDueBeforePayday: Boolean(
-          payCycleNextDate && bill.nextDueDate < payCycleNextDate,
+          payCycleNextDate &&
+            bill.currency === defaultCurrency &&
+            bill.nextDueDate < payCycleNextDate,
         ),
       }));
 
       const safeToSpend = calculateSafeToSpend({
         liquidBalanceMinor: Number(liquidPrimary),
-        upcomingBills: activeBills,
+        upcomingBills: activeBills.filter(
+          (bill) => bill.currency === defaultCurrency,
+        ),
         nextPaydayDate: payCycleNextDate,
         asOfDate: input.asOfDate,
       });
