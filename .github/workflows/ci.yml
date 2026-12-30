@@ -65,6 +65,9 @@ jobs:
           echo "::warning::pnpm-lock.yaml is missing; running non-frozen install for initial CI verification. Commit pnpm-lock.yaml to enforce --frozen-lockfile."
           pnpm install --no-frozen-lockfile
 
+      - name: Lint & hygiene
+        run: pnpm lint
+
       - name: Typecheck
         run: pnpm typecheck
 
@@ -131,7 +134,7 @@ jobs:
       - name: Build shared and API packages
         run: pnpm --filter @finance-tracker/shared build && pnpm --filter @finance-tracker/api build
 
-      - name: Apply SQL migrations (0001_init.sql + 0002_supabase_advisors.sql)
+      - name: Apply SQL migrations (0001..0005)
         run: pnpm db:migrate
 
       - name: Run PostgreSQL integration tests

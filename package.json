@@ -13,6 +13,7 @@
     "build": "pnpm --filter @finance-tracker/shared build && pnpm --filter @finance-tracker/api build && pnpm --filter @finance-tracker/web build",
     "start": "node apps/api/dist/index.js",
     "typecheck": "pnpm --filter @finance-tracker/shared build && pnpm -r typecheck",
+    "lint": "node scripts/check-hygiene.mjs",
     "test": "pnpm --filter @finance-tracker/shared build && pnpm -r test",
     "db:migrate": "pnpm --filter @finance-tracker/api db:migrate"
   }

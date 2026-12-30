@@ -1,5 +1,10 @@
 import { AppError } from "../lib/errors.js";
 import type { DatabasePool } from "./pool.js";
+import {
+  USER_SELECT_COLUMNS,
+  mapUserRow,
+  type RawUserRow,
+} from "./sql-fragments.js";
 import type {
   AuthRepository,
   RecoveryCodeRecord,
@@ -7,59 +12,9 @@ import type {
   UserRecord,
 } from "../lib/auth-types.js";
 
-interface RawUserRow {
-  id: string;
-  email: string;
-  password_hash: string | null;
-  default_currency: string;
-  pay_cycle_next_date: string | null;
-  onboarding_completed_at: Date | null;
-  totp_secret_encrypted: string | null;
-  totp_enabled: boolean;
-  totp_last_used_step: string | number | null;
-  created_at: Date;
-  updated_at: Date;
-}
-
 interface RawSessionUserRow extends RawUserRow {
   session_id: string;
   session_expires_at: Date;
-}
-
-const USER_SELECT_COLUMNS = `
-  id,
-  email,
-  password_hash,
-  default_currency,
-  TO_CHAR(pay_cycle_next_date, 'YYYY-MM-DD') AS pay_cycle_next_date,
-  onboarding_completed_at,
-  totp_secret_encrypted,
-  totp_enabled,
-  totp_last_used_step,
-  created_at,
-  updated_at
-`;
-
-function mapUserRow(row: RawUserRow): UserRecord {
-  const step =
-    row.totp_last_used_step === null || row.totp_last_used_step === undefined
-      ? null
-      : Number(row.totp_last_used_step);
-  return {
-    id: row.id,
-    email: row.email,
-    passwordHash: row.password_hash,
-    defaultCurrency: row.default_currency.trim().toUpperCase(),
-    payCycleNextDate: row.pay_cycle_next_date,
-    onboardingCompletedAt: row.onboarding_completed_at
-      ? row.onboarding_completed_at.toISOString()
-      : null,
-    totpSecretEncrypted: row.totp_secret_encrypted,
-    totpEnabled: row.totp_enabled,
-    totpLastUsedStep: Number.isSafeInteger(step) ? step : null,
-    createdAt: row.created_at.toISOString(),
-    updatedAt: row.updated_at.toISOString(),
-  };
 }
 
 export function createPgAuthRepository(pool: DatabasePool): AuthRepository {
@@ -428,6 +383,35 @@ export function createPgAuthRepository(pool: DatabasePool): AuthRepository {
       );
       const row = result.rows[0];
       return row ? mapUserRow(row) : null;
+    },
+
+    async updatePasswordHash(userId, passwordHash): Promise<void> {
+      await pool.query(
+        `
+        UPDATE users
+        SET password_hash = $2
+        WHERE id = $1
+        `,
+        [userId, passwordHash],
+      );
+    },
+
+    async deleteOtherSessions(userId, keepSessionIdHash): Promise<void> {
+      await pool.query(
+        `
+        DELETE FROM sessions
+        WHERE user_id = $1 AND id <> $2
+        `,
+        [userId, keepSessionIdHash],
+      );
+    },
+
+    async deleteUser(userId): Promise<boolean> {
+      const result = await pool.query(
+        "DELETE FROM users WHERE id = $1",
+        [userId],
+      );
+      return (result.rowCount ?? 0) > 0;
     },
   };
 }

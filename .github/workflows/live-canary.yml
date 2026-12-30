@@ -8,8 +8,8 @@ on:
         required: false
         type: string
   schedule:
-    # Daily check at 00:00 UTC (08:00 PHT); skipped automatically until LIVE_WEB_URL is set.
-    - cron: "0 0 * * *"
+    # Every 6 hours UTC; skipped automatically until LIVE_WEB_URL is set.
+    - cron: "0 */6 * * *"
 
 permissions:
   contents: read
@@ -43,6 +43,17 @@ jobs:
             exit 1
           fi
           echo "url=$TARGET_URL" >> "$GITHUB_OUTPUT"
+
+      - name: Check /api/health/live returns 200 OK
+        env:
+          TARGET_URL: ${{ steps.target.outputs.url }}
+        run: |
+          HTTP_CODE="$(curl -sS --max-time 75 -o /dev/null -w "%{http_code}" "$TARGET_URL/api/health/live" || echo "000")"
+          echo "GET /api/health/live -> HTTP $HTTP_CODE"
+          if [ "$HTTP_CODE" != "200" ]; then
+            echo "::error::Expected HTTP 200 from /api/health/live, got $HTTP_CODE"
+            exit 1
+          fi
 
       - name: Check /api/health returns JSON ok with connected database
         env:

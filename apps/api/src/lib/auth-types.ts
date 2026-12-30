@@ -58,6 +58,9 @@ export interface AuthRepository {
     defaultCurrency?: string;
     payCycleNextDate?: string | null;
   }): Promise<UserRecord | null>;
+  updatePasswordHash?: (userId: string, passwordHash: string) => Promise<void>;
+  deleteOtherSessions?: (userId: string, keepSessionIdHash: string) => Promise<void>;
+  deleteUser?: (userId: string) => Promise<boolean>;
 }
 
 export function toAuthenticatedUser(record: UserRecord): AuthenticatedUser {

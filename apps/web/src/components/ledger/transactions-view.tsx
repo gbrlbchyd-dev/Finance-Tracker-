@@ -28,9 +28,16 @@ import {
   formatTransactionGroupDate,
   getMonthSelectOptions,
 } from "@/lib/date";
+import {
+  buildDuplicateTransactionIds,
+  computeDailyLedgerTotals,
+  computeLocalSummary,
+  sortTransactions,
+  type TransactionSortMode,
+} from "@/lib/transactions-ledger";
 
-type TypeFilter = "all" | "expense" | "income" | "transfer" | "adjustment";
-type SortMode = "newest" | "oldest" | "largest";
+export type TypeFilter = "all" | "expense" | "income" | "transfer" | "adjustment";
+type SortMode = TransactionSortMode;
 
 const PAGE_SIZE = 30;
 
@@ -64,6 +71,8 @@ export interface TransactionsViewProps {
   defaultCurrency: string;
   month: string;
   filterAccountId: string;
+  filterType?: TypeFilter;
+  searchQuery?: string;
   accounts: Account[];
   categories: Category[];
   transactions: Transaction[];
@@ -75,6 +84,9 @@ export interface TransactionsViewProps {
   openFormTrigger?: number;
   onMonthChange: (month: string) => void;
   onFilterAccountChange: (accountId: string) => void;
+  onFilterTypeChange?: (type: TypeFilter) => void;
+  onSearchQueryChange?: (query: string) => void;
+  onDeleted?: (deletedTx: Transaction) => void;
   onLoadMore?: () => Promise<void>;
   onGoToAccounts: () => void;
   onRefresh: () => Promise<void>;
@@ -84,6 +96,8 @@ export function TransactionsView({
   defaultCurrency,
   month,
   filterAccountId,
+  filterType: controlledTypeFilter,
+  searchQuery: controlledSearchQuery,
   accounts,
   categories,
   transactions,
@@ -95,13 +109,27 @@ export function TransactionsView({
   openFormTrigger,
   onMonthChange,
   onFilterAccountChange,
+  onFilterTypeChange,
+  onSearchQueryChange,
+  onDeleted,
   onLoadMore,
   onGoToAccounts,
   onRefresh,
 }: TransactionsViewProps) {
   const [showForm, setShowForm] = useState(false);
-  const [typeFilter, setTypeFilter] = useState<TypeFilter>("all");
-  const [searchQuery, setSearchQuery] = useState("");
+  const [localTypeFilter, setLocalTypeFilter] = useState<TypeFilter>("all");
+  const [localSearchQuery, setLocalSearchQuery] = useState("");
+  const typeFilter = controlledTypeFilter ?? localTypeFilter;
+  const searchQuery = controlledSearchQuery ?? localSearchQuery;
+  const serverFiltered = Boolean(onFilterTypeChange || onSearchQueryChange);
+  const setTypeFilter = (next: TypeFilter): void => {
+    setLocalTypeFilter(next);
+    onFilterTypeChange?.(next);
+  };
+  const setSearchQuery = (next: string): void => {
+    setLocalSearchQuery(next);
+    onSearchQueryChange?.(next);
+  };
   const [sortMode, setSortMode] = useState<SortMode>("newest");
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
@@ -127,18 +155,22 @@ export function TransactionsView({
 
   const normalizedQuery = searchQuery.trim().toLowerCase();
   const isFiltered = typeFilter !== "all" || normalizedQuery.length > 0;
-  const filteredTransactions = transactions.filter((tx) => {
-    if (typeFilter === "transfer") {
-      if (tx.type !== "transfer_in" && tx.type !== "transfer_out") return false;
-    } else if (typeFilter !== "all" && tx.type !== typeFilter) {
-      return false;
-    }
-    if (normalizedQuery.length > 0) {
-      const haystack = `${tx.note ?? ""} ${tx.categoryName ?? ""} ${tx.accountName}`.toLowerCase();
-      if (!haystack.includes(normalizedQuery)) return false;
-    }
-    return true;
-  });
+  // When server-side filtering is wired, `transactions` and `summary` already reflect
+  // the full month on PostgreSQL; keep instant client fallback for standalone renders.
+  const filteredTransactions = serverFiltered
+    ? transactions
+    : transactions.filter((tx) => {
+        if (typeFilter === "transfer") {
+          if (tx.type !== "transfer_in" && tx.type !== "transfer_out") return false;
+        } else if (typeFilter !== "all" && tx.type !== typeFilter) {
+          return false;
+        }
+        if (normalizedQuery.length > 0) {
+          const haystack = `${tx.note ?? ""} ${tx.categoryName ?? ""} ${tx.accountName}`.toLowerCase();
+          if (!haystack.includes(normalizedQuery)) return false;
+        }
+        return true;
+      });
 
   const summaryCurrency =
     (filterAccountId
@@ -163,102 +195,17 @@ export function TransactionsView({
     ),
   );
   const hasMixedCurrencies = !filterAccountId && otherTxCurrencies.length > 0;
-  const displayedSummary: CashflowSummary = isFiltered
-    ? filteredTransactions.reduce<CashflowSummary>(
-        (acc, tx) => {
-          if (tx.accountCurrency !== summaryCurrency) return acc;
-          if (tx.type === "income") {
-            acc.incomeMinor += tx.amountMinor;
-            acc.netCashflowMinor += tx.amountMinor;
-          } else if (tx.type === "expense") {
-            acc.expenseMinor += tx.amountMinor;
-            acc.netCashflowMinor -= tx.amountMinor;
-          } else if (tx.type === "adjustment") {
-            acc.adjustmentMinor += tx.amountMinor;
-            acc.netCashflowMinor += tx.amountMinor;
-          }
-          return acc;
-        },
-        {
-          incomeMinor: 0,
-          expenseMinor: 0,
-          adjustmentMinor: 0,
-          netCashflowMinor: 0,
-        },
-      )
-    : summary;
+  const displayedSummary: CashflowSummary =
+    isFiltered && !serverFiltered
+      ? computeLocalSummary(filteredTransactions, summaryCurrency)
+      : summary;
 
-  const duplicateCounts = new Map<string, number>();
-  for (const tx of filteredTransactions) {
-    const key = `${tx.occurredOn}|${tx.accountId}|${tx.amountMinor}|${(tx.note ?? "").trim().toLowerCase()}`;
-    duplicateCounts.set(key, (duplicateCounts.get(key) ?? 0) + 1);
-  }
-  const duplicateIds = new Set<string>();
-  for (const tx of filteredTransactions) {
-    const key = `${tx.occurredOn}|${tx.accountId}|${tx.amountMinor}|${(tx.note ?? "").trim().toLowerCase()}`;
-    if ((duplicateCounts.get(key) ?? 0) >= 2) {
-      duplicateIds.add(tx.id);
-    }
-  }
-
-  interface DailyTotal {
-    netMinor: number;
-    hasCashflow: boolean;
-    hasTransfer: boolean;
-    hasOtherCurrency: boolean;
-  }
-  const dailyTotalsByDate = new Map<string, DailyTotal>();
-  for (const tx of filteredTransactions) {
-    let total = dailyTotalsByDate.get(tx.occurredOn);
-    if (!total) {
-      total = {
-        netMinor: 0,
-        hasCashflow: false,
-        hasTransfer: false,
-        hasOtherCurrency: false,
-      };
-      dailyTotalsByDate.set(tx.occurredOn, total);
-    }
-    if (tx.type === "transfer_in" || tx.type === "transfer_out") {
-      total.hasTransfer = true;
-      continue;
-    }
-    if (tx.accountCurrency !== summaryCurrency) {
-      total.hasOtherCurrency = true;
-      continue;
-    }
-    total.hasCashflow = true;
-    if (tx.type === "income") {
-      total.netMinor += tx.amountMinor;
-    } else if (tx.type === "expense") {
-      total.netMinor -= tx.amountMinor;
-    } else if (tx.type === "adjustment") {
-      total.netMinor += tx.amountMinor;
-    }
-  }
-
-  const sortedTransactions = [...filteredTransactions].sort((a, b) => {
-    if (sortMode === "oldest") {
-      return (
-        a.occurredOn.localeCompare(b.occurredOn) ||
-        a.createdAt.localeCompare(b.createdAt) ||
-        a.id.localeCompare(b.id)
-      );
-    }
-    if (sortMode === "largest") {
-      return (
-        Math.abs(b.amountMinor) - Math.abs(a.amountMinor) ||
-        b.occurredOn.localeCompare(a.occurredOn) ||
-        b.createdAt.localeCompare(a.createdAt) ||
-        b.id.localeCompare(a.id)
-      );
-    }
-    return (
-      b.occurredOn.localeCompare(a.occurredOn) ||
-      b.createdAt.localeCompare(a.createdAt) ||
-      b.id.localeCompare(a.id)
-    );
-  });
+  const duplicateIds = buildDuplicateTransactionIds(filteredTransactions);
+  const dailyTotalsByDate = computeDailyLedgerTotals(
+    filteredTransactions,
+    summaryCurrency,
+  );
+  const sortedTransactions = sortTransactions(filteredTransactions, sortMode);
 
   const visibleTransactions = sortedTransactions.slice(0, visibleCount);
   const groupedByDate = new Map<string, Transaction[]>();
@@ -288,12 +235,16 @@ export function TransactionsView({
   );
 
   const handleDelete = async (id: string): Promise<void> => {
+    const target = transactions.find((tx) => tx.id === id);
     setBusy(true);
     setError(null);
     try {
       await deleteTransaction(id);
       setConfirmDeleteId(null);
       setEditingTxId((prev) => (prev === id ? null : prev));
+      if (target) {
+        onDeleted?.(target);
+      }
       await onRefresh();
     } catch (err) {
       setError(

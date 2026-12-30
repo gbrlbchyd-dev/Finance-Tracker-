@@ -30,4 +30,5 @@ Production-grade, multi-device personal finance tracker centered on the **Safe-t
 - Editorial warm-paper light mode (`#F6F5F1` canvas, `#FFFFFF` surface, `#E2DFD7` hairlines, `#141413` ink, `#1D4ED8` cobalt accent) and true neutral zinc dark mode (`#0E0E10` canvas, `#16161A` surface, `#26262C` hairlines).
 - Pair `IBM Plex Sans` (`-0.02em` headings) with `IBM Plex Mono` (`font-variant-numeric: tabular-nums`) on all amounts, balances, percentages, and dates.
 - Use `<meta name="color-scheme" content="light dark">` + CSS `light-dark()` + `:has()` overrides, and `<meta name="text-scale" content="scale">` without fixing root `font-size`.
-- Ensure WCAG 2.2 AA contrast (≥ 4.5:1), `44×44px` minimum mobile touch targets, `1.5px` visible focus rings, and `150ms cubic-bezier(0.2, 0, 0, 1)` transitions honoring `prefers-reduced-motion`.
+- Ensure WCAG 2.2 AA contrast (≥ 4.5:1), `44×44px` minimum mobile touch targets, `1.5px` visible focus rings, and PR #31 editorial motion tokens (`200ms` enter / `140ms` exit / `150ms` crisp / `220ms` data, `cubic-bezier(0.22, 1, 0.36, 1)` decelerating enter) honoring `prefers-reduced-motion`.
+- Canonical cross-agent instructions live in `AGENTS.md`.

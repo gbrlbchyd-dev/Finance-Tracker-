@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type {
   Account,
-  AccountType,
   CashflowSummary,
   Category,
   CategoryKind,
@@ -11,141 +10,24 @@ import type {
 import { AppError } from "../lib/errors.js";
 import type { LedgerRepository } from "../lib/ledger-types.js";
 import type { DatabasePool } from "./pool.js";
-
-interface RawAccountRow {
-  id: string;
-  name: string;
-  type: AccountType;
-  currency: string;
-  opening_balance_minor: string;
-  current_balance_minor: string;
-  is_liquid: boolean;
-  created_at: Date;
-  updated_at: Date;
-}
-
-interface RawCategoryRow {
-  id: string;
-  name: string;
-  kind: CategoryKind;
-}
-
-interface RawTransactionRow {
-  id: string;
-  account_id: string;
-  account_name: string;
-  account_currency: string;
-  category_id: string | null;
-  category_name: string | null;
-  type: TransactionType;
-  amount_minor: string;
-  occurred_on: string;
-  note: string | null;
-  transfer_pair_id: string | null;
-  created_at: Date;
-  updated_at: Date;
-}
+import {
+  ACCOUNT_WITH_BALANCE_SELECT,
+  TRANSACTION_JOIN_SELECT,
+  escapeSqlLikePattern,
+  isPgUniqueViolation,
+  mapAccountRow,
+  mapCategoryRow,
+  mapTransactionRow,
+  withReadSnapshot,
+  type RawAccountRow,
+  type RawCategoryRow,
+  type RawTransactionRow,
+} from "./sql-fragments.js";
 
 interface RawSummaryRow {
   income_minor: string;
   expense_minor: string;
   adjustment_minor: string;
-}
-
-function mapAccountRow(row: RawAccountRow): Account {
-  return {
-    id: row.id,
-    name: row.name,
-    type: row.type,
-    currency: row.currency.trim().toUpperCase(),
-    openingBalanceMinor: Number(row.opening_balance_minor),
-    currentBalanceMinor: Number(row.current_balance_minor),
-    isLiquid: row.is_liquid,
-    createdAt: row.created_at.toISOString(),
-    updatedAt: row.updated_at.toISOString(),
-  };
-}
-
-function mapCategoryRow(row: RawCategoryRow): Category {
-  return {
-    id: row.id,
-    name: row.name,
-    kind: row.kind,
-  };
-}
-
-function mapTransactionRow(row: RawTransactionRow): Transaction {
-  return {
-    id: row.id,
-    accountId: row.account_id,
-    accountName: row.account_name,
-    accountCurrency: row.account_currency.trim().toUpperCase(),
-    categoryId: row.category_id,
-    categoryName: row.category_name,
-    type: row.type,
-    amountMinor: Number(row.amount_minor),
-    occurredOn: row.occurred_on,
-    note: row.note,
-    transferPairId: row.transfer_pair_id,
-    createdAt: row.created_at.toISOString(),
-    updatedAt: row.updated_at.toISOString(),
-  };
-}
-
-const ACCOUNT_WITH_BALANCE_SELECT = `
-  SELECT
-    a.id,
-    a.name,
-    a.type,
-    a.currency,
-    a.opening_balance_minor,
-    (
-      a.opening_balance_minor + COALESCE(
-        SUM(
-          CASE
-            WHEN t.type IN ('income', 'transfer_in', 'adjustment') THEN t.amount_minor
-            WHEN t.type IN ('expense', 'transfer_out') THEN -t.amount_minor
-            ELSE 0
-          END
-        ),
-        0
-      )
-    )::bigint AS current_balance_minor,
-    a.is_liquid,
-    a.created_at,
-    a.updated_at
-  FROM accounts a
-  LEFT JOIN transactions t
-    ON t.account_id = a.id AND t.user_id = a.user_id
-`;
-
-const TRANSACTION_JOIN_SELECT = `
-  SELECT
-    t.id,
-    t.account_id,
-    a.name AS account_name,
-    a.currency AS account_currency,
-    t.category_id,
-    c.name AS category_name,
-    t.type,
-    t.amount_minor,
-    TO_CHAR(t.occurred_on, 'YYYY-MM-DD') AS occurred_on,
-    t.note,
-    t.transfer_pair_id,
-    t.created_at,
-    t.updated_at
-  FROM transactions t
-  INNER JOIN accounts a ON a.id = t.account_id AND a.user_id = t.user_id
-  LEFT JOIN categories c ON c.id = t.category_id AND c.user_id = t.user_id
-`;
-
-function isPgUniqueViolation(error: unknown): boolean {
-  return (
-    typeof error === "object" &&
-    error !== null &&
-    "code" in error &&
-    (error as { code?: unknown }).code === "23505"
-  );
 }
 
 export function createPgLedgerRepository(pool: DatabasePool): LedgerRepository {
@@ -512,36 +394,47 @@ export function createPgLedgerRepository(pool: DatabasePool): LedgerRepository {
           `t.occurred_on >= $${filterParams.length}::date AND t.occurred_on < ($${filterParams.length}::date + INTERVAL '1 month')`,
         );
       }
-      if (input.type) {
+      if (input.type === "transfer") {
+        conditions.push(`t.type IN ('transfer_in', 'transfer_out')`);
+      } else if (input.type) {
         filterParams.push(input.type);
         conditions.push(`t.type = $${filterParams.length}`);
+      }
+      const trimmedQuery = input.q?.trim();
+      if (trimmedQuery) {
+        filterParams.push(`%${escapeSqlLikePattern(trimmedQuery)}%`);
+        const idx = filterParams.length;
+        conditions.push(
+          `(COALESCE(t.note, '') ILIKE $${idx} ESCAPE '\\' OR COALESCE(c.name, '') ILIKE $${idx} ESCAPE '\\' OR a.name ILIKE $${idx} ESCAPE '\\')`,
+        );
       }
 
       const whereClause = conditions.join(" AND ");
 
-      const summaryConditions = [...conditions];
-      const summaryParams = [...filterParams];
-      if (!input.accountId) {
-        const userCurrencyRes = await pool.query<{ default_currency: string }>(
-          "SELECT default_currency FROM users WHERE id = $1 LIMIT 1",
-          [input.userId],
-        );
-        const defaultCurrency = userCurrencyRes.rows[0]?.default_currency
-          ?.trim()
-          .toUpperCase();
-        if (defaultCurrency) {
-          summaryParams.push(defaultCurrency);
-          summaryConditions.push(`a.currency = $${summaryParams.length}`);
+      return withReadSnapshot(pool, async (client) => {
+        const summaryConditions = [...conditions];
+        const summaryParams = [...filterParams];
+        if (!input.accountId) {
+          const userCurrencyRes = await client.query<{ default_currency: string }>(
+            "SELECT default_currency FROM users WHERE id = $1 LIMIT 1",
+            [input.userId],
+          );
+          const defaultCurrency = userCurrencyRes.rows[0]?.default_currency
+            ?.trim()
+            .toUpperCase();
+          if (defaultCurrency) {
+            summaryParams.push(defaultCurrency);
+            summaryConditions.push(`a.currency = $${summaryParams.length}`);
+          }
         }
-      }
-      const summaryWhereClause = summaryConditions.join(" AND ");
+        const summaryWhereClause = summaryConditions.join(" AND ");
 
-      const listParams = [...filterParams, input.limit, input.offset];
-      const limitIdx = filterParams.length + 1;
-      const offsetIdx = filterParams.length + 2;
+        const listParams = [...filterParams, input.limit, input.offset];
+        const limitIdx = filterParams.length + 1;
+        const offsetIdx = filterParams.length + 2;
 
-      const [summaryRes, countRes, listRes] = await Promise.all([
-        pool.query<RawSummaryRow>(
+        // Run sequentially inside the single repeatable-read client snapshot.
+        const summaryRes = await client.query<RawSummaryRow>(
           `
           SELECT
             COALESCE(SUM(t.amount_minor) FILTER (WHERE t.type = 'income'), 0)::bigint AS income_minor,
@@ -549,19 +442,22 @@ export function createPgLedgerRepository(pool: DatabasePool): LedgerRepository {
             COALESCE(SUM(t.amount_minor) FILTER (WHERE t.type = 'adjustment'), 0)::bigint AS adjustment_minor
           FROM transactions t
           INNER JOIN accounts a ON a.id = t.account_id AND a.user_id = t.user_id
+          LEFT JOIN categories c ON c.id = t.category_id AND c.user_id = t.user_id
           WHERE ${summaryWhereClause}
           `,
           summaryParams,
-        ),
-        pool.query<{ total_count: number }>(
+        );
+        const countRes = await client.query<{ total_count: number }>(
           `
           SELECT COUNT(*)::int AS total_count
           FROM transactions t
+          INNER JOIN accounts a ON a.id = t.account_id AND a.user_id = t.user_id
+          LEFT JOIN categories c ON c.id = t.category_id AND c.user_id = t.user_id
           WHERE ${whereClause}
           `,
           filterParams,
-        ),
-        pool.query<RawTransactionRow>(
+        );
+        const listRes = await client.query<RawTransactionRow>(
           `
           ${TRANSACTION_JOIN_SELECT}
           WHERE ${whereClause}
@@ -569,26 +465,26 @@ export function createPgLedgerRepository(pool: DatabasePool): LedgerRepository {
           LIMIT $${limitIdx} OFFSET $${offsetIdx}
           `,
           listParams,
-        ),
-      ]);
+        );
 
-      const sumRow = summaryRes.rows[0];
-      const incomeMinor = Number(sumRow?.income_minor ?? "0");
-      const expenseMinor = Number(sumRow?.expense_minor ?? "0");
-      const adjustmentMinor = Number(sumRow?.adjustment_minor ?? "0");
-      const totalCount = Number(countRes.rows[0]?.total_count ?? 0);
+        const sumRow = summaryRes.rows[0];
+        const incomeMinor = Number(sumRow?.income_minor ?? "0");
+        const expenseMinor = Number(sumRow?.expense_minor ?? "0");
+        const adjustmentMinor = Number(sumRow?.adjustment_minor ?? "0");
+        const totalCount = Number(countRes.rows[0]?.total_count ?? 0);
 
-      return {
-        transactions: listRes.rows.map(mapTransactionRow),
-        summary: {
-          incomeMinor,
-          expenseMinor,
-          adjustmentMinor,
-          netCashflowMinor: incomeMinor - expenseMinor + adjustmentMinor,
-        },
-        totalCount,
-        hasMore: input.offset + listRes.rows.length < totalCount,
-      };
+        return {
+          transactions: listRes.rows.map(mapTransactionRow),
+          summary: {
+            incomeMinor,
+            expenseMinor,
+            adjustmentMinor,
+            netCashflowMinor: incomeMinor - expenseMinor + adjustmentMinor,
+          },
+          totalCount,
+          hasMore: input.offset + listRes.rows.length < totalCount,
+        };
+      });
     },
 
     async createTransaction(input): Promise<Transaction> {

@@ -67,9 +67,12 @@ export function TrustDialogs({
               <strong className="font-medium text-foreground">
                 Security &amp; preferences
               </strong>
-              . Delete individual accounts, transactions, bills, and budgets
-              directly inside the app. To remove your entire account profile,
-              export your backup first and contact the deployment administrator.
+              . Delete individual accounts, transactions, bills, budgets, or
+              your entire account profile directly inside{" "}
+              <strong className="font-medium text-foreground">
+                Security &amp; preferences
+              </strong>{" "}
+              (export a JSON backup first if you want a local copy).
             </p>
           </div>
 

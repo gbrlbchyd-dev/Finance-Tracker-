@@ -2,6 +2,8 @@ import {
   BRAND,
   ExportDatasetSchema,
   ExportJsonResponseSchema,
+  ImportBackupRequestSchema,
+  ImportBackupResponseSchema,
   minorToPlainDecimal,
   type ExportDataset,
   type ExportJsonResponse,
@@ -17,13 +19,15 @@ import {
 } from "../middleware/auth.js";
 import { createRateLimiter } from "../middleware/rate-limit.js";
 
+const MAX_IMPORT_BYTES = 2 * 1024 * 1024;
+
 function renderCsvForDataset(
-  snapshot: ExportJsonResponse,
+  snapshot: Partial<ExportJsonResponse>,
   dataset: ExportDataset,
 ): string {
   switch (dataset) {
     case "transactions":
-      return serializeCsv(snapshot.transactions, [
+      return serializeCsv(snapshot.transactions ?? [], [
         { header: "occurred_on", value: (t) => t.occurredOn },
         { header: "type", value: (t) => t.type },
         { header: "account_name", value: (t) => t.accountName },
@@ -39,7 +43,7 @@ function renderCsvForDataset(
         { header: "transfer_pair_id", value: (t) => t.transferPairId ?? "" },
       ]);
     case "accounts":
-      return serializeCsv(snapshot.accounts, [
+      return serializeCsv(snapshot.accounts ?? [], [
         { header: "name", value: (a) => a.name },
         { header: "type", value: (a) => a.type },
         { header: "currency", value: (a) => a.currency },
@@ -56,7 +60,7 @@ function renderCsvForDataset(
         { header: "is_liquid", value: (a) => a.isLiquid },
       ]);
     case "recurring_bills":
-      return serializeCsv(snapshot.recurringBills, [
+      return serializeCsv(snapshot.recurringBills ?? [], [
         { header: "name", value: (b) => b.name },
         { header: "status", value: (b) => b.status },
         { header: "currency", value: (b) => b.currency },
@@ -75,7 +79,7 @@ function renderCsvForDataset(
         { header: "account_name", value: (b) => b.accountName ?? "" },
       ]);
     case "budgets":
-      return serializeCsv(snapshot.budgets, [
+      return serializeCsv(snapshot.budgets ?? [], [
         { header: "month", value: (b) => b.month },
         { header: "category_name", value: (b) => b.categoryName },
         { header: "currency", value: (b) => b.currency },
@@ -154,11 +158,19 @@ export function createExportRoutes(options: {
 
     const exportedAt = new Date(nowFn()).toISOString();
     const dateStamp = exportedAt.slice(0, 10);
-    const snapshot = await options.slice5Repo.getExportSnapshot(
-      user.id,
-      exportedAt,
-    );
-    const csv = renderCsvForDataset(snapshot, parsedDataset.data);
+    let data: Partial<ExportJsonResponse>;
+    let truncated = false;
+    if (options.slice5Repo.getExportDataset) {
+      const result = await options.slice5Repo.getExportDataset(
+        user.id,
+        parsedDataset.data,
+      );
+      data = result.data;
+      truncated = result.truncated;
+    } else {
+      data = await options.slice5Repo.getExportSnapshot(user.id, exportedAt);
+    }
+    const csv = renderCsvForDataset(data, parsedDataset.data);
 
     c.header("Content-Type", "text/csv; charset=utf-8");
     c.header(
@@ -166,7 +178,67 @@ export function createExportRoutes(options: {
       `attachment; filename="${BRAND.slug}-${parsedDataset.data}-${dateStamp}.csv"`,
     );
     c.header("Cache-Control", "no-store");
+    if (truncated) {
+      c.header("X-Export-Truncated", "true");
+    }
     return c.body(csv, 200);
+  });
+
+  router.post("/import", async (c) => {
+    const user = c.get("authUser");
+    if (!options.slice5Repo.importBackupSnapshot) {
+      throw new AppError({
+        statusCode: 501,
+        code: "NOT_SUPPORTED",
+        message: "Backup restore is not available right now.",
+      });
+    }
+
+    const contentLength = Number(c.req.header("content-length") ?? "0");
+    if (Number.isFinite(contentLength) && contentLength > MAX_IMPORT_BYTES) {
+      throw new AppError({
+        statusCode: 413,
+        code: "PAYLOAD_TOO_LARGE",
+        message: "Backup file must be 2 MB or smaller.",
+      });
+    }
+
+    const rawText = await c.req.text();
+    if (Buffer.byteLength(rawText, "utf8") > MAX_IMPORT_BYTES) {
+      throw new AppError({
+        statusCode: 413,
+        code: "PAYLOAD_TOO_LARGE",
+        message: "Backup file must be 2 MB or smaller.",
+      });
+    }
+
+    let rawJson: unknown;
+    try {
+      rawJson = JSON.parse(rawText);
+    } catch {
+      throw new AppError({
+        statusCode: 400,
+        code: "INVALID_JSON",
+        message: "Backup file must be valid JSON.",
+      });
+    }
+
+    const parsed = ImportBackupRequestSchema.safeParse(rawJson);
+    if (!parsed.success) {
+      const firstIssue = parsed.error.issues[0];
+      throw new AppError({
+        statusCode: 400,
+        code: "VALIDATION_ERROR",
+        message: firstIssue?.message ?? "This backup file format is not recognized.",
+      });
+    }
+
+    const result = await options.slice5Repo.importBackupSnapshot(
+      user.id,
+      parsed.data.backup,
+      parsed.data.mode,
+    );
+    return c.json(ImportBackupResponseSchema.parse(result), 200);
   });
 
   return router;

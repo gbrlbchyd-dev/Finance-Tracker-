@@ -3,62 +3,27 @@ import {
   calculateSafeToSpend,
   daysBetweenIsoDates,
   getRecentMonths,
-  type Account,
-  type AccountType,
   type DashboardSummaryResponse,
   type DashboardUpcomingBill,
   type MonthlyCashflowPoint,
   type RecurringBill,
   type RecurringBillStatus,
   type Transaction,
-  type TransactionType,
 } from "@finance-tracker/shared";
 import type { DashboardRepository } from "../lib/dashboard-types.js";
 import { AppError } from "../lib/errors.js";
 import type { DatabasePool } from "./pool.js";
-
-interface RawRecurringBillRow {
-  id: string;
-  account_id: string | null;
-  account_name: string | null;
-  currency: string;
-  name: string;
-  amount_minor: string;
-  due_day: number;
-  next_due_date: string;
-  remaining_installments: number | null;
-  status: RecurringBillStatus;
-  created_at: Date;
-  updated_at: Date;
-}
-
-interface RawAccountRow {
-  id: string;
-  name: string;
-  type: AccountType;
-  currency: string;
-  opening_balance_minor: string;
-  current_balance_minor: string;
-  is_liquid: boolean;
-  created_at: Date;
-  updated_at: Date;
-}
-
-interface RawTransactionRow {
-  id: string;
-  account_id: string;
-  account_name: string;
-  account_currency: string;
-  category_id: string | null;
-  category_name: string | null;
-  type: TransactionType;
-  amount_minor: string;
-  occurred_on: string;
-  note: string | null;
-  transfer_pair_id: string | null;
-  created_at: Date;
-  updated_at: Date;
-}
+import {
+  ACCOUNT_WITH_BALANCE_SELECT,
+  RECURRING_BILL_SELECT,
+  TRANSACTION_JOIN_SELECT,
+  mapAccountRow,
+  mapRecurringBillRow,
+  mapTransactionRow,
+  type RawAccountRow,
+  type RawRecurringBillRow,
+  type RawTransactionRow,
+} from "./sql-fragments.js";
 
 interface RawMonthlyCashflowRow {
   month: string;
@@ -70,121 +35,6 @@ interface RawMonthlyCashflowRow {
 interface RawUserCycleRow {
   default_currency: string;
   pay_cycle_next_date: string | null;
-}
-
-const RECURRING_BILL_SELECT = `
-  SELECT
-    rb.id,
-    rb.account_id,
-    a.name AS account_name,
-    rb.currency,
-    rb.name,
-    rb.amount_minor,
-    rb.due_day,
-    TO_CHAR(rb.next_due_date, 'YYYY-MM-DD') AS next_due_date,
-    rb.remaining_installments,
-    rb.status,
-    rb.created_at,
-    rb.updated_at
-  FROM recurring_bills rb
-  LEFT JOIN accounts a
-    ON a.id = rb.account_id AND a.user_id = rb.user_id
-`;
-
-const ACCOUNT_WITH_BALANCE_SELECT = `
-  SELECT
-    a.id,
-    a.name,
-    a.type,
-    a.currency,
-    a.opening_balance_minor,
-    (
-      a.opening_balance_minor + COALESCE(
-        SUM(
-          CASE
-            WHEN t.type IN ('income', 'transfer_in', 'adjustment') THEN t.amount_minor
-            WHEN t.type IN ('expense', 'transfer_out') THEN -t.amount_minor
-            ELSE 0
-          END
-        ),
-        0
-      )
-    )::bigint AS current_balance_minor,
-    a.is_liquid,
-    a.created_at,
-    a.updated_at
-  FROM accounts a
-  LEFT JOIN transactions t
-    ON t.account_id = a.id AND t.user_id = a.user_id
-`;
-
-const TRANSACTION_JOIN_SELECT = `
-  SELECT
-    t.id,
-    t.account_id,
-    a.name AS account_name,
-    a.currency AS account_currency,
-    t.category_id,
-    c.name AS category_name,
-    t.type,
-    t.amount_minor,
-    TO_CHAR(t.occurred_on, 'YYYY-MM-DD') AS occurred_on,
-    t.note,
-    t.transfer_pair_id,
-    t.created_at,
-    t.updated_at
-  FROM transactions t
-  INNER JOIN accounts a ON a.id = t.account_id AND a.user_id = t.user_id
-  LEFT JOIN categories c ON c.id = t.category_id AND c.user_id = t.user_id
-`;
-
-function mapRecurringBillRow(row: RawRecurringBillRow): RecurringBill {
-  return {
-    id: row.id,
-    accountId: row.account_id,
-    accountName: row.account_name,
-    currency: row.currency.trim().toUpperCase(),
-    name: row.name,
-    amountMinor: Number(row.amount_minor),
-    dueDay: Number(row.due_day),
-    nextDueDate: row.next_due_date,
-    remainingInstallments: row.remaining_installments,
-    status: row.status,
-    createdAt: row.created_at.toISOString(),
-    updatedAt: row.updated_at.toISOString(),
-  };
-}
-
-function mapAccountRow(row: RawAccountRow): Account {
-  return {
-    id: row.id,
-    name: row.name,
-    type: row.type,
-    currency: row.currency.trim().toUpperCase(),
-    openingBalanceMinor: Number(row.opening_balance_minor),
-    currentBalanceMinor: Number(row.current_balance_minor),
-    isLiquid: row.is_liquid,
-    createdAt: row.created_at.toISOString(),
-    updatedAt: row.updated_at.toISOString(),
-  };
-}
-
-function mapTransactionRow(row: RawTransactionRow): Transaction {
-  return {
-    id: row.id,
-    accountId: row.account_id,
-    accountName: row.account_name,
-    accountCurrency: row.account_currency.trim().toUpperCase(),
-    categoryId: row.category_id,
-    categoryName: row.category_name,
-    type: row.type,
-    amountMinor: Number(row.amount_minor),
-    occurredOn: row.occurred_on,
-    note: row.note,
-    transferPairId: row.transfer_pair_id,
-    createdAt: row.created_at.toISOString(),
-    updatedAt: row.updated_at.toISOString(),
-  };
 }
 
 export function createPgDashboardRepository(
@@ -455,6 +305,18 @@ export function createPgDashboardRepository(
           });
         }
 
+        if (
+          input.expectedNextDueDate &&
+          existing.next_due_date !== input.expectedNextDueDate
+        ) {
+          throw new AppError({
+            statusCode: 409,
+            code: "BILL_SCHEDULE_CHANGED",
+            message:
+              "This bill's due date was already updated. Refresh and review the latest schedule before paying again.",
+          });
+        }
+
         const resolvedAccountId =
           input.accountId !== undefined ? input.accountId : existing.account_id;
         const billCurrency = existing.currency.trim().toUpperCase();
@@ -519,18 +381,20 @@ export function createPgDashboardRepository(
               user_id,
               account_id,
               category_id,
+              recurring_bill_id,
               type,
               amount_minor,
               occurred_on,
               note
             )
-            VALUES ($1, $2, $3, 'expense', $4::bigint, $5::date, $6)
+            VALUES ($1, $2, $3, $4, 'expense', $5::bigint, $6::date, $7)
             RETURNING id
             `,
             [
               input.userId,
               resolvedAccountId,
               resolvedCategoryId,
+              existing.id,
               existing.amount_minor,
               input.paidOn,
               note,

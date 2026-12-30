@@ -134,3 +134,24 @@ export const UpdateProfileRequestSchema = z
     "Provide at least one setting to update.",
   );
 export type UpdateProfileRequest = z.infer<typeof UpdateProfileRequestSchema>;
+
+export const ChangePasswordRequestSchema = z
+  .object({
+    currentPassword: z.string().min(1, "Enter your current password.").max(128),
+    newPassword: PasswordSchema,
+    totpCode: TotpCodeSchema.optional(),
+    recoveryCode: RecoveryCodeSchema.optional(),
+  })
+  .refine((data) => data.currentPassword !== data.newPassword, {
+    message: "Choose a new password different from your current password.",
+    path: ["newPassword"],
+  });
+export type ChangePasswordRequest = z.infer<typeof ChangePasswordRequestSchema>;
+
+export const DeleteAccountRequestSchema = z.object({
+  password: z.string().max(128).optional(),
+  confirmEmail: EmailSchema.optional(),
+  totpCode: TotpCodeSchema.optional(),
+  recoveryCode: RecoveryCodeSchema.optional(),
+});
+export type DeleteAccountRequest = z.infer<typeof DeleteAccountRequestSchema>;

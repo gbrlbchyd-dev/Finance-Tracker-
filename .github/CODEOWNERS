@@ -1,0 +1,9 @@
+# Guardrails, tests, CI workflows, migrations, and agent harness require owner review.
+/**/__tests__/ @gbrlbchyd-dev
+/.github/ @gbrlbchyd-dev
+/supabase/migrations/ @gbrlbchyd-dev
+/AGENTS.md @gbrlbchyd-dev
+/CLAUDE.md @gbrlbchyd-dev
+/GEMINI.md @gbrlbchyd-dev
+/scripts/check-hygiene.mjs @gbrlbchyd-dev
+/tsconfig.base.json @gbrlbchyd-dev

@@ -3,6 +3,7 @@ import type { DatabaseHealthResult } from "./db/pool.js";
 import type { AuthRepository } from "./lib/auth-types.js";
 import type { DashboardRepository } from "./lib/dashboard-types.js";
 import type { GoogleOAuthOptions } from "./lib/google-oauth.js";
+import type { IdempotencyStore } from "./lib/idempotency.js";
 import type { LedgerRepository } from "./lib/ledger-types.js";
 import type { Logger } from "./lib/logger.js";
 import type { OnboardingRepository } from "./lib/onboarding-types.js";
@@ -39,6 +40,7 @@ export interface AuthAppConfig {
   ledgerRepo?: LedgerRepository;
   dashboardRepo?: DashboardRepository;
   slice5Repo?: Slice5Repository;
+  idempotencyStore?: IdempotencyStore;
   frontendOrigin: string;
   additionalAllowedOrigins?: readonly string[];
   cookieSecure: boolean;
@@ -127,6 +129,8 @@ export function createApp(deps: AppDependencies): Hono<{
       createMeRoute({
         authRepo: deps.auth.authRepo,
         cookieSecure: deps.auth.cookieSecure,
+        totpEncryptionKey: deps.auth.totpEncryptionKey,
+        logger: deps.logger,
         now: deps.auth.now,
       }),
     );
@@ -166,6 +170,7 @@ export function createApp(deps: AppDependencies): Hono<{
         createTransactionsRoutes({
           authRepo: deps.auth.authRepo,
           ledgerRepo: deps.auth.ledgerRepo,
+          idempotencyStore: deps.auth.idempotencyStore,
           cookieSecure: deps.auth.cookieSecure,
           now: deps.auth.now,
         }),
@@ -177,6 +182,7 @@ export function createApp(deps: AppDependencies): Hono<{
         createRecurringBillsRoutes({
           authRepo: deps.auth.authRepo,
           dashboardRepo: deps.auth.dashboardRepo,
+          idempotencyStore: deps.auth.idempotencyStore,
           cookieSecure: deps.auth.cookieSecure,
           now: deps.auth.now,
         }),

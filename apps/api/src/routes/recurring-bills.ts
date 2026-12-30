@@ -12,6 +12,11 @@ import { Hono } from "hono";
 import type { AuthRepository } from "../lib/auth-types.js";
 import type { DashboardRepository } from "../lib/dashboard-types.js";
 import { AppError } from "../lib/errors.js";
+import {
+  executeIdempotent,
+  parseIdempotencyKey,
+  type IdempotencyStore,
+} from "../lib/idempotency.js";
 import { parseJsonBody } from "../lib/validation.js";
 import {
   createSessionAuthMiddleware,
@@ -37,6 +42,7 @@ function getTodayIso(nowMs: number): string {
 export function createRecurringBillsRoutes(options: {
   authRepo: AuthRepository;
   dashboardRepo: DashboardRepository;
+  idempotencyStore?: IdempotencyStore;
   cookieSecure: boolean;
   now?: () => number;
 }): Hono<{ Variables: AuthVariables }> {
@@ -122,23 +128,51 @@ export function createRecurringBillsRoutes(options: {
     const billId = parseBillId(c.req.param("id"));
     const body = await parseJsonBody(c, PayRecurringBillRequestSchema);
     const paidOn = body.paidOn ?? getTodayIso(nowFn());
+    const idempotencyKey = parseIdempotencyKey(c.req.header("idempotency-key"));
 
-    const result = await options.dashboardRepo.payRecurringBill({
+    const idempotentResult = await executeIdempotent({
+      store: options.idempotencyStore,
       userId: user.id,
-      billId,
-      accountId: body.accountId,
-      categoryId: body.categoryId,
-      paidOn,
-      recordTransaction: body.recordTransaction,
+      key: idempotencyKey,
+      method: "POST",
+      path: `/api/recurring-bills/${billId}/pay`,
+      requestPayload: {
+        accountId: body.accountId ?? null,
+        categoryId: body.categoryId ?? null,
+        paidOn,
+        expectedNextDueDate: body.expectedNextDueDate ?? null,
+        recordTransaction: body.recordTransaction,
+      },
+      statusCode: 200,
+      nowMs: nowFn(),
+      execute: async () => {
+        const result = await options.dashboardRepo.payRecurringBill({
+          userId: user.id,
+          billId,
+          accountId: body.accountId,
+          categoryId: body.categoryId,
+          paidOn,
+          expectedNextDueDate: body.expectedNextDueDate,
+          recordTransaction: body.recordTransaction,
+        });
+        if (!result) {
+          throw new AppError({
+            statusCode: 404,
+            code: "BILL_NOT_FOUND",
+            message: "Recurring bill not found.",
+          });
+        }
+        return PayRecurringBillResponseSchema.parse(result);
+      },
     });
-    if (!result) {
-      throw new AppError({
-        statusCode: 404,
-        code: "BILL_NOT_FOUND",
-        message: "Recurring bill not found.",
-      });
+
+    if (idempotentResult.replayed) {
+      c.header("Idempotent-Replayed", "true");
     }
-    return c.json(PayRecurringBillResponseSchema.parse(result), 200);
+    return c.json(
+      PayRecurringBillResponseSchema.parse(idempotentResult.body),
+      idempotentResult.statusCode as 200,
+    );
   });
 
   return router;

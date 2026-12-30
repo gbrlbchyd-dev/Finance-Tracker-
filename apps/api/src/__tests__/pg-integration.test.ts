@@ -8,12 +8,15 @@ import {
   DashboardSummaryResponseSchema,
   ExportJsonResponseSchema,
   HealthResponseSchema,
+  ImportBackupResponseSchema,
   LoginResponseSchema,
   MeResponseSchema,
   OnboardingCompleteResponseSchema,
   PayRecurringBillResponseSchema,
   RecurringBillResponseSchema,
+  TransactionResponseSchema,
   TransactionsListResponseSchema,
+  TransferResponseSchema,
 } from "@finance-tracker/shared";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createApp } from "../app.js";
@@ -28,6 +31,7 @@ import {
 } from "../db/pool.js";
 import { createPgSlice5Repository } from "../db/slice5-repository.js";
 import { deriveEncryptionKey } from "../lib/crypto.js";
+import { createPgIdempotencyStore } from "../lib/idempotency.js";
 import type { Logger } from "../lib/logger.js";
 
 const INTEGRATION_DATABASE_URL = process.env.INTEGRATION_DATABASE_URL;
@@ -81,6 +85,7 @@ describe.skipIf(!INTEGRATION_DATABASE_URL)(
           ledgerRepo: createPgLedgerRepository(pool),
           dashboardRepo: createPgDashboardRepository(pool),
           slice5Repo: createPgSlice5Repository(pool),
+          idempotencyStore: createPgIdempotencyStore(pool),
           frontendOrigin: ORIGIN,
           cookieSecure: false,
           sessionTtlHours: 24,
@@ -564,6 +569,248 @@ describe.skipIf(!INTEGRATION_DATABASE_URL)(
         expect(switched?.categoryId).toBeNull();
       } finally {
         await pool.query("DELETE FROM users WHERE id = $1", [user.id]);
+      }
+    });
+
+    it("enforces idempotency keys, bill schedule locking, search/transfer filters, backup restore, password change, and self-service account deletion", async () => {
+      const lifecycleEmail = `lifecycle-${randomUUID()}@example.test`;
+      const initialPassword = "first strong passphrase 123";
+      const updatedPassword = "second strong passphrase 456";
+
+      // Register dedicated user
+      const regRes = await app.request("/api/auth/register", {
+        method: "POST",
+        headers: { Origin: ORIGIN, "Content-Type": "application/json" },
+        body: JSON.stringify({ email: lifecycleEmail, password: initialPassword }),
+      });
+      expect(regRes.status).toBe(201);
+      const cookie = extractSessionCookie(regRes);
+
+      try {
+        // 1. Create two PHP accounts
+        const accARes = await app.request("/api/accounts", {
+          method: "POST",
+          headers: { Origin: ORIGIN, Cookie: cookie, "Content-Type": "application/json" },
+          body: JSON.stringify({
+            name: "Main Bank",
+            type: "bank",
+            currency: "PHP",
+            openingBalanceMinor: 500_000,
+            isLiquid: true,
+          }),
+        });
+        expect(accARes.status).toBe(201);
+        const accA = AccountResponseSchema.parse(await accARes.json()).account;
+
+        const accBRes = await app.request("/api/accounts", {
+          method: "POST",
+          headers: { Origin: ORIGIN, Cookie: cookie, "Content-Type": "application/json" },
+          body: JSON.stringify({
+            name: "Pocket Wallet",
+            type: "e_wallet",
+            currency: "PHP",
+            openingBalanceMinor: 50_000,
+            isLiquid: true,
+          }),
+        });
+        expect(accBRes.status).toBe(201);
+        const accB = AccountResponseSchema.parse(await accBRes.json()).account;
+
+        // 2. Idempotency replay + 409 mismatch on POST /api/transactions
+        const idemKey = `idem-${randomUUID()}`;
+        const txPayload = {
+          accountId: accA.id,
+          type: "expense",
+          amountMinor: 12_500,
+          occurredOn: "2027-02-01",
+          note: "Espresso Beans",
+        };
+        const tx1Res = await app.request("/api/transactions", {
+          method: "POST",
+          headers: {
+            Origin: ORIGIN,
+            Cookie: cookie,
+            "Content-Type": "application/json",
+            "Idempotency-Key": idemKey,
+          },
+          body: JSON.stringify(txPayload),
+        });
+        expect(tx1Res.status).toBe(201);
+        const tx1 = TransactionResponseSchema.parse(await tx1Res.json()).transaction;
+
+        const txReplayRes = await app.request("/api/transactions", {
+          method: "POST",
+          headers: {
+            Origin: ORIGIN,
+            Cookie: cookie,
+            "Content-Type": "application/json",
+            "Idempotency-Key": idemKey,
+          },
+          body: JSON.stringify(txPayload),
+        });
+        expect(txReplayRes.status).toBe(201);
+        const txReplay = TransactionResponseSchema.parse(await txReplayRes.json()).transaction;
+        expect(txReplay.id).toBe(tx1.id);
+
+        const txConflictRes = await app.request("/api/transactions", {
+          method: "POST",
+          headers: {
+            Origin: ORIGIN,
+            Cookie: cookie,
+            "Content-Type": "application/json",
+            "Idempotency-Key": idemKey,
+          },
+          body: JSON.stringify({ ...txPayload, amountMinor: 99_900 }),
+        });
+        expect(txConflictRes.status).toBe(409);
+        expect(ApiErrorResponseSchema.parse(await txConflictRes.json()).error.code).toBe(
+          "IDEMPOTENCY_KEY_REUSED",
+        );
+
+        // 3. Create paired transfer and verify server-side type=transfer + q search
+        const transferRes = await app.request("/api/transactions/transfer", {
+          method: "POST",
+          headers: { Origin: ORIGIN, Cookie: cookie, "Content-Type": "application/json" },
+          body: JSON.stringify({
+            fromAccountId: accA.id,
+            toAccountId: accB.id,
+            amountMinor: 25_000,
+            occurredOn: "2027-02-02",
+            note: "Weekend topup",
+          }),
+        });
+        expect(transferRes.status).toBe(201);
+        TransferResponseSchema.parse(await transferRes.json());
+
+        const filteredTransfersRes = await app.request(
+          "/api/transactions?month=2027-02&type=transfer&q=topup",
+          { headers: { Cookie: cookie } },
+        );
+        expect(filteredTransfersRes.status).toBe(200);
+        const filteredTransfers = TransactionsListResponseSchema.parse(
+          await filteredTransfersRes.json(),
+        );
+        expect(filteredTransfers.totalCount).toBe(2);
+        expect(filteredTransfers.transactions.every((t) => t.type.startsWith("transfer_"))).toBe(
+          true,
+        );
+
+        // 4. Recurring bill payment sets recurringBillId & rejects stale expectedNextDueDate
+        const billRes = await app.request("/api/recurring-bills", {
+          method: "POST",
+          headers: { Origin: ORIGIN, Cookie: cookie, "Content-Type": "application/json" },
+          body: JSON.stringify({
+            accountId: accA.id,
+            name: "Water Utility",
+            amountMinor: 45_000,
+            nextDueDate: "2027-02-05",
+          }),
+        });
+        expect(billRes.status).toBe(201);
+        const bill = RecurringBillResponseSchema.parse(await billRes.json()).bill;
+
+        const stalePayRes = await app.request(`/api/recurring-bills/${bill.id}/pay`, {
+          method: "POST",
+          headers: { Origin: ORIGIN, Cookie: cookie, "Content-Type": "application/json" },
+          body: JSON.stringify({
+            accountId: accA.id,
+            paidOn: "2027-02-05",
+            expectedNextDueDate: "2027-01-05",
+            recordTransaction: true,
+          }),
+        });
+        expect(stalePayRes.status).toBe(409);
+        expect(ApiErrorResponseSchema.parse(await stalePayRes.json()).error.code).toBe(
+          "BILL_SCHEDULE_CHANGED",
+        );
+
+        const goodPayRes = await app.request(`/api/recurring-bills/${bill.id}/pay`, {
+          method: "POST",
+          headers: { Origin: ORIGIN, Cookie: cookie, "Content-Type": "application/json" },
+          body: JSON.stringify({
+            accountId: accA.id,
+            paidOn: "2027-02-05",
+            expectedNextDueDate: "2027-02-05",
+            recordTransaction: true,
+          }),
+        });
+        expect(goodPayRes.status).toBe(200);
+        const goodPay = PayRecurringBillResponseSchema.parse(await goodPayRes.json());
+        expect(goodPay.transaction?.recurringBillId).toBe(bill.id);
+
+        // 5. Export JSON snapshot -> preview import -> commit import into a fresh account
+        const snapshotRes = await app.request("/api/export/json", {
+          headers: { Cookie: cookie },
+        });
+        expect(snapshotRes.status).toBe(200);
+        const snapshot = ExportJsonResponseSchema.parse(await snapshotRes.json());
+
+        const previewRes = await app.request("/api/export/import", {
+          method: "POST",
+          headers: { Origin: ORIGIN, Cookie: cookie, "Content-Type": "application/json" },
+          body: JSON.stringify({ mode: "preview", backup: snapshot }),
+        });
+        expect(previewRes.status).toBe(200);
+        const preview = ImportBackupResponseSchema.parse(await previewRes.json());
+        expect(preview.mode).toBe("preview");
+        expect(preview.skipped.transactions).toBe(snapshot.transactions.length);
+
+        // Import into a clean second user to verify atomic transfer-pair restore
+        const restoreEmail = `restore-${randomUUID()}@example.test`;
+        const restoreReg = await app.request("/api/auth/register", {
+          method: "POST",
+          headers: { Origin: ORIGIN, "Content-Type": "application/json" },
+          body: JSON.stringify({ email: restoreEmail, password: initialPassword }),
+        });
+        expect(restoreReg.status).toBe(201);
+        const restoreCookie = extractSessionCookie(restoreReg);
+        try {
+          const commitRes = await app.request("/api/export/import", {
+            method: "POST",
+            headers: { Origin: ORIGIN, Cookie: restoreCookie, "Content-Type": "application/json" },
+            body: JSON.stringify({ mode: "commit", backup: snapshot }),
+          });
+          expect(commitRes.status).toBe(200);
+          const committed = ImportBackupResponseSchema.parse(await commitRes.json());
+          expect(committed.imported.accounts).toBe(2);
+          expect(committed.imported.transactions).toBe(snapshot.transactions.length);
+        } finally {
+          await pool.query("DELETE FROM users WHERE lower(email) = lower($1)", [restoreEmail]);
+        }
+
+        // 6. Change password succeeds and new password authenticates
+        const pwRes = await app.request("/api/me/password", {
+          method: "POST",
+          headers: { Origin: ORIGIN, Cookie: cookie, "Content-Type": "application/json" },
+          body: JSON.stringify({
+            currentPassword: initialPassword,
+            newPassword: updatedPassword,
+          }),
+        });
+        expect(pwRes.status).toBe(200);
+
+        const reloginRes = await app.request("/api/auth/login", {
+          method: "POST",
+          headers: { Origin: ORIGIN, "Content-Type": "application/json" },
+          body: JSON.stringify({ email: lifecycleEmail, password: updatedPassword }),
+        });
+        expect(reloginRes.status).toBe(200);
+
+        // 7. Self-service account deletion cascades user rows & clears cookie
+        const delRes = await app.request("/api/me", {
+          method: "DELETE",
+          headers: { Origin: ORIGIN, Cookie: cookie, "Content-Type": "application/json" },
+          body: JSON.stringify({ password: updatedPassword }),
+        });
+        expect(delRes.status).toBe(200);
+
+        const checkDeleted = await pool.query<{ count: string }>(
+          "SELECT COUNT(*)::text AS count FROM users WHERE lower(email) = lower($1)",
+          [lifecycleEmail],
+        );
+        expect(Number(checkDeleted.rows[0]?.count ?? "0")).toBe(0);
+      } finally {
+        await pool.query("DELETE FROM users WHERE lower(email) = lower($1)", [lifecycleEmail]);
       }
     });
   },
