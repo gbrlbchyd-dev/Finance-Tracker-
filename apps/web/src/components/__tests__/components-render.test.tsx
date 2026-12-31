@@ -11,6 +11,9 @@ import {
   SegmentedShareBar,
 } from "../ui/data-viz";
 import { EditorialDialog } from "../ui/dialog";
+import { SegmentedControl } from "../ui/segmented-control";
+import { DashboardSkeleton, TransactionsSkeleton } from "../ui/skeleton";
+import { ThemeToggleButton } from "../ui/theme-toggle";
 
 function makeSummary(overrides: Partial<DashboardSummaryResponse> = {}): DashboardSummaryResponse {
   return {
@@ -152,5 +155,58 @@ describe("SSR component render smoke tests", () => {
     const html = renderToStaticMarkup(createElement(DataExportPanel));
     expect(html).toContain("Restore from JSON backup");
     expect(html).toContain("Choose backup");
+  });
+
+  it("renders SegmentedControl, calm skeletons, and animated ThemeToggleButton under SSR", () => {
+    const equalHtml = renderToStaticMarkup(
+      createElement(SegmentedControl, {
+        ariaLabel: "Example currency",
+        value: "USD",
+        options: [
+          { value: "PHP", label: "PHP", mono: true },
+          { value: "USD", label: "USD", mono: true },
+          { value: "JPY", label: "JPY", mono: true },
+        ],
+        onChange: () => undefined,
+      }),
+    );
+    expect(equalHtml).toContain("motion-pill-indicator");
+    expect(equalHtml).toContain("translate3d(100%, 0, 0)");
+    expect(equalHtml).toContain('aria-pressed="true"');
+
+    const scrollHtml = renderToStaticMarkup(
+      createElement(SegmentedControl, {
+        layout: "scroll",
+        ariaLabel: "Filter transactions by type",
+        value: "expense",
+        options: [
+          { value: "all", label: "All" },
+          { value: "expense", label: "Expenses" },
+          { value: "income", label: "Income" },
+        ],
+        onChange: () => undefined,
+      }),
+    );
+    expect(scrollHtml).toContain("overflow-x-auto");
+    expect(scrollHtml).toContain("bg-primary text-primary-foreground");
+
+    const dashSkelHtml = renderToStaticMarkup(
+      createElement(DashboardSkeleton, { label: "Calculating Safe-to-Spend…" }),
+    );
+    expect(dashSkelHtml).toContain("Calculating Safe-to-Spend…");
+    expect(dashSkelHtml).not.toContain("animate-pulse");
+
+    const txSkelHtml = renderToStaticMarkup(createElement(TransactionsSkeleton));
+    expect(txSkelHtml).toContain("Loading transactions…");
+    expect(txSkelHtml).not.toContain("animate-pulse");
+
+    const themeHtml = renderToStaticMarkup(
+      createElement(ThemeToggleButton, {
+        theme: "light",
+        onChange: () => undefined,
+      }),
+    );
+    expect(themeHtml).toContain("motion-theme-icon");
+    expect(themeHtml).toContain("Switch to dark theme");
   });
 });

@@ -55,13 +55,22 @@ export function ThemeToggleButton({ theme, onChange }: ThemeToggleButtonProps) {
       onClick={handleToggle}
       aria-label={nextLabel}
       title={nextLabel}
-      className="motion-crisp inline-flex min-h-11 min-w-11 items-center justify-center rounded-md border border-border-control bg-surface text-foreground hover:bg-muted"
+      className="motion-button inline-flex min-h-11 min-w-11 items-center justify-center rounded-md border border-border-control bg-surface text-foreground hover:bg-muted motion-safe:active:scale-[0.98]"
     >
-      {resolved === "dark" ? (
-        <Sun className="h-4 w-4" strokeWidth={ICON_STROKE_WIDTH} aria-hidden="true" />
-      ) : (
-        <Moon className="h-4 w-4" strokeWidth={ICON_STROKE_WIDTH} aria-hidden="true" />
-      )}
+      <span className="motion-theme-icon" aria-hidden="true">
+        <span
+          className="motion-theme-layer"
+          data-active={resolved === "dark" ? "true" : "false"}
+        >
+          <Sun className="h-4 w-4" strokeWidth={ICON_STROKE_WIDTH} />
+        </span>
+        <span
+          className="motion-theme-layer"
+          data-active={resolved !== "dark" ? "true" : "false"}
+        >
+          <Moon className="h-4 w-4" strokeWidth={ICON_STROKE_WIDTH} />
+        </span>
+      </span>
     </button>
   );
 }

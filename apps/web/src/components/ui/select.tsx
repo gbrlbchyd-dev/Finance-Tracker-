@@ -6,6 +6,7 @@ import {
   useRef,
   useState,
   type KeyboardEvent,
+  type ReactNode,
 } from "react";
 import { ICON_STROKE_WIDTH } from "@/components/ui/icons";
 import { cn } from "@/lib/cn";
@@ -34,6 +35,8 @@ export interface SelectProps {
   placeholder?: string;
   disabled?: boolean;
   className?: string;
+  /** Optional decorative icon rendered before the selected label. */
+  leadingIcon?: ReactNode;
   onChange: (value: string) => void;
 }
 
@@ -90,6 +93,7 @@ export function Select({
   placeholder = "Select…",
   disabled = false,
   className,
+  leadingIcon,
   onChange,
 }: SelectProps) {
   const [open, setOpen] = useState(false);
@@ -405,15 +409,22 @@ export function Select({
       >
         <span
           className={cn(
-            "min-w-0 flex-1 truncate",
+            "flex min-w-0 flex-1 items-center gap-2 truncate",
             !selectedOption && "text-muted-foreground/70",
           )}
         >
-          {selectedOption?.label ?? placeholder}
+          {leadingIcon && (
+            <span className="inline-flex shrink-0 items-center text-muted-foreground" aria-hidden="true">
+              {leadingIcon}
+            </span>
+          )}
+          <span className="min-w-0 truncate">
+            {selectedOption?.label ?? placeholder}
+          </span>
         </span>
         <ChevronDown
           className={cn(
-            "motion-transform h-4 w-4 shrink-0 text-muted-foreground",
+            "motion-chevron h-4 w-4 shrink-0 text-muted-foreground",
             open && "rotate-180",
           )}
           strokeWidth={ICON_STROKE_WIDTH}

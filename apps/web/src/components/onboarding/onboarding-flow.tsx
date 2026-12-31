@@ -10,6 +10,7 @@ import {
 import { useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Select } from "@/components/ui/select";
 import { ApiClientError, completeOnboarding } from "@/lib/api";
 import { getLocalSuggestedDateIso } from "@/lib/date";
@@ -604,39 +605,22 @@ export function OnboardingFlow({
 
           <div className="space-y-2.5">
             <p className="text-sm font-medium">Schedule type</p>
-            <div
-              role="group"
-              aria-label="Bill schedule type"
-              className="grid grid-cols-2 gap-0.5 rounded-lg border border-border-control bg-background p-0.5"
-            >
-              <button
-                type="button"
-                aria-pressed={!isFixedInstallment}
-                onClick={() => {
+            <SegmentedControl
+              ariaLabel="Bill schedule type"
+              value={isFixedInstallment ? "fixed" : "ongoing"}
+              options={[
+                { value: "ongoing", label: "Ongoing bill" },
+                { value: "fixed", label: "Fixed installments" },
+              ]}
+              onChange={(next) => {
+                if (next === "ongoing") {
                   setIsFixedInstallment(false);
                   setRemainingInstallments("");
-                }}
-                className={
-                  !isFixedInstallment
-                    ? "motion-crisp inline-flex min-h-11 items-center justify-center rounded-[6px] bg-primary px-3 text-xs font-medium text-primary-foreground"
-                    : "motion-crisp inline-flex min-h-11 items-center justify-center rounded-[6px] px-3 text-xs font-medium text-muted-foreground hover:text-foreground"
+                } else {
+                  setIsFixedInstallment(true);
                 }
-              >
-                Ongoing bill
-              </button>
-              <button
-                type="button"
-                aria-pressed={isFixedInstallment}
-                onClick={() => setIsFixedInstallment(true)}
-                className={
-                  isFixedInstallment
-                    ? "motion-crisp inline-flex min-h-11 items-center justify-center rounded-[6px] bg-primary px-3 text-xs font-medium text-primary-foreground"
-                    : "motion-crisp inline-flex min-h-11 items-center justify-center rounded-[6px] px-3 text-xs font-medium text-muted-foreground hover:text-foreground"
-                }
-              >
-                Fixed installments
-              </button>
-            </div>
+              }}
+            />
 
             {isFixedInstallment && (
               <div className="space-y-1.5 pt-1">
@@ -705,7 +689,7 @@ export function OnboardingFlow({
               type="button"
               onClick={() => void submitSetup(true)}
               disabled={submitting}
-              className="motion-crisp flex min-h-11 w-full items-center justify-center rounded-md text-sm font-medium text-muted-foreground underline-offset-4 hover:text-foreground hover:underline disabled:pointer-events-none disabled:opacity-50"
+              className="motion-button flex min-h-11 w-full items-center justify-center rounded-md text-sm font-medium text-muted-foreground underline-offset-4 hover:text-foreground hover:underline motion-safe:active:scale-[0.98] disabled:pointer-events-none disabled:opacity-50"
             >
               Skip for now
             </button>

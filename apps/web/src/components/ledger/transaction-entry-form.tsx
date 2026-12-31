@@ -9,6 +9,7 @@ import {
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { SegmentedControl } from "@/components/ui/segmented-control";
 import {
   ApiClientError,
   createTransaction,
@@ -354,34 +355,16 @@ export function TransactionEntryForm({
       className={isQuickAdd ? "space-y-4" : "space-y-4 border-b border-border pb-6"}
     >
       {isQuickAdd ? (
-        <div
-          role="group"
-          aria-label="Entry type"
-          className="grid grid-cols-3 gap-0.5 rounded-lg border border-border-control bg-background p-0.5"
-        >
-          {modeOptions.map((item) => {
-            const active = mode === item.value;
-            return (
-              <button
-                key={item.value}
-                type="button"
-                aria-pressed={active}
-                onClick={() => {
-                  setMode(item.value);
-                  setCategoryId("");
-                  setError(null);
-                }}
-                className={
-                  active
-                    ? "motion-crisp inline-flex min-h-11 touch-manipulation items-center justify-center rounded-[6px] bg-primary px-2 text-xs font-medium text-primary-foreground"
-                    : "motion-crisp inline-flex min-h-11 touch-manipulation items-center justify-center rounded-[6px] px-2 text-xs font-medium text-muted-foreground hover:text-foreground"
-                }
-              >
-                {item.label}
-              </button>
-            );
-          })}
-        </div>
+        <SegmentedControl
+          ariaLabel="Entry type"
+          value={mode}
+          options={modeOptions}
+          onChange={(nextMode) => {
+            setMode(nextMode);
+            setCategoryId("");
+            setError(null);
+          }}
+        />
       ) : (
         <div
           className="grid grid-cols-2 gap-1 border-b border-border sm:grid-cols-4"

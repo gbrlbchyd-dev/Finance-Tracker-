@@ -10,12 +10,13 @@ import {
   type CategoryKind,
 } from "@finance-tracker/shared";
 import { ArrowRight, Plus, Trash2 } from "lucide-react";
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { SegmentedShareBar } from "@/components/ui/data-viz";
 import { ACCOUNT_TYPE_ICONS, ICON_STROKE_WIDTH } from "@/components/ui/icons";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
+import { AccountsSkeleton } from "@/components/ui/skeleton";
 import {
   ApiClientError,
   createAccount,
@@ -81,10 +82,21 @@ export function AccountsView({
 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const hadSkeletonRef = useRef(loading && accounts.length === 0);
+  const [revealAfterSkeleton, setRevealAfterSkeleton] = useState(false);
 
   useEffect(() => {
     setCurrency(defaultCurrency);
   }, [defaultCurrency]);
+
+  useEffect(() => {
+    if (loading && accounts.length === 0) {
+      hadSkeletonRef.current = true;
+    } else if (!loading && hadSkeletonRef.current) {
+      hadSkeletonRef.current = false;
+      setRevealAfterSkeleton(true);
+    }
+  }, [loading, accounts.length]);
 
   const openingDecimals = getCurrencyMinorUnits(currency);
   const openingPlaceholder =
@@ -405,7 +417,7 @@ export function AccountsView({
         )}
 
         {loading && accounts.length === 0 ? (
-          <p className="py-6 text-sm text-muted-foreground">Loading accounts…</p>
+          <AccountsSkeleton />
         ) : accounts.length === 0 ? (
           <div className="space-y-3 rounded-lg border border-border bg-surface py-10 text-center">
             <p className="text-sm font-medium text-foreground">
@@ -419,7 +431,11 @@ export function AccountsView({
             </Button>
           </div>
         ) : (
-          <ul className="grid grid-cols-1 gap-4 md:grid-cols-2">
+          <ul
+            className={`grid grid-cols-1 gap-4 md:grid-cols-2${
+              revealAfterSkeleton ? " motion-content-fade" : ""
+            }`}
+          >
             {accounts.map((account) => {
               const isConfirming = confirmDeleteAccountId === account.id;
               const AccountIcon = ACCOUNT_TYPE_ICONS[account.type];
