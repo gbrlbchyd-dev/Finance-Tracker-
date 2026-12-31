@@ -91,16 +91,44 @@ export function parseToMinor(raw: string, currency: string): number | null {
   return Object.is(result, -0) ? 0 : result;
 }
 
+export interface FormatMinorOptions {
+  locale?: string;
+  showCode?: boolean;
+}
+
+/**
+ * Selects the best mobile keyboard inputMode for monetary inputs:
+ * - `"text"` when negative signs are allowed (iOS decimal keypad omits `-`)
+ * - `"numeric"` for zero-decimal currencies (e.g., JPY, KRW, VND)
+ * - `"decimal"` otherwise
+ */
+export function getAmountInputMode(
+  currency: string,
+  allowNegative = false,
+): "text" | "numeric" | "decimal" {
+  if (allowNegative) {
+    return "text";
+  }
+  return getCurrencyMinorUnits(currency) === 0 ? "numeric" : "decimal";
+}
+
 /**
  * Formats an integer minor-unit amount using ISO 4217 precision without
- * floating-point arithmetic drift.
+ * floating-point arithmetic drift. Pass `{ showCode: true }` in mixed-currency
+ * views so codes like `USD` and `PHP` are never ambiguous.
  */
 export function formatMinor(
   amountMinor: number,
   currency: string,
-  locale = "en-PH",
+  localeOrOptions: string | FormatMinorOptions = "en-PH",
 ): string {
   assertSafeMinorInteger(amountMinor, "amountMinor");
+  const locale =
+    typeof localeOrOptions === "string"
+      ? localeOrOptions
+      : (localeOrOptions.locale ?? "en-PH");
+  const showCode =
+    typeof localeOrOptions === "object" && Boolean(localeOrOptions.showCode);
   const normalizedCurrency = currency.trim().toUpperCase();
   const minorUnits = getCurrencyMinorUnits(normalizedCurrency);
   const divisor = 10 ** minorUnits;
@@ -109,6 +137,7 @@ export function formatMinor(
   return new Intl.NumberFormat(locale, {
     style: "currency",
     currency: normalizedCurrency,
+    currencyDisplay: showCode ? "code" : "symbol",
     minimumFractionDigits: minorUnits,
     maximumFractionDigits: minorUnits,
   }).format(numericValue);

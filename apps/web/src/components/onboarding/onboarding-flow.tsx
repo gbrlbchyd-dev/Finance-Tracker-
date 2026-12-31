@@ -1,5 +1,6 @@
 import {
   SUPPORTED_CURRENCIES,
+  getAmountInputMode,
   getCurrencyMinorUnits,
   isValidIsoCalendarDate,
   parseDecimalToMinor,
@@ -458,7 +459,7 @@ export function OnboardingFlow({
                 <Input
                   id="onboard-balance"
                   type="text"
-                  inputMode="decimal"
+                  inputMode={getAmountInputMode(defaultCurrency, true)}
                   enterKeyHint="next"
                   value={openingBalance}
                   onChange={(e) => handleOpeningBalanceChange(e.target.value)}
@@ -564,7 +565,7 @@ export function OnboardingFlow({
             <Input
               id="onboard-bill-amount"
               type="text"
-              inputMode="decimal"
+              inputMode={getAmountInputMode(defaultCurrency, false)}
               enterKeyHint="next"
               value={billAmount}
               onChange={(e) => setBillAmount(e.target.value)}

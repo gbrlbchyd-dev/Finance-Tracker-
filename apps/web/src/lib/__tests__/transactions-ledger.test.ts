@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   buildDuplicateTransactionIds,
   computeDailyLedgerTotals,
+  computeLocalSummariesByCurrency,
   computeLocalSummary,
   groupTransactionsByDate,
   sortTransactions,
@@ -39,7 +40,7 @@ describe("transactions-ledger helpers", () => {
     expect(dups.has("tx-c")).toBe(false);
   });
 
-  it("excludes transfers and non-matching currencies from daily net and summary totals", () => {
+  it("excludes transfers and non-matching currencies from base summary while grouping netByCurrency", () => {
     const txs = [
       makeTx({ id: "1", type: "income", amountMinor: 100_000, occurredOn: "2026-12-28" }),
       makeTx({ id: "2", type: "expense", amountMinor: 35_000, occurredOn: "2026-12-28" }),
@@ -57,6 +58,7 @@ describe("transactions-ledger helpers", () => {
     const daily = computeDailyLedgerTotals(txs, "PHP").get("2026-12-28");
     expect(daily).toEqual({
       netMinor: 60_000,
+      netByCurrency: { PHP: 60_000, USD: -1_500 },
       hasCashflow: true,
       hasTransfer: true,
       hasOtherCurrency: true,
@@ -68,6 +70,23 @@ describe("transactions-ledger helpers", () => {
       adjustmentMinor: -5_000,
       netCashflowMinor: 60_000,
     });
+
+    expect(computeLocalSummariesByCurrency(txs)).toEqual([
+      {
+        currency: "PHP",
+        incomeMinor: 100_000,
+        expenseMinor: 35_000,
+        adjustmentMinor: -5_000,
+        netCashflowMinor: 60_000,
+      },
+      {
+        currency: "USD",
+        incomeMinor: 0,
+        expenseMinor: 1_500,
+        adjustmentMinor: 0,
+        netCashflowMinor: -1_500,
+      },
+    ]);
   });
 
   it("sorts newest, oldest, and largest amounts and groups contiguous dates", () => {
@@ -98,5 +117,18 @@ describe("transactions-ledger helpers", () => {
       ["2026-12-28", 2],
       ["2026-12-26", 1],
     ]);
+  });
+
+  it("groups mixed currencies without comparing raw minor units when sorting by largest", () => {
+    const phpSmall = makeTx({ id: "php-s", accountCurrency: "PHP", amountMinor: 5_000 });
+    const phpLarge = makeTx({ id: "php-l", accountCurrency: "PHP", amountMinor: 25_000 });
+    const jpy = makeTx({ id: "jpy", accountCurrency: "JPY", amountMinor: 99_999 });
+    const usd = makeTx({ id: "usd", accountCurrency: "USD", amountMinor: 2_000 });
+
+    expect(
+      sortTransactions([jpy, phpSmall, usd, phpLarge], "largest", "PHP").map(
+        (t) => t.id,
+      ),
+    ).toEqual(["php-l", "php-s", "jpy", "usd"]);
   });
 });

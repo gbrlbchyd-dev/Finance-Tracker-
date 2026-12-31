@@ -23,12 +23,16 @@ const CURRENCY_OPTIONS = SUPPORTED_CURRENCIES.map((code) => ({
 
 export interface ProfilePreferencesPanelProps {
   user: AuthenticatedUser;
+  accountsCount?: number;
+  billsCount?: number;
   onSessionUpdated: (session: MeResponse) => Promise<void> | void;
   onAccountDeleted?: () => void;
 }
 
 export function ProfilePreferencesPanel({
   user,
+  accountsCount = 0,
+  billsCount = 0,
   onSessionUpdated,
   onAccountDeleted,
 }: ProfilePreferencesPanelProps) {
@@ -39,6 +43,7 @@ export function ProfilePreferencesPanel({
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [confirmCurrencyOpen, setConfirmCurrencyOpen] = useState(false);
 
   // Change password state
   const [currentPassword, setCurrentPassword] = useState("");
@@ -61,6 +66,27 @@ export function ProfilePreferencesPanel({
     setPayCycleNextDate(user.payCycleNextDate ?? "");
   }, [user.defaultCurrency, user.payCycleNextDate]);
 
+  const persistPreferences = async (trimmedDate: string): Promise<void> => {
+    setBusy(true);
+    try {
+      const updated = await updateProfile({
+        defaultCurrency,
+        payCycleNextDate: trimmedDate || null,
+      });
+      setConfirmCurrencyOpen(false);
+      setStatus("Saved pay cycle and currency settings.");
+      await onSessionUpdated(updated);
+    } catch (err) {
+      setError(
+        err instanceof ApiClientError
+          ? err.message
+          : "Could not save your preferences right now.",
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleSubmit = async (
     event: FormEvent<HTMLFormElement>,
   ): Promise<void> => {
@@ -74,23 +100,13 @@ export function ProfilePreferencesPanel({
       return;
     }
 
-    setBusy(true);
-    try {
-      const updated = await updateProfile({
-        defaultCurrency,
-        payCycleNextDate: trimmedDate || null,
-      });
-      setStatus("Saved pay cycle and currency settings.");
-      await onSessionUpdated(updated);
-    } catch (err) {
-      setError(
-        err instanceof ApiClientError
-          ? err.message
-          : "Could not save your preferences right now.",
-      );
-    } finally {
-      setBusy(false);
+    const currencyChanged = defaultCurrency !== user.defaultCurrency;
+    if (currencyChanged && (accountsCount > 0 || billsCount > 0)) {
+      setConfirmCurrencyOpen(true);
+      return;
     }
+
+    await persistPreferences(trimmedDate);
   };
 
   const handleChangePassword = async (
@@ -499,6 +515,41 @@ export function ProfilePreferencesPanel({
             </Button>
           </div>
         </form>
+      </EditorialDialog>
+      <EditorialDialog
+        open={confirmCurrencyOpen}
+        onClose={() => {
+          if (!busy) {
+            setConfirmCurrencyOpen(false);
+          }
+        }}
+        title={`Change base currency to ${defaultCurrency}?`}
+        description="Existing accounts, recurring bills, and budgets stay in their original currency."
+      >
+        <div className="space-y-4">
+          <p className="text-sm text-muted-foreground">
+            Paymargin does not convert historical balances or transactions. Accounts and bills still denominated in{" "}
+            <span className="font-medium text-foreground">{user.defaultCurrency}</span> will be listed separately and excluded from{" "}
+            <span className="font-medium text-foreground">{defaultCurrency}</span> Safe-to-Spend until you switch back.
+          </p>
+          <div className="flex flex-wrap justify-end gap-2 border-t border-border pt-4">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={busy}
+              onClick={() => setConfirmCurrencyOpen(false)}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              disabled={busy}
+              onClick={() => void persistPreferences(payCycleNextDate.trim())}
+            >
+              {busy ? "Saving…" : `Switch to ${defaultCurrency}`}
+            </Button>
+          </div>
+        </div>
       </EditorialDialog>
     </div>
   );

@@ -31,13 +31,25 @@ export const CurrencyCodeSchema = z
   .string()
   .trim()
   .toUpperCase()
-  .regex(/^[A-Z]{3}$/, "Currency must be a 3-letter ISO 4217 code");
+  .regex(/^[A-Z]{3}$/, "Currency must be a valid 3-letter code (like PHP, USD, or JPY).");
 
 export type CurrencyCode = z.infer<typeof CurrencyCodeSchema>;
 
 export function getCurrencyMinorUnits(currency: string): number {
   const normalized = currency.trim().toUpperCase();
-  return CURRENCY_MINOR_UNITS[normalized] ?? 2;
+  const known = CURRENCY_MINOR_UNITS[normalized];
+  if (known !== undefined) {
+    return known;
+  }
+  try {
+    const resolved = new Intl.NumberFormat("en", {
+      style: "currency",
+      currency: normalized,
+    }).resolvedOptions().maximumFractionDigits;
+    return typeof resolved === "number" ? resolved : 2;
+  } catch {
+    return 2;
+  }
 }
 
 const ISO_DATE_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
