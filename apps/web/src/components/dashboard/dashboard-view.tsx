@@ -8,7 +8,7 @@ import {
   type Transaction,
 } from "@finance-tracker/shared";
 import { ArrowRight, Plus } from "lucide-react";
-import { useState, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { HatchedLimitBar, PaydayMarginGauge } from "@/components/ui/data-viz";
 import {
@@ -16,6 +16,8 @@ import {
   ICON_STROKE_WIDTH,
   TRANSACTION_TYPE_ICONS,
 } from "@/components/ui/icons";
+import { SegmentedControl } from "@/components/ui/segmented-control";
+import { DashboardSkeleton } from "@/components/ui/skeleton";
 import { scrollIntoViewCalm } from "@/lib/motion";
 import { RecurringBillsSection } from "./recurring-bills-section";
 
@@ -104,36 +106,18 @@ function InteractiveCashflowChart({
           </p>
         </div>
 
-        <div
-          role="group"
-          aria-label="Filter cashflow series"
-          className="grid w-full grid-cols-3 gap-0.5 rounded-lg border border-border-control bg-background p-0.5 sm:inline-grid sm:w-auto"
-        >
-          {(
-            [
-              { id: "all", label: "All" },
-              { id: "income", label: "Income" },
-              { id: "expense", label: "Expenses" },
-            ] as const
-          ).map((item) => {
-            const isPressed = metric === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                aria-pressed={isPressed}
-                onClick={() => setMetric(item.id)}
-                className={
-                  isPressed
-                    ? "motion-crisp inline-flex min-h-11 items-center justify-center rounded-[6px] bg-primary px-3 text-xs font-medium whitespace-nowrap text-primary-foreground"
-                    : "motion-crisp inline-flex min-h-11 items-center justify-center rounded-[6px] px-3 text-xs font-medium whitespace-nowrap text-muted-foreground hover:text-foreground"
-                }
-              >
-                {item.label}
-              </button>
-            );
-          })}
-        </div>
+        <SegmentedControl
+          ariaLabel="Filter cashflow series"
+          value={metric}
+          options={[
+            { value: "all", label: "All" },
+            { value: "income", label: "Income" },
+            { value: "expense", label: "Expenses" },
+          ]}
+          onChange={setMetric}
+          className="w-full sm:inline-grid sm:w-auto"
+          buttonClassName="px-3"
+        />
       </div>
 
       {maxVal === 0 ? (
@@ -318,20 +302,34 @@ export function DashboardView({
   onAdvancePayday,
   onInspectAccount,
 }: DashboardViewProps) {
+  const hadSkeletonRef = useRef(!summary && loading);
+  const [revealAfterSkeleton, setRevealAfterSkeleton] = useState(false);
+
+  useEffect(() => {
+    if (!summary && loading) {
+      hadSkeletonRef.current = true;
+    } else if (summary && hadSkeletonRef.current) {
+      hadSkeletonRef.current = false;
+      setRevealAfterSkeleton(true);
+    }
+  }, [summary, loading]);
+
   const scrollToBills = (): void => {
     const el = document.getElementById("upcoming-bills");
     scrollIntoViewCalm(el, "start");
   };
 
   if (!summary) {
+    if (loading) {
+      return <DashboardSkeleton label="Calculating Safe-to-Spend…" />;
+    }
     return (
-      <div className="space-y-4 py-4" aria-live="polite">
-        <div className="h-5 w-28 rounded bg-muted" />
-        <div className="h-12 w-56 rounded bg-muted" />
+      <div className="space-y-2 rounded-lg border border-border bg-surface p-6" aria-live="polite">
+        <p className="text-sm font-medium text-foreground">
+          Overview is unavailable right now.
+        </p>
         <p className="text-xs text-muted-foreground">
-          {loading
-            ? "Calculating Safe-to-Spend…"
-            : "Overview is unavailable right now."}
+          Refresh the page or check your connection and try again.
         </p>
       </div>
     );
@@ -368,7 +366,11 @@ export function DashboardView({
   const recentFive = recentTransactions.slice(0, 5);
 
   return (
-    <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+    <div
+      className={`grid grid-cols-1 gap-6 lg:grid-cols-12${
+        revealAfterSkeleton ? " motion-content-fade" : ""
+      }`}
+    >
       {/* Upper Row Left (8 cols): Safe-to-Spend Hero + Interactive Cashflow Chart */}
       <section
         aria-labelledby="safe-to-spend-heading"

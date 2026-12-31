@@ -4,11 +4,12 @@ import {
   type ExportJsonResponse,
   type ImportBackupResponse,
 } from "@finance-tracker/shared";
-import { Download, Upload } from "lucide-react";
+import { Check, Download, Upload } from "lucide-react";
 import { useRef, useState, type ChangeEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/select";
 import { ApiClientError, downloadExportFile, importBackup } from "@/lib/api";
+import { useTransientConfirm } from "@/lib/motion";
 
 const DATASET_OPTIONS: ReadonlyArray<{ value: ExportDataset; label: string }> = [
   { value: "transactions", label: "Transactions" },
@@ -29,6 +30,7 @@ export function DataExportPanel({ onRestored }: DataExportPanelProps = {}) {
   const [pendingBackup, setPendingBackup] = useState<ExportJsonResponse | null>(null);
   const [preview, setPreview] = useState<ImportBackupResponse | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const downloadConfirm = useTransientConfirm<"json" | "csv">();
 
   const handleDownload = async (format: "json" | "csv"): Promise<void> => {
     setBusyFormat(format);
@@ -36,6 +38,7 @@ export function DataExportPanel({ onRestored }: DataExportPanelProps = {}) {
     setError(null);
     try {
       const filename = await downloadExportFile(format, dataset);
+      downloadConfirm.trigger(format);
       setStatus(`Downloaded ${filename}.`);
     } catch (err) {
       setError(
@@ -176,8 +179,25 @@ export function DataExportPanel({ onRestored }: DataExportPanelProps = {}) {
             disabled={busyFormat !== null}
             onClick={() => handleDownload("json")}
           >
-            <Download className="h-4 w-4" aria-hidden="true" />
-            {busyFormat === "json" ? "Preparing…" : "Export JSON"}
+            <span className="motion-icon-swap h-4 w-4" aria-hidden="true">
+              <span
+                className="motion-icon-layer"
+                data-active={downloadConfirm.activeKey === "json" ? "false" : "true"}
+              >
+                <Download className="h-4 w-4" />
+              </span>
+              <span
+                className="motion-icon-layer text-primary-text"
+                data-active={downloadConfirm.activeKey === "json" ? "true" : "false"}
+              >
+                <Check className="h-4 w-4" strokeWidth={2.25} />
+              </span>
+            </span>
+            {busyFormat === "json"
+              ? "Preparing…"
+              : downloadConfirm.activeKey === "json"
+                ? "Exported"
+                : "Export JSON"}
           </Button>
         </div>
 
@@ -205,8 +225,25 @@ export function DataExportPanel({ onRestored }: DataExportPanelProps = {}) {
             disabled={busyFormat !== null}
             onClick={() => handleDownload("csv")}
           >
-            <Download className="h-4 w-4" aria-hidden="true" />
-            {busyFormat === "csv" ? "Preparing…" : "Download CSV"}
+            <span className="motion-icon-swap h-4 w-4" aria-hidden="true">
+              <span
+                className="motion-icon-layer"
+                data-active={downloadConfirm.activeKey === "csv" ? "false" : "true"}
+              >
+                <Download className="h-4 w-4" />
+              </span>
+              <span
+                className="motion-icon-layer text-primary-text"
+                data-active={downloadConfirm.activeKey === "csv" ? "true" : "false"}
+              >
+                <Check className="h-4 w-4" strokeWidth={2.25} />
+              </span>
+            </span>
+            {busyFormat === "csv"
+              ? "Preparing…"
+              : downloadConfirm.activeKey === "csv"
+                ? "Downloaded"
+                : "Download CSV"}
           </Button>
         </div>
 

@@ -2,7 +2,7 @@ import type {
   AuthenticatedUser,
   TotpSetupResponse,
 } from "@finance-tracker/shared";
-import { ChevronDown } from "lucide-react";
+import { Check, ChevronDown, Copy } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { ICON_STROKE_WIDTH } from "@/components/ui/icons";
@@ -13,6 +13,7 @@ import {
   startTwoFactorSetup,
   verifyTwoFactorSetup,
 } from "@/lib/api";
+import { useTransientConfirm } from "@/lib/motion";
 
 export interface TwoFactorPanelProps {
   user: AuthenticatedUser;
@@ -37,8 +38,23 @@ export function TwoFactorPanel({
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const copyConfirm = useTransientConfirm<"secret" | "recovery">();
 
   const isOpen = open ?? internalOpen;
+
+  const handleCopy = async (kind: "secret" | "recovery", text: string): Promise<void> => {
+    setError(null);
+    if (typeof navigator === "undefined" || !navigator.clipboard?.writeText) {
+      setError("Copy is unavailable in this browser. Select the text manually.");
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(text);
+      copyConfirm.trigger(kind);
+    } catch {
+      setError("Could not copy automatically. Select the text manually.");
+    }
+  };
 
   const handleDisclosureToggle = (): void => {
     const next = !isOpen;
@@ -151,7 +167,7 @@ export function TwoFactorPanel({
         <span className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-border-control bg-surface px-2.5 py-1 text-xs font-medium text-foreground">
           <span>{user.totpEnabled ? "Manage" : "Set up"}</span>
           <ChevronDown
-            className={`motion-transform h-3.5 w-3.5 shrink-0 text-muted-foreground ${
+            className={`motion-chevron h-3.5 w-3.5 shrink-0 text-muted-foreground ${
               isOpen ? "rotate-180" : ""
             }`}
             strokeWidth={ICON_STROKE_WIDTH}
@@ -178,9 +194,33 @@ export function TwoFactorPanel({
 
         {recoveryCodes && (
           <div className="space-y-2 border-l-2 border-primary pl-3">
-            <p className="text-sm font-medium">
-              One-time recovery codes (shown only once)
-            </p>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-sm font-medium">
+                One-time recovery codes (shown only once)
+              </p>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => void handleCopy("recovery", recoveryCodes.join("\n"))}
+              >
+                <span className="motion-icon-swap h-3.5 w-3.5" aria-hidden="true">
+                  <span
+                    className="motion-icon-layer"
+                    data-active={copyConfirm.activeKey === "recovery" ? "false" : "true"}
+                  >
+                    <Copy className="h-3.5 w-3.5" strokeWidth={ICON_STROKE_WIDTH} />
+                  </span>
+                  <span
+                    className="motion-icon-layer text-primary-text"
+                    data-active={copyConfirm.activeKey === "recovery" ? "true" : "false"}
+                  >
+                    <Check className="h-3.5 w-3.5" strokeWidth={2.25} />
+                  </span>
+                </span>
+                {copyConfirm.activeKey === "recovery" ? "Copied" : "Copy codes"}
+              </Button>
+            </div>
             <p className="text-xs text-muted-foreground">
               Store these in a password manager. Each code works once if you lose
               access to your authenticator app.
@@ -210,7 +250,31 @@ export function TwoFactorPanel({
         {!user.totpEnabled && setupData && (
           <form onSubmit={handleVerify} className="space-y-4">
             <div className="space-y-1.5">
-              <p className="text-sm font-medium">1. Add this key to your app</p>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-sm font-medium">1. Add this key to your app</p>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => void handleCopy("secret", setupData.secret)}
+                >
+                  <span className="motion-icon-swap h-3.5 w-3.5" aria-hidden="true">
+                    <span
+                      className="motion-icon-layer"
+                      data-active={copyConfirm.activeKey === "secret" ? "false" : "true"}
+                    >
+                      <Copy className="h-3.5 w-3.5" strokeWidth={ICON_STROKE_WIDTH} />
+                    </span>
+                    <span
+                      className="motion-icon-layer text-primary-text"
+                      data-active={copyConfirm.activeKey === "secret" ? "true" : "false"}
+                    >
+                      <Check className="h-3.5 w-3.5" strokeWidth={2.25} />
+                    </span>
+                  </span>
+                  {copyConfirm.activeKey === "secret" ? "Copied" : "Copy key"}
+                </Button>
+              </div>
               <p className="tabular-mono break-all rounded-md border border-border bg-surface px-3 py-2 text-sm select-all">
                 {setupData.secret}
               </p>

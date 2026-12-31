@@ -11,8 +11,8 @@ import {
   type NonTransferTransactionType,
   type Transaction,
 } from "@finance-tracker/shared";
-import { Pencil, Plus, Search, Trash2, X } from "lucide-react";
-import { useEffect, useState } from "react";
+import { ArrowDown, Pencil, Plus, Search, Trash2, X } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import { TransactionEntryForm } from "@/components/ledger/transaction-entry-form";
 import { Button } from "@/components/ui/button";
 import {
@@ -20,7 +20,9 @@ import {
   TRANSACTION_TYPE_ICONS,
 } from "@/components/ui/icons";
 import { Input } from "@/components/ui/input";
+import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Select, type SelectOption } from "@/components/ui/select";
+import { TransactionsSkeleton } from "@/components/ui/skeleton";
 import {
   ApiClientError,
   deleteTransaction,
@@ -30,6 +32,11 @@ import {
   formatTransactionGroupDate,
   getMonthSelectOptions,
 } from "@/lib/date";
+import {
+  MOTION_ROW_EXIT_MS,
+  MOTION_TAP_DELAY_MS,
+  useExitTimer,
+} from "@/lib/motion";
 import {
   buildDuplicateTransactionIds,
   computeDailyLedgerTotals,
@@ -136,8 +143,11 @@ export function TransactionsView({
     onSearchQueryChange?.(next);
   };
   const [sortMode, setSortMode] = useState<SortMode>("newest");
+  const [sortAnimateKey, setSortAnimateKey] = useState(0);
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [exitingTxId, setExitingTxId] = useState<string | null>(null);
+  const [tappedTxId, setTappedTxId] = useState<string | null>(null);
   const [editingTxId, setEditingTxId] = useState<string | null>(null);
   const [editType, setEditType] = useState<NonTransferTransactionType>("expense");
   const [editAccountId, setEditAccountId] = useState("");
@@ -147,6 +157,20 @@ export function TransactionsView({
   const [editNote, setEditNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const deleteTimer = useExitTimer();
+  const tapTimer = useExitTimer();
+  const hadSkeletonRef = useRef(loading && transactions.length === 0);
+  const [revealAfterSkeleton, setRevealAfterSkeleton] = useState(false);
+
+  useEffect(() => {
+    if (loading && transactions.length === 0) {
+      hadSkeletonRef.current = true;
+    } else if (!loading && hadSkeletonRef.current) {
+      hadSkeletonRef.current = false;
+      setRevealAfterSkeleton(true);
+    }
+  }, [loading, transactions.length]);
 
   useEffect(() => {
     if (openFormTrigger && openFormTrigger > 0) {
@@ -276,11 +300,16 @@ export function TransactionsView({
       await deleteTransaction(id);
       setConfirmDeleteId(null);
       setEditingTxId((prev) => (prev === id ? null : prev));
-      if (target) {
-        onDeleted?.(target);
-      }
-      await onRefresh();
+      setExitingTxId(id);
+      deleteTimer.schedule(MOTION_ROW_EXIT_MS, () => {
+        setExitingTxId((prev) => (prev === id ? null : prev));
+        if (target) {
+          onDeleted?.(target);
+        }
+        void onRefresh();
+      });
     } catch (err) {
+      setExitingTxId(null);
       setError(
         err instanceof ApiClientError
           ? err.message
@@ -309,6 +338,17 @@ export function TransactionsView({
     setEditAmount(minorToPlainDecimal(tx.amountMinor, tx.accountCurrency));
     setEditOccurredOn(tx.occurredOn);
     setEditNote(tx.note ?? "");
+  };
+
+  const handleMobileRowTap = (tx: Transaction): void => {
+    if (busy || exitingTxId === tx.id) {
+      return;
+    }
+    setTappedTxId(tx.id);
+    tapTimer.schedule(MOTION_TAP_DELAY_MS, () => {
+      setTappedTxId((prev) => (prev === tx.id ? null : prev));
+      openEditTx(tx);
+    });
   };
 
   const handleSaveEdit = async (tx: Transaction): Promise<void> => {
@@ -482,30 +522,13 @@ export function TransactionsView({
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-3">
-          <div
-            role="group"
-            aria-label="Filter transactions by type"
-            className="flex flex-wrap gap-2"
-          >
-            {TYPE_FILTER_OPTIONS.map((option) => {
-              const active = typeFilter === option.value;
-              return (
-                <button
-                  key={option.value}
-                  type="button"
-                  aria-pressed={active}
-                  onClick={() => setTypeFilter(option.value)}
-                  className={
-                    active
-                      ? "motion-crisp min-h-11 touch-manipulation rounded-md border border-primary bg-primary px-3 text-xs font-medium text-primary-foreground"
-                      : "motion-crisp min-h-11 touch-manipulation rounded-md border border-border-control bg-background px-3 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground"
-                  }
-                >
-                  {option.label}
-                </button>
-              );
-            })}
-          </div>
+          <SegmentedControl
+            layout="scroll"
+            ariaLabel="Filter transactions by type"
+            value={typeFilter}
+            options={TYPE_FILTER_OPTIONS}
+            onChange={setTypeFilter}
+          />
 
           {hasActiveFilters && (
             <button
@@ -642,7 +665,7 @@ export function TransactionsView({
       )}
 
       {loading && transactions.length === 0 ? (
-        <p className="py-6 text-sm text-muted-foreground">Loading transactions…</p>
+        <TransactionsSkeleton />
       ) : transactions.length === 0 ? (
         <div className="space-y-3 rounded-lg border border-border bg-surface py-10 text-center">
           <p className="text-sm font-medium text-foreground">
@@ -676,7 +699,9 @@ export function TransactionsView({
           </Button>
         </div>
       ) : (
-        <div className="space-y-3">
+        <div
+          className={`space-y-3${revealAfterSkeleton ? " motion-content-fade" : ""}`}
+        >
           <div className="flex flex-wrap items-center justify-between gap-3">
             <p className="tabular-mono text-xs text-muted-foreground">
               {hasMore && totalCount !== undefined && totalCount > transactions.length
@@ -692,14 +717,29 @@ export function TransactionsView({
               <span id="tx-sort-label" className="sr-only">
                 Sort transactions
               </span>
-              <div className="min-w-[10.5rem]">
+              <div className="min-w-[11.25rem]">
                 <Select
                   id="tx-sort"
                   labelId="tx-sort-label"
                   sheetTitle="Sort transactions"
                   value={sortMode}
                   options={SORT_OPTIONS}
-                  onChange={(value) => setSortMode(value as SortMode)}
+                  leadingIcon={
+                    <span
+                      key={sortAnimateKey}
+                      data-dir={sortMode}
+                      className={`motion-sort-arrow${sortAnimateKey > 0 ? " motion-sort-arrow-animate" : ""}`}
+                    >
+                      <ArrowDown className="h-3.5 w-3.5" strokeWidth={ICON_STROKE_WIDTH} />
+                    </span>
+                  }
+                  onChange={(value) => {
+                    const next = value as SortMode;
+                    if (next !== sortMode) {
+                      setSortMode(next);
+                      setSortAnimateKey((k) => k + 1);
+                    }
+                  }}
                 />
               </div>
             </div>
@@ -833,15 +873,20 @@ export function TransactionsView({
                       )}`;
 
                       return (
-                        <li key={tx.id}>
+                        <li
+                          key={tx.id}
+                          data-exiting={exitingTxId === tx.id ? "true" : undefined}
+                          className="motion-row-exit"
+                        >
                           {/* Mobile compact 2-line tappable ledger row */}
                           <button
                             type="button"
-                            onClick={() => openEditTx(tx)}
+                            onClick={() => handleMobileRowTap(tx)}
                             disabled={busy}
+                            data-tapped={tappedTxId === tx.id ? "true" : undefined}
                             aria-expanded={isEditing}
                             aria-label={`Edit ${entryLabel}`}
-                            className="motion-crisp flex min-h-11 w-full touch-manipulation flex-col gap-0.5 px-4 py-3 text-left hover:bg-muted/40 active:bg-muted/60 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring md:hidden"
+                            className="motion-crisp motion-row-tap flex min-h-11 w-full touch-manipulation flex-col gap-0.5 px-4 py-3 text-left hover:bg-muted/40 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring md:hidden"
                           >
                             <span className="flex w-full min-w-0 items-baseline justify-between gap-3">
                               <span className="min-w-0 truncate text-sm font-medium text-foreground">

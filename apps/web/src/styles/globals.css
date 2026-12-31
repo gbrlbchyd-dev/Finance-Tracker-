@@ -107,17 +107,32 @@
     --destructive-wash: color-mix(in oklab, var(--destructive) 10%, var(--surface));
   }
 
-  /* Editorial ledger motion tokens (calm deceleration, faster exits, zero bounce) */
-  --motion-duration-enter: 200ms;
-  --motion-duration-exit: 140ms;
-  --motion-duration-state: 150ms;
-  --motion-duration-data: 220ms;
+  /* Canonical editorial motion curves (calm deceleration, faster exits, zero bounce) */
+  --ease-out-calm: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-in-exit: cubic-bezier(0.4, 0, 1, 1);
+  --ease-state: cubic-bezier(0.4, 0, 0.2, 1);
 
-  --motion-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
-  --motion-ease-in: cubic-bezier(0.4, 0, 1, 1);
-  --motion-ease-in-out: cubic-bezier(0.4, 0, 0.2, 1);
+  /* Canonical editorial motion durations */
+  --duration-fast: 120ms;
+  --duration-base: 180ms;
+  --duration-sheet: 220ms;
 
-  /* Compatibility aliases */
+  /* Semantic companions */
+  --duration-press: 80ms;
+  --duration-exit: 140ms;
+  --duration-check: 140ms;
+  --duration-toast-in: 200ms;
+  --duration-toast-out: 150ms;
+  --duration-data: 240ms;
+
+  /* Backwards-compatible aliases */
+  --motion-duration-enter: var(--duration-base);
+  --motion-duration-exit: var(--duration-exit);
+  --motion-duration-state: var(--duration-fast);
+  --motion-duration-data: var(--duration-data);
+  --motion-ease-out: var(--ease-out-calm);
+  --motion-ease-in: var(--ease-in-exit);
+  --motion-ease-in-out: var(--ease-state);
   --motion-duration: var(--motion-duration-state);
   --motion-ease: var(--motion-ease-in-out);
 
@@ -127,10 +142,15 @@
 
 @media (prefers-reduced-motion: reduce) {
   :root {
-    --motion-duration-enter: 0ms;
-    --motion-duration-exit: 0ms;
-    --motion-duration-state: 0ms;
-    --motion-duration-data: 0ms;
+    --duration-fast: 0ms;
+    --duration-base: 0ms;
+    --duration-sheet: 0ms;
+    --duration-press: 0ms;
+    --duration-exit: 0ms;
+    --duration-check: 0ms;
+    --duration-toast-in: 0ms;
+    --duration-toast-out: 0ms;
+    --duration-data: 0ms;
   }
 }
 
@@ -226,34 +246,177 @@
 
 .motion-crisp {
   transition-property: color, background-color, border-color, opacity, transform, scale, rotate;
-  transition-duration: var(--motion-duration-state);
-  transition-timing-function: var(--motion-ease-in-out);
+  transition-duration: var(--duration-fast);
+  transition-timing-function: var(--ease-state);
+}
+
+.motion-button {
+  transition-property: color, background-color, border-color, opacity, transform;
+  transition-duration: var(--duration-fast), var(--duration-fast), var(--duration-fast), var(--duration-fast), var(--duration-press);
+  transition-timing-function: var(--ease-state), var(--ease-state), var(--ease-state), var(--ease-state), var(--ease-out-calm);
 }
 
 .motion-transform {
   transition-property: transform, scale, rotate, opacity;
-  transition-duration: var(--motion-duration-state);
-  transition-timing-function: var(--motion-ease-in-out);
+  transition-duration: var(--duration-fast);
+  transition-timing-function: var(--ease-state);
+}
+
+.motion-chevron {
+  transition-property: transform;
+  transition-duration: var(--duration-base);
+  transition-timing-function: var(--ease-state);
+}
+
+.motion-pill-indicator {
+  transition-property: transform;
+  transition-duration: var(--duration-base);
+  transition-timing-function: var(--ease-out-calm);
+  will-change: transform;
+}
+
+.motion-icon-swap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.motion-icon-swap > .motion-icon-layer {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition-property: opacity, transform;
+  transition-duration: var(--duration-fast);
+  transition-timing-function: var(--ease-out-calm);
+}
+
+.motion-icon-swap > .motion-icon-layer[data-active="true"] {
+  opacity: 1;
+  transform: scale(1);
+}
+
+.motion-icon-swap > .motion-icon-layer[data-active="false"] {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  transform: scale(0.85);
+  pointer-events: none;
+}
+
+.motion-theme-icon {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1rem;
+  height: 1rem;
+}
+
+.motion-theme-icon > .motion-theme-layer {
+  position: absolute;
+  inset: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition-property: opacity, transform;
+  transition-duration: var(--duration-base);
+  transition-timing-function: var(--ease-out-calm);
+}
+
+.motion-theme-icon > .motion-theme-layer[data-active="true"] {
+  opacity: 1;
+  transform: rotate(0deg) scale(1);
+}
+
+.motion-theme-icon > .motion-theme-layer[data-active="false"] {
+  opacity: 0;
+  transform: rotate(-20deg) scale(0.9);
+  pointer-events: none;
+}
+
+.motion-check-settle {
+  transition-property: opacity, transform;
+  transition-duration: var(--duration-check);
+  transition-timing-function: var(--ease-out-calm);
+}
+
+.motion-check-settle[data-checked="true"] {
+  opacity: 1;
+  transform: scale(1);
+}
+
+.motion-check-settle[data-checked="false"] {
+  opacity: 0;
+  transform: scale(0.75);
+}
+
+.motion-sort-arrow {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition-property: transform, opacity;
+  transition-duration: var(--duration-base);
+  transition-timing-function: var(--ease-state);
+}
+
+.motion-sort-arrow[data-dir="oldest"] {
+  transform: scaleY(-1);
+}
+
+.motion-row-tap {
+  position: relative;
+}
+
+.motion-row-tap::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background-color: var(--muted);
+  opacity: 0;
+  pointer-events: none;
+  transition-property: opacity;
+  transition-duration: 100ms;
+  transition-timing-function: var(--ease-out-calm);
+}
+
+.motion-row-tap:active::after,
+.motion-row-tap[data-tapped="true"]::after {
+  opacity: 0.65;
 }
 
 .motion-data {
   transition-property: transform, opacity;
-  transition-duration: var(--motion-duration-data);
-  transition-timing-function: var(--motion-ease-in-out);
+  transition-duration: var(--duration-data);
+  transition-timing-function: var(--ease-out-calm);
 }
 
 .margin-gauge-fill {
   transition-property: stroke-dashoffset, stroke;
-  transition-duration: var(--motion-duration-data);
-  transition-timing-function: var(--motion-ease-out);
+  transition-duration: var(--duration-data);
+  transition-timing-function: var(--ease-out-calm);
 }
 
 @media (prefers-reduced-motion: reduce) {
   .motion-crisp,
+  .motion-button,
   .motion-transform,
+  .motion-chevron,
+  .motion-pill-indicator,
+  .motion-icon-swap > .motion-icon-layer,
+  .motion-theme-icon > .motion-theme-layer,
+  .motion-check-settle,
+  .motion-sort-arrow,
+  .motion-row-tap::after,
   .motion-data,
   .margin-gauge-fill {
     transition-duration: 0ms;
+  }
+
+  .motion-theme-icon > .motion-theme-layer[data-active="false"],
+  .motion-icon-swap > .motion-icon-layer[data-active="false"],
+  .motion-check-settle[data-checked="false"] {
+    transform: none;
   }
 }
 
@@ -329,8 +492,8 @@
 
   @keyframes ft-sheet-in {
     from {
-      opacity: 0;
-      transform: translate3d(0, 24px, 0);
+      opacity: 0.96;
+      transform: translate3d(0, 100%, 0);
     }
     to {
       opacity: 1;
@@ -344,15 +507,15 @@
       transform: translate3d(0, 0, 0);
     }
     to {
-      opacity: 0;
-      transform: translate3d(0, 20px, 0);
+      opacity: 0.92;
+      transform: translate3d(0, 100%, 0);
     }
   }
 
   @keyframes ft-modal-in {
     from {
       opacity: 0;
-      transform: translate3d(0, 10px, 0) scale(0.985);
+      transform: translate3d(0, 8px, 0) scale(0.98);
     }
     to {
       opacity: 1;
@@ -367,14 +530,14 @@
     }
     to {
       opacity: 0;
-      transform: translate3d(0, 8px, 0) scale(0.985);
+      transform: translate3d(0, 6px, 0) scale(0.98);
     }
   }
 
   @keyframes ft-popover-in {
     from {
       opacity: 0;
-      transform: translate3d(0, -4px, 0) scale(0.985);
+      transform: translate3d(0, -4px, 0) scale(0.98);
     }
     to {
       opacity: 1;
@@ -389,14 +552,14 @@
     }
     to {
       opacity: 0;
-      transform: translate3d(0, -4px, 0) scale(0.985);
+      transform: translate3d(0, -4px, 0) scale(0.98);
     }
   }
 
   @keyframes ft-toast-in {
     from {
       opacity: 0;
-      transform: translate3d(0, 8px, 0);
+      transform: translate3d(0, 12px, 0);
     }
     to {
       opacity: 1;
@@ -411,58 +574,109 @@
     }
     to {
       opacity: 0;
-      transform: translate3d(0, 6px, 0);
+      transform: translate3d(0, 10px, 0);
+    }
+  }
+
+  @keyframes ft-row-exit {
+    from {
+      opacity: 1;
+      transform: translate3d(0, 0, 0);
+    }
+    to {
+      opacity: 0;
+      transform: translate3d(0, -2px, 0);
+    }
+  }
+
+  @keyframes ft-sort-flip {
+    from {
+      opacity: 0.65;
+      transform: scaleY(0.45);
+    }
+    to {
+      opacity: 1;
+      transform: scaleY(1);
+    }
+  }
+
+  @keyframes ft-sort-flip-inv {
+    from {
+      opacity: 0.65;
+      transform: scaleY(-0.45);
+    }
+    to {
+      opacity: 1;
+      transform: scaleY(-1);
     }
   }
 
   ::view-transition-old(main-stage) {
-    animation: ft-stage-out var(--motion-duration-exit) var(--motion-ease-in) both;
+    animation: ft-stage-out var(--duration-exit) var(--ease-in-exit) both;
   }
 
   ::view-transition-new(main-stage) {
-    animation: ft-stage-in var(--motion-duration-enter) var(--motion-ease-out) both;
+    animation: ft-stage-in var(--duration-base) var(--ease-out-calm) both;
   }
 
   .motion-backdrop[data-state="open"] {
-    animation: ft-fade-in var(--motion-duration-enter) var(--motion-ease-out) both;
+    animation: ft-fade-in var(--duration-base) var(--ease-out-calm) both;
   }
 
   .motion-backdrop[data-state="closed"] {
-    animation: ft-fade-out var(--motion-duration-exit) var(--motion-ease-in) both;
+    animation: ft-fade-out var(--duration-exit) var(--ease-in-exit) both;
   }
 
   .motion-sheet[data-state="open"] {
-    animation: ft-sheet-in var(--motion-duration-enter) var(--motion-ease-out) both;
+    animation: ft-sheet-in var(--duration-sheet) var(--ease-out-calm) both;
   }
 
   .motion-sheet[data-state="closed"] {
-    animation: ft-sheet-out var(--motion-duration-exit) var(--motion-ease-in) both;
+    animation: ft-sheet-out var(--duration-exit) var(--ease-in-exit) both;
   }
 
   @media (min-width: 768px) {
     .motion-sheet[data-state="open"] {
-      animation: ft-modal-in var(--motion-duration-enter) var(--motion-ease-out) both;
+      animation: ft-modal-in var(--duration-sheet) var(--ease-out-calm) both;
     }
 
     .motion-sheet[data-state="closed"] {
-      animation: ft-modal-out var(--motion-duration-exit) var(--motion-ease-in) both;
+      animation: ft-modal-out var(--duration-exit) var(--ease-in-exit) both;
     }
   }
 
   .motion-popover[data-state="open"] {
-    animation: ft-popover-in var(--motion-duration-enter) var(--motion-ease-out) both;
+    animation: ft-popover-in var(--duration-base) var(--ease-out-calm) both;
   }
 
   .motion-popover[data-state="closed"] {
-    animation: ft-popover-out var(--motion-duration-exit) var(--motion-ease-in) both;
+    animation: ft-popover-out var(--duration-exit) var(--ease-in-exit) both;
   }
 
   .motion-toast[data-state="open"] {
-    animation: ft-toast-in var(--motion-duration-enter) var(--motion-ease-out) both;
+    animation: ft-toast-in var(--duration-toast-in) var(--ease-out-calm) both;
   }
 
   .motion-toast[data-state="closed"] {
-    animation: ft-toast-out var(--motion-duration-exit) var(--motion-ease-in) both;
+    animation: ft-toast-out var(--duration-toast-out) var(--ease-in-exit) both;
+  }
+
+  .motion-row-exit[data-exiting="true"] {
+    animation: ft-row-exit var(--duration-toast-out) var(--ease-in-exit) both;
+    pointer-events: none;
+  }
+
+  .motion-content-fade {
+    animation: ft-fade-in var(--duration-base) var(--ease-out-calm) both;
+  }
+
+  .motion-sort-arrow-animate[data-dir="newest"],
+  .motion-sort-arrow-animate[data-dir="largest"] {
+    animation: ft-sort-flip var(--duration-base) var(--ease-state) both;
+  }
+
+  .motion-sort-arrow-animate[data-dir="oldest"] {
+    animation: ft-sort-flip-inv var(--duration-base) var(--ease-state) both;
   }
 
   /* Subtle mount reveal using @starting-style and discrete transition */
@@ -470,8 +684,8 @@
     opacity: 1;
     translate: 0 0;
     transition-property: opacity, translate, display;
-    transition-duration: var(--motion-duration-enter);
-    transition-timing-function: var(--motion-ease-out);
+    transition-duration: var(--duration-base);
+    transition-timing-function: var(--ease-out-calm);
     transition-behavior: allow-discrete;
   }
 
@@ -714,42 +928,58 @@
 @media (prefers-reduced-motion: no-preference) {
   .editorial-dialog {
     opacity: 0;
-    translate: 0 12px;
+    translate: 0 100%;
     transition-property: opacity, translate, display, overlay;
-    transition-duration: var(--motion-duration-exit);
-    transition-timing-function: var(--motion-ease-in);
+    transition-duration: var(--duration-exit);
+    transition-timing-function: var(--ease-in-exit);
     transition-behavior: allow-discrete;
   }
 
   .editorial-dialog::backdrop {
     opacity: 0;
     transition-property: opacity, display, overlay;
-    transition-duration: var(--motion-duration-exit);
-    transition-timing-function: var(--motion-ease-in);
+    transition-duration: var(--duration-exit);
+    transition-timing-function: var(--ease-in-exit);
     transition-behavior: allow-discrete;
   }
 
   .editorial-dialog[open] {
     opacity: 1;
     translate: 0 0;
-    transition-duration: var(--motion-duration-enter);
-    transition-timing-function: var(--motion-ease-out);
+    transition-duration: var(--duration-sheet);
+    transition-timing-function: var(--ease-out-calm);
   }
 
   .editorial-dialog[open]::backdrop {
     opacity: 1;
-    transition-duration: var(--motion-duration-enter);
-    transition-timing-function: var(--motion-ease-out);
+    transition-duration: var(--duration-base);
+    transition-timing-function: var(--ease-out-calm);
   }
 
   @starting-style {
     .editorial-dialog[open] {
       opacity: 0;
-      translate: 0 12px;
+      translate: 0 100%;
     }
 
     .editorial-dialog[open]::backdrop {
       opacity: 0;
+    }
+  }
+
+  @media (min-width: 640px) {
+    .editorial-dialog {
+      translate: 0 10px;
+    }
+
+    .editorial-dialog[open] {
+      transition-duration: var(--duration-base);
+    }
+
+    @starting-style {
+      .editorial-dialog[open] {
+        translate: 0 10px;
+      }
     }
   }
 }

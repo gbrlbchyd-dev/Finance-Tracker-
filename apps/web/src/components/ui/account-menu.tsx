@@ -136,7 +136,7 @@ export function AccountMenu({
           {shortLabel}
         </span>
         <ChevronDown
-          className={`motion-transform hidden h-3.5 w-3.5 shrink-0 text-muted-foreground lg:inline ${
+          className={`motion-chevron hidden h-3.5 w-3.5 shrink-0 text-muted-foreground lg:inline ${
             open ? "rotate-180" : ""
           }`}
           strokeWidth={ICON_STROKE_WIDTH}

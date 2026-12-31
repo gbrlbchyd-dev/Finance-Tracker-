@@ -9,7 +9,7 @@ import {
   type Category,
 } from "@finance-tracker/shared";
 import { Pencil, Plus, Trash2 } from "lucide-react";
-import { useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import {
   HatchedLimitBar,
@@ -19,6 +19,7 @@ import {
 import { ICON_STROKE_WIDTH } from "@/components/ui/icons";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
+import { BudgetsSkeleton } from "@/components/ui/skeleton";
 import {
   ApiClientError,
   createBudget,
@@ -27,6 +28,7 @@ import {
   updateBudget,
 } from "@/lib/api";
 import { getMonthSelectOptions } from "@/lib/date";
+import { MOTION_ROW_EXIT_MS, useExitTimer } from "@/lib/motion";
 
 const STARTER_CATEGORIES: ReadonlyArray<{
   name: string;
@@ -77,12 +79,24 @@ export function BudgetsSection({
   const [editRollover, setEditRollover] = useState(false);
 
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [exitingId, setExitingId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-
+  const deleteTimer = useExitTimer();
   const currency = budgetsData?.currency ?? defaultCurrency;
   const budgets = budgetsData?.budgets ?? [];
+  const hadSkeletonRef = useRef(loading && budgets.length === 0);
+  const [revealAfterSkeleton, setRevealAfterSkeleton] = useState(false);
+
+  useEffect(() => {
+    if (loading && budgets.length === 0) {
+      hadSkeletonRef.current = true;
+    } else if (!loading && hadSkeletonRef.current) {
+      hadSkeletonRef.current = false;
+      setRevealAfterSkeleton(true);
+    }
+  }, [loading, budgets.length]);
   const primaryBudgets = budgets.filter((b) => b.currency === currency);
   const foreignBudgetsByCurrency = new Map<
     string,
@@ -251,9 +265,14 @@ export function BudgetsSection({
     try {
       await deleteBudget(budget.id);
       setConfirmDeleteId(null);
-      setNotice(`Removed "${budget.categoryName}" budget.`);
-      await onRefresh();
+      setExitingId(budget.id);
+      deleteTimer.schedule(MOTION_ROW_EXIT_MS, () => {
+        setExitingId((prev) => (prev === budget.id ? null : prev));
+        setNotice(`Removed "${budget.categoryName}" budget.`);
+        void onRefresh();
+      });
     } catch (err) {
+      setExitingId(null);
       setError(
         err instanceof ApiClientError
           ? err.message
@@ -554,9 +573,7 @@ export function BudgetsSection({
       )}
 
       {loading && budgets.length === 0 ? (
-        <p className="py-4 text-sm text-muted-foreground" aria-live="polite">
-          Loading budgets…
-        </p>
+        <BudgetsSkeleton />
       ) : budgets.length === 0 ? (
         <div className="space-y-1 rounded-lg border border-border bg-surface p-6">
           <p className="text-sm font-medium text-foreground">
@@ -569,7 +586,11 @@ export function BudgetsSection({
           </p>
         </div>
       ) : (
-        <ul className="divide-y divide-border rounded-lg border border-border bg-surface px-5">
+        <ul
+          className={`divide-y divide-border rounded-lg border border-border bg-surface px-5${
+            revealAfterSkeleton ? " motion-content-fade" : ""
+          }`}
+        >
           {budgets.map((budget) => {
             const isOver = budget.remainingMinor < 0;
             const isNear = !isOver && budget.utilizationPct >= 80;
@@ -580,7 +601,11 @@ export function BudgetsSection({
             const isConfirmingDelete = confirmDeleteId === budget.id;
 
             return (
-              <li key={budget.id} className="space-y-2.5 py-4">
+              <li
+                key={budget.id}
+                data-exiting={exitingId === budget.id ? "true" : undefined}
+                className="motion-row-exit space-y-2.5 py-4"
+              >
                 <div className="flex flex-wrap items-baseline justify-between gap-2">
                   <div className="min-w-0">
                     <p className="flex flex-wrap items-center gap-x-2 font-medium text-foreground">

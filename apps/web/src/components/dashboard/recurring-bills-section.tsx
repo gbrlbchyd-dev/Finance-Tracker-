@@ -20,11 +20,12 @@ import {
   Plus,
   Trash2,
 } from "lucide-react";
-import { useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { EditorialDialog } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
+import { BillsSkeleton } from "@/components/ui/skeleton";
 import {
   ApiClientError,
   createRecurringBill,
@@ -34,6 +35,7 @@ import {
   updateRecurringBill,
 } from "@/lib/api";
 import { getLocalDateIso } from "@/lib/date";
+import { MOTION_ROW_EXIT_MS, useExitTimer } from "@/lib/motion";
 
 const SELECT_CLASS =
   "motion-crisp min-h-11 w-full rounded-md border border-border-control bg-surface px-3 py-2 text-base text-foreground";
@@ -102,6 +104,19 @@ export function RecurringBillsSection({
   const [sessionPaidToday, setSessionPaidToday] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
+  const [exitingBillId, setExitingBillId] = useState<string | null>(null);
+  const deleteTimer = useExitTimer();
+  const hadSkeletonRef = useRef(loading && upcomingBills.length === 0);
+  const [revealAfterSkeleton, setRevealAfterSkeleton] = useState(false);
+
+  useEffect(() => {
+    if (loading && upcomingBills.length === 0) {
+      hadSkeletonRef.current = true;
+    } else if (!loading && hadSkeletonRef.current) {
+      hadSkeletonRef.current = false;
+      setRevealAfterSkeleton(true);
+    }
+  }, [loading, upcomingBills.length]);
 
   // Inline edit state
   const [editingBillId, setEditingBillId] = useState<string | null>(null);
@@ -389,9 +404,14 @@ export function RecurringBillsSection({
     try {
       await deleteRecurringBill(billId);
       setConfirmDeleteId(null);
-      setNotice(`Removed "${billName}".`);
-      await onRefresh();
+      setExitingBillId(billId);
+      deleteTimer.schedule(MOTION_ROW_EXIT_MS, () => {
+        setExitingBillId((prev) => (prev === billId ? null : prev));
+        setNotice(`Removed "${billName}".`);
+        void onRefresh();
+      });
     } catch (err) {
+      setExitingBillId(null);
       setError(
         err instanceof ApiClientError
           ? err.message
@@ -578,9 +598,7 @@ export function RecurringBillsSection({
       )}
 
       {loading && upcomingBills.length === 0 ? (
-        <p className="py-4 text-sm text-muted-foreground" aria-live="polite">
-          Loading upcoming bills…
-        </p>
+        <BillsSkeleton />
       ) : upcomingBills.length === 0 ? (
         <div className="space-y-2 border-t border-b border-border py-5">
           <p className="text-sm font-medium text-foreground">
@@ -591,7 +609,11 @@ export function RecurringBillsSection({
           </p>
         </div>
       ) : (
-        <ul className="divide-y divide-border border-t border-b border-border">
+        <ul
+          className={`divide-y divide-border border-t border-b border-border${
+            revealAfterSkeleton ? " motion-content-fade" : ""
+          }`}
+        >
           {upcomingBills.map((bill) => {
             const countdown = formatDueCountdown(bill.daysUntilDue);
             const isEditing = editingBillId === bill.id;
@@ -599,7 +621,11 @@ export function RecurringBillsSection({
             const billMatchingAccounts = getMatchingAccounts(bill.currency);
 
             return (
-              <li key={bill.id} className="space-y-3 py-4">
+              <li
+                key={bill.id}
+                data-exiting={exitingBillId === bill.id ? "true" : undefined}
+                className="motion-row-exit space-y-3 py-4"
+              >
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div className="min-w-0 flex-1 space-y-1">
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-1">

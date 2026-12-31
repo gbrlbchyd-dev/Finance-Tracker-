@@ -4,6 +4,7 @@ import {
   type AuthenticatedUser,
   type MeResponse,
 } from "@finance-tracker/shared";
+import { Check } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { EditorialDialog } from "@/components/ui/dialog";
@@ -15,6 +16,7 @@ import {
   deleteOwnAccount,
   updateProfile,
 } from "@/lib/api";
+import { useTransientConfirm } from "@/lib/motion";
 
 const CURRENCY_OPTIONS = SUPPORTED_CURRENCIES.map((code) => ({
   value: code,
@@ -44,6 +46,7 @@ export function ProfilePreferencesPanel({
   const [status, setStatus] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [confirmCurrencyOpen, setConfirmCurrencyOpen] = useState(false);
+  const saveConfirm = useTransientConfirm<"prefs">();
 
   // Change password state
   const [currentPassword, setCurrentPassword] = useState("");
@@ -74,6 +77,7 @@ export function ProfilePreferencesPanel({
         payCycleNextDate: trimmedDate || null,
       });
       setConfirmCurrencyOpen(false);
+      saveConfirm.trigger("prefs");
       setStatus("Saved pay cycle and currency settings.");
       await onSessionUpdated(updated);
     } catch (err) {
@@ -272,7 +276,18 @@ export function ProfilePreferencesPanel({
               Changing base currency does not convert existing accounts, bills, or budgets.
             </p>
             <Button type="submit" disabled={busy}>
-              {busy ? "Saving…" : "Save preferences"}
+              {saveConfirm.activeKey === "prefs" && (
+                <span className="motion-icon-swap h-4 w-4" aria-hidden="true">
+                  <span className="motion-icon-layer" data-active="true">
+                    <Check className="h-4 w-4" strokeWidth={2.25} />
+                  </span>
+                </span>
+              )}
+              {busy
+                ? "Saving…"
+                : saveConfirm.activeKey === "prefs"
+                  ? "Saved"
+                  : "Save preferences"}
             </Button>
           </div>
         </form>

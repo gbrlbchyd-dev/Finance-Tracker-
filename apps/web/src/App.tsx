@@ -71,7 +71,7 @@ import {
 } from "@/lib/api";
 import { getLocalDateIso, getLocalMonthIso } from "@/lib/date";
 import {
-  MOTION_EXIT_MS,
+  MOTION_TOAST_EXIT_MS,
   runViewTransition,
   useAnimatedPresence,
 } from "@/lib/motion";
@@ -219,7 +219,7 @@ export function App() {
   } | null>(null);
   const lastToastRef = useRef<{ text: string; undoTx?: Transaction }>({ text: "" });
   const toastSeqRef = useRef(0);
-  const toastPresence = useAnimatedPresence(Boolean(toast), MOTION_EXIT_MS);
+  const toastPresence = useAnimatedPresence(Boolean(toast), MOTION_TOAST_EXIT_MS);
   if (toast) {
     lastToastRef.current = { text: toast.text, undoTx: toast.undoTx };
   }

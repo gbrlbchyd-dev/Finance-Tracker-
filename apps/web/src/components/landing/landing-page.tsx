@@ -9,6 +9,7 @@ import type { ServerConnectionStatus } from "@/components/auth/auth-screen";
 import { Button } from "@/components/ui/button";
 import { PaydayMarginGauge } from "@/components/ui/data-viz";
 import { ICON_STROKE_WIDTH } from "@/components/ui/icons";
+import { SegmentedControl } from "@/components/ui/segmented-control";
 import { scrollIntoViewCalm } from "@/lib/motion";
 
 type SpecimenCurrency = "PHP" | "USD" | "JPY";
@@ -392,55 +393,28 @@ export function LandingPage({
             </div>
 
             <div className="flex max-w-full flex-wrap items-center gap-2">
-              <div
-                role="group"
-                aria-label="Next payday in"
-                className="inline-flex max-w-full flex-wrap rounded-md border border-border-control bg-background p-0.5"
-              >
-                {PAYDAY_HORIZONS.map((item) => {
-                  const active = horizonId === item.id;
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      aria-pressed={active}
-                      onClick={() => setHorizonId(item.id)}
-                      className={
-                        active
-                          ? "motion-crisp min-h-11 min-w-11 whitespace-nowrap rounded-[5px] bg-primary px-2.5 text-xs font-medium text-primary-foreground"
-                          : "motion-crisp min-h-11 min-w-11 whitespace-nowrap rounded-[5px] px-2.5 text-xs font-medium text-muted-foreground hover:text-foreground"
-                      }
-                    >
-                      {item.label}
-                    </button>
-                  );
-                })}
-              </div>
+              <SegmentedControl
+                ariaLabel="Next payday in"
+                value={horizonId}
+                options={PAYDAY_HORIZONS.map((item) => ({
+                  value: item.id,
+                  label: item.label,
+                }))}
+                onChange={setHorizonId}
+                className="rounded-md"
+              />
 
-              <div
-                role="group"
-                aria-label="Example currency"
-                className="inline-flex max-w-full flex-wrap rounded-md border border-border-control bg-background p-0.5"
-              >
-                {SPECIMEN_CURRENCIES.map((code) => {
-                  const active = currency === code;
-                  return (
-                    <button
-                      key={code}
-                      type="button"
-                      aria-pressed={active}
-                      onClick={() => setCurrency(code)}
-                      className={
-                        active
-                          ? "motion-crisp tabular-mono min-h-11 min-w-11 whitespace-nowrap rounded-[5px] bg-primary px-2.5 text-xs font-medium text-primary-foreground motion-safe:active:scale-[0.985]"
-                          : "motion-crisp tabular-mono min-h-11 min-w-11 whitespace-nowrap rounded-[5px] px-2.5 text-xs font-medium text-muted-foreground hover:text-foreground motion-safe:active:scale-[0.985]"
-                      }
-                    >
-                      {code}
-                    </button>
-                  );
-                })}
-              </div>
+              <SegmentedControl
+                ariaLabel="Example currency"
+                value={currency}
+                options={SPECIMEN_CURRENCIES.map((code) => ({
+                  value: code,
+                  label: code,
+                  mono: true,
+                }))}
+                onChange={setCurrency}
+                className="rounded-md"
+              />
             </div>
           </figcaption>
 
@@ -642,9 +616,11 @@ export function LandingPage({
                                     : "motion-crisp inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-[4px] border border-border-control bg-background"
                               }
                             >
-                              {checked && (
-                                <Check className="h-3.5 w-3.5" strokeWidth={2.25} />
-                              )}
+                              <Check
+                                data-checked={checked ? "true" : "false"}
+                                className="motion-check-settle h-3.5 w-3.5"
+                                strokeWidth={2.25}
+                              />
                             </span>
                             <span className="min-w-0">
                               <span
