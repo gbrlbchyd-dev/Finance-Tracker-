@@ -326,6 +326,26 @@ describe.skipIf(!INTEGRATION_DATABASE_URL)(
         }),
       });
       expect(usdTxRes.status).toBe(201);
+      const usdTx = TransactionResponseSchema.parse(await usdTxRes.json()).transaction;
+
+      // 2b. Reject moving a USD entry into a PHP account without conversion
+      const crossCurrencyMoveRes = await app.request(
+        `/api/transactions/${usdTx.id}`,
+        {
+          method: "PATCH",
+          headers: {
+            Origin: ORIGIN,
+            Cookie: sessionCookie,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ accountId: phpAcc.id }),
+        },
+      );
+      expect(crossCurrencyMoveRes.status).toBe(400);
+      const crossCurrencyErr = ApiErrorResponseSchema.parse(
+        await crossCurrencyMoveRes.json(),
+      );
+      expect(crossCurrencyErr.error.code).toBe("CURRENCY_MISMATCH");
 
       // 3. Create expense category + budget for 2027-01
       const catRes = await app.request("/api/categories", {
@@ -402,7 +422,7 @@ describe.skipIf(!INTEGRATION_DATABASE_URL)(
       const budgetsAfter = BudgetsListResponseSchema.parse(await budgetsAfterRes.json());
       expect(budgetsAfter.totalSpentMinor).toBe(169_900);
 
-      // 6. Verify unfiltered /api/transactions summary excludes USD expense
+      // 6. Verify unfiltered /api/transactions summary excludes USD expense and groups both currencies
       const txListRes = await app.request("/api/transactions?month=2027-01", {
         headers: { Cookie: sessionCookie },
       });
@@ -410,6 +430,22 @@ describe.skipIf(!INTEGRATION_DATABASE_URL)(
       const txList = TransactionsListResponseSchema.parse(await txListRes.json());
       expect(txList.transactions.some((t) => t.accountCurrency === "USD")).toBe(true);
       expect(txList.summary.expenseMinor).toBe(169_900);
+      expect(txList.summariesByCurrency).toEqual([
+        {
+          currency: "PHP",
+          incomeMinor: 0,
+          expenseMinor: 169_900,
+          adjustmentMinor: 0,
+          netCashflowMinor: -169_900,
+        },
+        {
+          currency: "USD",
+          incomeMinor: 0,
+          expenseMinor: 5_000,
+          adjustmentMinor: 0,
+          netCashflowMinor: -5_000,
+        },
+      ]);
 
       // 7. Verify account-filtered /api/transactions summary returns USD expense
       const usdListRes = await app.request(
@@ -419,6 +455,15 @@ describe.skipIf(!INTEGRATION_DATABASE_URL)(
       expect(usdListRes.status).toBe(200);
       const usdList = TransactionsListResponseSchema.parse(await usdListRes.json());
       expect(usdList.summary.expenseMinor).toBe(5_000);
+      expect(usdList.summariesByCurrency).toEqual([
+        {
+          currency: "USD",
+          incomeMinor: 0,
+          expenseMinor: 5_000,
+          adjustmentMinor: 0,
+          netCashflowMinor: -5_000,
+        },
+      ]);
 
       // 8. Verify JSON export contains all reconciled records without secrets
       const exportRes = await app.request("/api/export/json", {

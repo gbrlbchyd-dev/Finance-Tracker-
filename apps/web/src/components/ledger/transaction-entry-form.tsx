@@ -1,4 +1,5 @@
 import {
+  getAmountInputMode,
   getCurrencyMinorUnits,
   parseToMinor,
   type Account,
@@ -111,6 +112,13 @@ export function TransactionEntryForm({
     accounts.find((a) => a.id === (accountId || accounts[0]?.id)) ?? accounts[0];
   const entryCurrency = selectedAccount?.currency ?? defaultCurrency;
   const minorUnits = getCurrencyMinorUnits(entryCurrency);
+  const sameCurrencyTargets = accounts.filter(
+    (a) => a.currency === entryCurrency && a.id !== selectedAccount?.id,
+  );
+  const effectiveTransferToId =
+    toAccountId && sameCurrencyTargets.some((a) => a.id === toAccountId)
+      ? toAccountId
+      : (sameCurrencyTargets[0]?.id ?? "");
   const amountPlaceholder =
     minorUnits === 0 ? "0" : minorUnits === 3 ? "0.000" : "0.00";
   const adjustmentPlaceholder =
@@ -142,9 +150,11 @@ export function TransactionEntryForm({
     setBusy(true);
     try {
       if (mode === "transfer") {
-        const effectiveToId = toAccountId || accounts[1]?.id || "";
+        const effectiveToId = effectiveTransferToId;
         if (!effectiveToId || effectiveToId === effectiveFromId) {
-          setError("Choose two different accounts for a transfer.");
+          setError(
+            `Add a second ${entryCurrency} account to record a same-currency transfer.`,
+          );
           setBusy(false);
           return;
         }
@@ -222,7 +232,7 @@ export function TransactionEntryForm({
         ref={amountInputRef}
         id={`${formId}-amount`}
         type="text"
-        inputMode="decimal"
+        inputMode={getAmountInputMode(entryCurrency, mode === "adjustment")}
         required
         value={amount}
         onChange={(e) => setAmount(e.target.value)}
@@ -256,20 +266,32 @@ export function TransactionEntryForm({
     mode === "transfer" ? (
       <div className="space-y-1.5">
         <label htmlFor={`${formId}-to-account`} className="block text-sm font-medium">
-          To account
+          To account ({entryCurrency})
         </label>
         <select
           id={`${formId}-to-account`}
-          value={toAccountId || accounts[1]?.id || ""}
+          value={effectiveTransferToId}
+          disabled={sameCurrencyTargets.length === 0}
           onChange={(e) => setToAccountId(e.target.value)}
           className={SELECT_CLASS}
         >
-          {accounts.map((acc) => (
-            <option key={acc.id} value={acc.id}>
-              {acc.name} ({acc.currency})
-            </option>
-          ))}
+          {sameCurrencyTargets.length === 0 ? (
+            <option value="">No other {entryCurrency} account</option>
+          ) : (
+            sameCurrencyTargets.map((acc) => (
+              <option key={acc.id} value={acc.id}>
+                {acc.name} ({acc.currency})
+              </option>
+            ))
+          )}
         </select>
+        {accounts.some((acc) => acc.currency !== entryCurrency) && (
+          <p className="text-xs text-muted-foreground">
+            {sameCurrencyTargets.length === 0
+              ? `Transfers must share the same currency. Log separate entries for cross-currency moves.`
+              : `Showing ${entryCurrency} accounts only.`}
+          </p>
+        )}
       </div>
     ) : (
       (mode === "income" || mode === "expense") && (

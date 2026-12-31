@@ -1,9 +1,14 @@
-import type { CashflowSummary, Transaction } from "@finance-tracker/shared";
+import type {
+  CashflowSummary,
+  CurrencyCashflowSummary,
+  Transaction,
+} from "@finance-tracker/shared";
 
 export type TransactionSortMode = "newest" | "oldest" | "largest";
 
 export interface DailyLedgerTotal {
   netMinor: number;
+  netByCurrency: Record<string, number>;
   hasCashflow: boolean;
   hasTransfer: boolean;
   hasOtherCurrency: boolean;
@@ -43,6 +48,7 @@ export function computeDailyLedgerTotals(
     if (!total) {
       total = {
         netMinor: 0,
+        netByCurrency: {},
         hasCashflow: false,
         hasTransfer: false,
         hasOtherCurrency: false,
@@ -53,23 +59,35 @@ export function computeDailyLedgerTotals(
       total.hasTransfer = true;
       continue;
     }
+    const delta =
+      tx.type === "income" || tx.type === "adjustment"
+        ? tx.amountMinor
+        : tx.type === "expense"
+          ? -tx.amountMinor
+          : 0;
+    total.netByCurrency[tx.accountCurrency] =
+      (total.netByCurrency[tx.accountCurrency] ?? 0) + delta;
+
     if (tx.accountCurrency !== summaryCurrency) {
       total.hasOtherCurrency = true;
       continue;
     }
     total.hasCashflow = true;
-    if (tx.type === "income" || tx.type === "adjustment") {
-      total.netMinor += tx.amountMinor;
-    } else if (tx.type === "expense") {
-      total.netMinor -= tx.amountMinor;
-    }
+    total.netMinor += delta;
   }
   return totalsByDate;
 }
 
+/**
+ * Sorts transactions safely. When `sortMode === "largest"` and multiple
+ * currencies appear, groups by currency (preferred currency first, then ISO
+ * code) so unlike minor units (e.g. PHP centavos vs JPY yen) are never compared
+ * directly.
+ */
 export function sortTransactions(
   transactions: ReadonlyArray<Transaction>,
   sortMode: TransactionSortMode,
+  preferredCurrency?: string,
 ): Transaction[] {
   return [...transactions].sort((a, b) => {
     if (sortMode === "oldest") {
@@ -80,11 +98,18 @@ export function sortTransactions(
       );
     }
     if (sortMode === "largest") {
+      if (a.accountCurrency !== b.accountCurrency) {
+        if (preferredCurrency) {
+          if (a.accountCurrency === preferredCurrency) return -1;
+          if (b.accountCurrency === preferredCurrency) return 1;
+        }
+        return a.accountCurrency.localeCompare(b.accountCurrency);
+      }
       return (
         Math.abs(b.amountMinor) - Math.abs(a.amountMinor) ||
         b.occurredOn.localeCompare(a.occurredOn) ||
         b.createdAt.localeCompare(a.createdAt) ||
-        b.id.localeCompare(b.id)
+        b.id.localeCompare(a.id)
       );
     }
     return (
@@ -140,5 +165,40 @@ export function computeLocalSummary(
       adjustmentMinor: 0,
       netCashflowMinor: 0,
     },
+  );
+}
+
+export function computeLocalSummariesByCurrency(
+  transactions: ReadonlyArray<Transaction>,
+): CurrencyCashflowSummary[] {
+  const byCurrency = new Map<string, CurrencyCashflowSummary>();
+  for (const tx of transactions) {
+    if (tx.type === "transfer_in" || tx.type === "transfer_out") {
+      continue;
+    }
+    let summary = byCurrency.get(tx.accountCurrency);
+    if (!summary) {
+      summary = {
+        currency: tx.accountCurrency,
+        incomeMinor: 0,
+        expenseMinor: 0,
+        adjustmentMinor: 0,
+        netCashflowMinor: 0,
+      };
+      byCurrency.set(tx.accountCurrency, summary);
+    }
+    if (tx.type === "income") {
+      summary.incomeMinor += tx.amountMinor;
+      summary.netCashflowMinor += tx.amountMinor;
+    } else if (tx.type === "expense") {
+      summary.expenseMinor += tx.amountMinor;
+      summary.netCashflowMinor -= tx.amountMinor;
+    } else if (tx.type === "adjustment") {
+      summary.adjustmentMinor += tx.amountMinor;
+      summary.netCashflowMinor += tx.amountMinor;
+    }
+  }
+  return [...byCurrency.values()].sort((a, b) =>
+    a.currency.localeCompare(b.currency),
   );
 }

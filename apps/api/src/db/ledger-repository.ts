@@ -4,6 +4,7 @@ import type {
   CashflowSummary,
   Category,
   CategoryKind,
+  CurrencyCashflowSummary,
   Transaction,
   TransactionType,
 } from "@finance-tracker/shared";
@@ -24,7 +25,8 @@ import {
   type RawTransactionRow,
 } from "./sql-fragments.js";
 
-interface RawSummaryRow {
+interface RawCurrencySummaryRow {
+  currency: string;
   income_minor: string;
   expense_minor: string;
   adjustment_minor: string;
@@ -378,6 +380,7 @@ export function createPgLedgerRepository(pool: DatabasePool): LedgerRepository {
     async listTransactions(input): Promise<{
       transactions: Transaction[];
       summary: CashflowSummary;
+      summariesByCurrency: CurrencyCashflowSummary[];
       totalCount: number;
       hasMore: boolean;
     }> {
@@ -412,40 +415,36 @@ export function createPgLedgerRepository(pool: DatabasePool): LedgerRepository {
       const whereClause = conditions.join(" AND ");
 
       return withReadSnapshot(pool, async (client) => {
-        const summaryConditions = [...conditions];
-        const summaryParams = [...filterParams];
-        if (!input.accountId) {
-          const userCurrencyRes = await client.query<{ default_currency: string }>(
-            "SELECT default_currency FROM users WHERE id = $1 LIMIT 1",
-            [input.userId],
-          );
-          const defaultCurrency = userCurrencyRes.rows[0]?.default_currency
-            ?.trim()
-            .toUpperCase();
-          if (defaultCurrency) {
-            summaryParams.push(defaultCurrency);
-            summaryConditions.push(`a.currency = $${summaryParams.length}`);
-          }
-        }
-        const summaryWhereClause = summaryConditions.join(" AND ");
+        const userCurrencyRes = input.accountId
+          ? null
+          : await client.query<{ default_currency: string }>(
+              "SELECT default_currency FROM users WHERE id = $1 LIMIT 1",
+              [input.userId],
+            );
+        const defaultCurrency = userCurrencyRes?.rows[0]?.default_currency
+          ?.trim()
+          .toUpperCase();
 
         const listParams = [...filterParams, input.limit, input.offset];
         const limitIdx = filterParams.length + 1;
         const offsetIdx = filterParams.length + 2;
 
         // Run sequentially inside the single repeatable-read client snapshot.
-        const summaryRes = await client.query<RawSummaryRow>(
+        const summaryRes = await client.query<RawCurrencySummaryRow>(
           `
           SELECT
+            a.currency,
             COALESCE(SUM(t.amount_minor) FILTER (WHERE t.type = 'income'), 0)::bigint AS income_minor,
             COALESCE(SUM(t.amount_minor) FILTER (WHERE t.type = 'expense'), 0)::bigint AS expense_minor,
             COALESCE(SUM(t.amount_minor) FILTER (WHERE t.type = 'adjustment'), 0)::bigint AS adjustment_minor
           FROM transactions t
           INNER JOIN accounts a ON a.id = t.account_id AND a.user_id = t.user_id
           LEFT JOIN categories c ON c.id = t.category_id AND c.user_id = t.user_id
-          WHERE ${summaryWhereClause}
+          WHERE ${whereClause}
+          GROUP BY a.currency
+          ORDER BY a.currency ASC
           `,
-          summaryParams,
+          filterParams,
         );
         const countRes = await client.query<{ total_count: number }>(
           `
@@ -467,20 +466,45 @@ export function createPgLedgerRepository(pool: DatabasePool): LedgerRepository {
           listParams,
         );
 
-        const sumRow = summaryRes.rows[0];
-        const incomeMinor = Number(sumRow?.income_minor ?? "0");
-        const expenseMinor = Number(sumRow?.expense_minor ?? "0");
-        const adjustmentMinor = Number(sumRow?.adjustment_minor ?? "0");
+        const summariesByCurrency: CurrencyCashflowSummary[] = summaryRes.rows.map(
+          (row) => {
+            const incomeMinor = Number(row.income_minor);
+            const expenseMinor = Number(row.expense_minor);
+            const adjustmentMinor = Number(row.adjustment_minor);
+            return {
+              currency: row.currency.trim().toUpperCase(),
+              incomeMinor,
+              expenseMinor,
+              adjustmentMinor,
+              netCashflowMinor: incomeMinor - expenseMinor + adjustmentMinor,
+            };
+          },
+        );
+
+        const primarySummary = input.accountId
+          ? summariesByCurrency[0]
+          : defaultCurrency
+            ? summariesByCurrency.find((s) => s.currency === defaultCurrency)
+            : summariesByCurrency[0];
+
         const totalCount = Number(countRes.rows[0]?.total_count ?? 0);
 
         return {
           transactions: listRes.rows.map(mapTransactionRow),
-          summary: {
-            incomeMinor,
-            expenseMinor,
-            adjustmentMinor,
-            netCashflowMinor: incomeMinor - expenseMinor + adjustmentMinor,
-          },
+          summary: primarySummary
+            ? {
+                incomeMinor: primarySummary.incomeMinor,
+                expenseMinor: primarySummary.expenseMinor,
+                adjustmentMinor: primarySummary.adjustmentMinor,
+                netCashflowMinor: primarySummary.netCashflowMinor,
+              }
+            : {
+                incomeMinor: 0,
+                expenseMinor: 0,
+                adjustmentMinor: 0,
+                netCashflowMinor: 0,
+              },
+          summariesByCurrency,
           totalCount,
           hasMore: input.offset + listRes.rows.length < totalCount,
         };
@@ -678,12 +702,20 @@ export function createPgLedgerRepository(pool: DatabasePool): LedgerRepository {
           amount_minor: string;
           category_id: string | null;
           transfer_pair_id: string | null;
+          account_currency: string;
         }>(
           `
-          SELECT id, type, amount_minor, category_id, transfer_pair_id
-          FROM transactions
-          WHERE user_id = $1 AND id = $2
-          FOR UPDATE
+          SELECT
+            t.id,
+            t.type,
+            t.amount_minor,
+            t.category_id,
+            t.transfer_pair_id,
+            a.currency AS account_currency
+          FROM transactions t
+          INNER JOIN accounts a ON a.id = t.account_id AND a.user_id = t.user_id
+          WHERE t.user_id = $1 AND t.id = $2
+          FOR UPDATE OF t
           `,
           [input.userId, input.transactionId],
         );
@@ -781,6 +813,14 @@ export function createPgLedgerRepository(pool: DatabasePool): LedgerRepository {
               statusCode: 404,
               code: "ACCOUNT_NOT_FOUND",
               message: "The selected account was not found.",
+            });
+          }
+          const currentCurrency = existing.account_currency.trim().toUpperCase();
+          if (account.currency.trim().toUpperCase() !== currentCurrency) {
+            throw new AppError({
+              statusCode: 400,
+              code: "CURRENCY_MISMATCH",
+              message: `Transactions cannot move between different currencies. Choose a ${currentCurrency} account, or delete and re-enter in ${account.currency}.`,
             });
           }
         }

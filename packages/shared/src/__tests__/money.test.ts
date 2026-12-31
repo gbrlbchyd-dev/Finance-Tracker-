@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
+import { getCurrencyMinorUnits } from "../iso.js";
 import {
   calculateAccountBalance,
   calculateMonthlyCashflow,
   calculateSafeToSpend,
   formatMinor,
+  getAmountInputMode,
   minorToPlainDecimal,
   parseToMinor,
 } from "../money.js";
@@ -22,12 +24,30 @@ describe("parseToMinor & minorToPlainDecimal", () => {
     expect(parseToMinor("10.001", "USD")).toBeNull();
   });
 
+  it("derives minor units dynamically for unlisted ISO currencies via Intl fallback", () => {
+    expect(getCurrencyMinorUnits("CLP")).toBe(0);
+    expect(getCurrencyMinorUnits("ISK")).toBe(0);
+    expect(getCurrencyMinorUnits("PHP")).toBe(2);
+    expect(getCurrencyMinorUnits("KWD")).toBe(3);
+  });
+
   it("round-trips editable plain decimals", () => {
     expect(minorToPlainDecimal(125050, "PHP")).toBe("1250.50");
     expect(minorToPlainDecimal(-4505, "USD")).toBe("-45.05");
     expect(minorToPlainDecimal(5, "PHP")).toBe("0.05");
     expect(minorToPlainDecimal(2500, "JPY")).toBe("2500");
     expect(minorToPlainDecimal(12345, "KWD")).toBe("12.345");
+  });
+});
+
+describe("getAmountInputMode", () => {
+  it("returns text for signed adjustments, numeric for zero-decimal currencies, and decimal otherwise", () => {
+    expect(getAmountInputMode("PHP", true)).toBe("text");
+    expect(getAmountInputMode("JPY", true)).toBe("text");
+    expect(getAmountInputMode("JPY", false)).toBe("numeric");
+    expect(getAmountInputMode("PHP", false)).toBe("decimal");
+    expect(getAmountInputMode("USD", false)).toBe("decimal");
+    expect(getAmountInputMode("KWD", false)).toBe("decimal");
   });
 });
 
@@ -43,6 +63,15 @@ describe("formatMinor", () => {
 
     const kwd = formatMinor(12345, "KWD", "en-US");
     expect(kwd).toContain("12.345");
+
+    const usdCode = formatMinor(1999, "USD", { locale: "en-PH", showCode: true });
+    expect(usdCode).toContain("USD");
+    expect(usdCode).toContain("19.99");
+
+    const negPhpCode = formatMinor(-50025, "PHP", { locale: "en-PH", showCode: true });
+    expect(negPhpCode).toContain("PHP");
+    expect(negPhpCode).toContain("500.25");
+    expect(negPhpCode).toContain("-");
   });
 });
 

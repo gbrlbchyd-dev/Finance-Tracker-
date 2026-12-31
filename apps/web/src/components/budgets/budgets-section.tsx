@@ -1,5 +1,6 @@
 import {
   formatMinor,
+  getAmountInputMode,
   getCurrencyMinorUnits,
   minorToPlainDecimal,
   parseToMinor,
@@ -83,7 +84,26 @@ export function BudgetsSection({
   const currency = budgetsData?.currency ?? defaultCurrency;
   const budgets = budgetsData?.budgets ?? [];
   const primaryBudgets = budgets.filter((b) => b.currency === currency);
-  const hasForeignBudgets = budgets.length > primaryBudgets.length;
+  const foreignBudgetsByCurrency = new Map<
+    string,
+    { limitMinor: number; spentMinor: number; count: number }
+  >();
+  for (const b of budgets) {
+    if (b.currency === currency) continue;
+    const entry = foreignBudgetsByCurrency.get(b.currency) ?? {
+      limitMinor: 0,
+      spentMinor: 0,
+      count: 0,
+    };
+    entry.limitMinor += b.effectiveLimitMinor;
+    entry.spentMinor += b.spentMinor;
+    entry.count += 1;
+    foreignBudgetsByCurrency.set(b.currency, entry);
+  }
+  const foreignCurrencyTotals = [...foreignBudgetsByCurrency.entries()].sort(
+    ([a], [b]) => a.localeCompare(b),
+  );
+  const hasForeignBudgets = foreignCurrencyTotals.length > 0;
   const budgetedCategoryIds = new Set(budgets.map((b) => b.categoryId));
   const expenseCategories = categories.filter((c) => c.kind === "expense");
   const availableCategories = expenseCategories.filter(
@@ -400,6 +420,47 @@ export function BudgetsSection({
         </div>
       )}
 
+      {hasForeignBudgets && (
+        <div
+          aria-label="Other currency budget totals"
+          className="rounded-lg border border-border bg-surface px-5 py-4"
+        >
+          <p className="text-xs font-medium text-muted-foreground">
+            Tracked separately (not combined with {currency} totals)
+          </p>
+          <dl className="mt-2.5 divide-y divide-border">
+            {foreignCurrencyTotals.map(([foreignCurrency, totals]) => {
+              const remaining = totals.limitMinor - totals.spentMinor;
+              const isOver = remaining < 0;
+              return (
+                <div
+                  key={foreignCurrency}
+                  className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 py-2 first:pt-0 last:pb-0"
+                >
+                  <dt className="text-sm font-medium text-foreground">
+                    <span>{foreignCurrency}</span>{" "}
+                    <span className="text-xs font-normal text-muted-foreground">
+                      ({totals.count} {totals.count === 1 ? "budget" : "budgets"})
+                    </span>
+                  </dt>
+                  <dd className="tabular-mono flex flex-wrap items-baseline gap-x-3 text-xs text-muted-foreground">
+                    <span>
+                      {formatMinor(totals.spentMinor, foreignCurrency, { showCode: true })} of{" "}
+                      {formatMinor(totals.limitMinor, foreignCurrency, { showCode: true })} spent
+                    </span>
+                    <span className={isOver ? "font-medium text-destructive" : "text-foreground"}>
+                      {isOver
+                        ? `${formatMinor(Math.abs(remaining), foreignCurrency, { showCode: true })} over`
+                        : `${formatMinor(remaining, foreignCurrency, { showCode: true })} left`}
+                    </span>
+                  </dd>
+                </div>
+              );
+            })}
+          </dl>
+        </div>
+      )}
+
       {error && (
         <p
           role="alert"
@@ -454,7 +515,7 @@ export function BudgetsSection({
               <Input
                 id="budget-limit"
                 type="text"
-                inputMode="decimal"
+                inputMode={getAmountInputMode(currency, false)}
                 placeholder={
                   getCurrencyMinorUnits(currency) === 0 ? "15000" : "5000.00"
                 }
@@ -526,7 +587,7 @@ export function BudgetsSection({
                       <span>{budget.categoryName}</span>
                       {budget.currency !== currency && (
                         <span className="tabular-mono text-xs font-normal text-muted-foreground">
-                          {budget.currency}
+                          Tracked separately in {budget.currency}
                         </span>
                       )}
                       {budget.rollover && (
@@ -637,7 +698,7 @@ export function BudgetsSection({
                       <Input
                         id={`edit-budget-${budget.id}`}
                         type="text"
-                        inputMode="decimal"
+                        inputMode={getAmountInputMode(budget.currency, false)}
                         className="tabular-mono"
                         value={editLimit}
                         onChange={(e) => setEditLimit(e.target.value)}

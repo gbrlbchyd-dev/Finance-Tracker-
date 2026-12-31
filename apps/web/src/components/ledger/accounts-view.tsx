@@ -1,6 +1,7 @@
 import {
   SUPPORTED_CURRENCIES,
   formatMinor,
+  getAmountInputMode,
   getCurrencyMinorUnits,
   parseToMinor,
   type Account,
@@ -71,7 +72,7 @@ export function AccountsView({
   const [name, setName] = useState("");
   const [type, setType] = useState<AccountType>("e_wallet");
   const [currency, setCurrency] = useState(defaultCurrency);
-  const [openingBalance, setOpeningBalance] = useState("0");
+  const [openingBalance, setOpeningBalance] = useState("");
   const [isLiquid, setIsLiquid] = useState(true);
 
   const [confirmDeleteAccountId, setConfirmDeleteAccountId] = useState<string | null>(null);
@@ -84,6 +85,10 @@ export function AccountsView({
   useEffect(() => {
     setCurrency(defaultCurrency);
   }, [defaultCurrency]);
+
+  const openingDecimals = getCurrencyMinorUnits(currency);
+  const openingPlaceholder =
+    openingDecimals === 0 ? "0" : openingDecimals === 3 ? "0.000" : "0.00";
 
   // Per-currency liquidity buckets (ISO 4217 — never mix distinct currencies)
   const currencyBuckets = new Map<string, { liquid: number; excluded: number }>();
@@ -111,10 +116,10 @@ export function AccountsView({
       setError("Enter a name for this account.");
       return;
     }
-    const minor = parseToMinor(openingBalance, currency);
+    const rawOpening = openingBalance.trim();
+    const minor = parseToMinor(rawOpening.length > 0 ? rawOpening : "0", currency);
     if (minor === null) {
-      const decimals = getCurrencyMinorUnits(currency);
-      setError(`Enter a valid balance with up to ${decimals} decimal place${decimals === 1 ? "" : "s"}.`);
+      setError(`Enter a valid balance with up to ${openingDecimals} decimal place${openingDecimals === 1 ? "" : "s"}.`);
       return;
     }
 
@@ -128,7 +133,7 @@ export function AccountsView({
         isLiquid,
       });
       setName("");
-      setOpeningBalance("0");
+      setOpeningBalance("");
       setShowAddForm(false);
       await onRefresh();
     } catch (err) {
@@ -374,7 +379,8 @@ export function AccountsView({
                 <Input
                   id="acc-opening"
                   type="text"
-                  inputMode="decimal"
+                  inputMode={getAmountInputMode(currency, true)}
+                  placeholder={openingPlaceholder}
                   value={openingBalance}
                   onChange={(e) => setOpeningBalance(e.target.value)}
                   className="tabular-mono"

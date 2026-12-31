@@ -4,6 +4,7 @@ import type {
   CashflowSummary,
   Category,
   CategoryKind,
+  CurrencyCashflowSummary,
   NonTransferTransactionType,
   Transaction,
   TransactionTypeFilter,
@@ -59,6 +60,7 @@ export interface LedgerRepository {
   }): Promise<{
     transactions: Transaction[];
     summary: CashflowSummary;
+    summariesByCurrency?: CurrencyCashflowSummary[];
     totalCount: number;
     hasMore: boolean;
   }>;

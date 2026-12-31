@@ -1,6 +1,7 @@
 import {
   advanceDueDateByOneMonth,
   formatMinor,
+  getAmountInputMode,
   getCurrencyMinorUnits,
   minorToPlainDecimal,
   parseToMinor,
@@ -486,7 +487,7 @@ export function RecurringBillsSection({
               <Input
                 id="bill-amount"
                 type="text"
-                inputMode="decimal"
+                inputMode={getAmountInputMode(currency, false)}
                 placeholder={getCurrencyMinorUnits(currency) === 0 ? "5000" : "1699.00"}
                 className="tabular-mono"
                 value={amount}
@@ -605,7 +606,7 @@ export function RecurringBillsSection({
                       <p className="font-medium text-foreground">{bill.name}</p>
                       {bill.currency !== currency && (
                         <span className="tabular-mono text-xs text-muted-foreground">
-                          {bill.currency}
+                          {bill.currency} (not in {currency} Safe-to-Spend)
                         </span>
                       )}
                       {bill.isDueBeforePayday && (
@@ -745,7 +746,7 @@ export function RecurringBillsSection({
                         <Input
                           id={`edit-bill-amount-${bill.id}`}
                           type="text"
-                          inputMode="decimal"
+                          inputMode={getAmountInputMode(bill.currency, false)}
                           className="tabular-mono"
                           value={editAmount}
                           onChange={(e) => setEditAmount(e.target.value)}

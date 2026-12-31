@@ -480,7 +480,9 @@ export function DashboardView({
               Reserved bills ({safeToSpend.dueBillsCount})
             </dt>
             <dd className="tabular-mono font-semibold text-foreground">
-              −{formatMinor(safeToSpend.reservedBillsMinor, currency)}
+              {safeToSpend.reservedBillsMinor > 0
+                ? formatMinor(-safeToSpend.reservedBillsMinor, currency)
+                : formatMinor(0, currency)}
             </dd>
           </div>
           <div className="flex items-baseline justify-between gap-3 pt-3">
@@ -506,7 +508,9 @@ export function DashboardView({
             Other liquid currencies:{" "}
             <span className="tabular-mono text-foreground">
               {summary.excludedLiquidCurrencies
-                .map((item) => formatMinor(item.balanceMinor, item.currency))
+                .map((item) =>
+                  formatMinor(item.balanceMinor, item.currency, { showCode: true }),
+                )
                 .join(", ")}
             </span>
           </p>
@@ -723,7 +727,14 @@ export function DashboardView({
                       }`}
                     >
                       {signedAmount > 0 ? "+" : ""}
-                      {formatMinor(signedAmount, tx.accountCurrency)}
+                      {formatMinor(
+                        signedAmount,
+                        tx.accountCurrency,
+                        summary.excludedLiquidCurrencies.length > 0 ||
+                          tx.accountCurrency !== currency
+                          ? { showCode: true }
+                          : undefined,
+                      )}
                     </p>
                   </li>
                 );

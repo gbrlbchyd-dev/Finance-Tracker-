@@ -5,6 +5,7 @@ import {
   type BudgetsListResponse,
   type CashflowSummary,
   type Category,
+  type CurrencyCashflowSummary,
   type DashboardSummaryResponse,
   type MeResponse,
   type OnboardingCompleteResponse,
@@ -245,6 +246,9 @@ export function App() {
   const [transactionsHasMore, setTransactionsHasMore] = useState(false);
   const [loadingMoreTransactions, setLoadingMoreTransactions] = useState(false);
   const [summary, setSummary] = useState<CashflowSummary>(EMPTY_SUMMARY);
+  const [summariesByCurrency, setSummariesByCurrency] = useState<
+    CurrencyCashflowSummary[]
+  >([]);
   const [recurringBills, setRecurringBills] = useState<RecurringBill[]>([]);
   const [budgetsData, setBudgetsData] = useState<BudgetsListResponse | null>(
     null,
@@ -337,6 +341,7 @@ export function App() {
             setTransactionsTotalCount(overviewTxRes.totalCount);
             setTransactionsHasMore(overviewTxRes.hasMore);
             setSummary(overviewTxRes.summary);
+            setSummariesByCurrency(overviewTxRes.summariesByCurrency ?? []);
           } else {
             const unfilteredRes = await listTransactions({
               month: effectiveMonth,
@@ -350,12 +355,14 @@ export function App() {
             setTransactionsTotalCount(unfilteredRes.totalCount);
             setTransactionsHasMore(unfilteredRes.hasMore);
             setSummary(unfilteredRes.summary);
+            setSummariesByCurrency(unfilteredRes.summariesByCurrency ?? []);
           }
         } else {
           setTransactions(txRes.transactions);
           setTransactionsTotalCount(txRes.totalCount);
           setTransactionsHasMore(txRes.hasMore);
           setSummary(txRes.summary);
+          setSummariesByCurrency(txRes.summariesByCurrency ?? []);
         }
       } catch (err) {
         if (requestSeq !== loadSeqRef.current) {
@@ -402,6 +409,7 @@ export function App() {
       setTransactionsTotalCount(nextPage.totalCount);
       setTransactionsHasMore(nextPage.hasMore);
       setSummary(nextPage.summary);
+      setSummariesByCurrency(nextPage.summariesByCurrency ?? []);
     } catch (err) {
       if (requestSeq !== loadSeqRef.current) {
         return;
@@ -754,6 +762,7 @@ export function App() {
     setTransactionsHasMore(false);
     setLoadingMoreTransactions(false);
     setSummary(EMPTY_SUMMARY);
+    setSummariesByCurrency([]);
     setRecurringBills([]);
     setBudgetsData(null);
     setOverviewSummary(null);
@@ -1058,6 +1067,7 @@ export function App() {
                   categories={categories}
                   transactions={transactions}
                   summary={summary}
+                  summariesByCurrency={summariesByCurrency}
                   totalCount={transactionsTotalCount}
                   hasMore={transactionsHasMore}
                   loading={ledgerLoading}
@@ -1122,6 +1132,8 @@ export function App() {
                   </div>
                   <ProfilePreferencesPanel
                     user={user}
+                    accountsCount={accounts.length}
+                    billsCount={recurringBills.length}
                     onSessionUpdated={async (updatedSession) => {
                       setSessionState({
                         kind: "signed_in",

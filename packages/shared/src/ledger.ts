@@ -51,7 +51,7 @@ export const CreateAccountRequestSchema = z.object({
   currency: CurrencyCodeSchema.optional(),
   openingBalanceMinor: z
     .number()
-    .int("Opening balance must be a whole minor-unit amount.")
+    .int("Enter a whole amount for this currency.")
     .safe("Opening balance is outside the supported range.")
     .default(0),
   isLiquid: z.boolean().optional(),
@@ -69,7 +69,7 @@ export const UpdateAccountRequestSchema = z
     type: AccountTypeSchema.optional(),
     openingBalanceMinor: z
       .number()
-      .int("Opening balance must be a whole minor-unit amount.")
+      .int("Enter a whole amount for this currency.")
       .safe("Opening balance is outside the supported range.")
       .optional(),
     isLiquid: z.boolean().optional(),
@@ -166,7 +166,7 @@ export const CreateTransactionRequestSchema = z
     type: NonTransferTransactionTypeSchema,
     amountMinor: z
       .number()
-      .int("Amount must be a whole minor-unit value.")
+      .int("Enter a whole amount for this currency.")
       .safe("Amount is outside the supported range."),
     occurredOn: IsoDateSchema,
     note: z
@@ -195,7 +195,7 @@ export const CreateTransferRequestSchema = z
     toAccountId: UuidSchema,
     amountMinor: z
       .number()
-      .int("Transfer amount must be a whole minor-unit value.")
+      .int("Enter a whole amount for this currency.")
       .safe("Transfer amount is outside the supported range.")
       .positive("Enter a transfer amount greater than zero."),
     occurredOn: IsoDateSchema,
@@ -218,7 +218,7 @@ export const UpdateTransactionRequestSchema = z
     type: NonTransferTransactionTypeSchema.optional(),
     amountMinor: z
       .number()
-      .int("Amount must be a whole minor-unit value.")
+      .int("Enter a whole amount for this currency.")
       .safe("Amount is outside the supported range.")
       .optional(),
     occurredOn: IsoDateSchema.optional(),
@@ -264,9 +264,17 @@ export const CashflowSummarySchema = z.object({
 });
 export type CashflowSummary = z.infer<typeof CashflowSummarySchema>;
 
+export const CurrencyCashflowSummarySchema = CashflowSummarySchema.extend({
+  currency: CurrencyCodeSchema,
+});
+export type CurrencyCashflowSummary = z.infer<
+  typeof CurrencyCashflowSummarySchema
+>;
+
 export const TransactionsListResponseSchema = z.object({
   transactions: z.array(TransactionSchema),
   summary: CashflowSummarySchema,
+  summariesByCurrency: z.array(CurrencyCashflowSummarySchema).optional(),
   totalCount: z.number().int().nonnegative(),
   hasMore: z.boolean(),
 });

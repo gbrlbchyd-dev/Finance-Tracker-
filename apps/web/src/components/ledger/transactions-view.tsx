@@ -1,11 +1,13 @@
 import {
   formatMinor,
+  getAmountInputMode,
   getCurrencyMinorUnits,
   minorToPlainDecimal,
   parseToMinor,
   type Account,
   type CashflowSummary,
   type Category,
+  type CurrencyCashflowSummary,
   type NonTransferTransactionType,
   type Transaction,
 } from "@finance-tracker/shared";
@@ -31,6 +33,7 @@ import {
 import {
   buildDuplicateTransactionIds,
   computeDailyLedgerTotals,
+  computeLocalSummariesByCurrency,
   computeLocalSummary,
   sortTransactions,
   type TransactionSortMode,
@@ -77,6 +80,7 @@ export interface TransactionsViewProps {
   categories: Category[];
   transactions: Transaction[];
   summary: CashflowSummary;
+  summariesByCurrency?: CurrencyCashflowSummary[];
   totalCount?: number;
   hasMore?: boolean;
   loading: boolean;
@@ -102,6 +106,7 @@ export function TransactionsView({
   categories,
   transactions,
   summary,
+  summariesByCurrency,
   totalCount,
   hasMore = false,
   loading,
@@ -187,25 +192,53 @@ export function TransactionsView({
       note: acc.isLiquid ? undefined : "Excluded",
     })),
   ];
+  const displayedSummaries: CurrencyCashflowSummary[] = (() => {
+    const raw =
+      serverFiltered && summariesByCurrency && summariesByCurrency.length > 0
+        ? summariesByCurrency
+        : !isFiltered && summariesByCurrency && summariesByCurrency.length > 0
+          ? summariesByCurrency
+          : computeLocalSummariesByCurrency(filteredTransactions);
+    if (raw.length === 0) {
+      const single =
+        isFiltered && !serverFiltered
+          ? computeLocalSummary(filteredTransactions, summaryCurrency)
+          : summary;
+      return [{ currency: summaryCurrency, ...single }];
+    }
+    return [...raw].sort((a, b) => {
+      if (a.currency === summaryCurrency && b.currency !== summaryCurrency) return -1;
+      if (b.currency === summaryCurrency && a.currency !== summaryCurrency) return 1;
+      return a.currency.localeCompare(b.currency);
+    });
+  })();
   const otherTxCurrencies = Array.from(
-    new Set(
-      transactions
+    new Set([
+      ...displayedSummaries
+        .map((item) => item.currency)
+        .filter((code) => code !== summaryCurrency),
+      ...transactions
         .map((tx) => tx.accountCurrency)
         .filter((code) => code !== summaryCurrency),
-    ),
-  );
+    ]),
+  ).sort((a, b) => a.localeCompare(b));
   const hasMixedCurrencies = !filterAccountId && otherTxCurrencies.length > 0;
   const displayedSummary: CashflowSummary =
-    isFiltered && !serverFiltered
+    displayedSummaries.find((item) => item.currency === summaryCurrency) ??
+    (isFiltered && !serverFiltered
       ? computeLocalSummary(filteredTransactions, summaryCurrency)
-      : summary;
+      : summary);
 
   const duplicateIds = buildDuplicateTransactionIds(filteredTransactions);
   const dailyTotalsByDate = computeDailyLedgerTotals(
     filteredTransactions,
     summaryCurrency,
   );
-  const sortedTransactions = sortTransactions(filteredTransactions, sortMode);
+  const sortedTransactions = sortTransactions(
+    filteredTransactions,
+    sortMode,
+    summaryCurrency,
+  );
 
   const visibleTransactions = sortedTransactions.slice(0, visibleCount);
   const groupedByDate = new Map<string, Transaction[]>();
@@ -221,6 +254,7 @@ export function TransactionsView({
     ([date, items]) => {
       const total = dailyTotalsByDate.get(date) ?? {
         netMinor: 0,
+        netByCurrency: {},
         hasCashflow: false,
         hasTransfer: false,
         hasOtherCurrency: false,
@@ -489,44 +523,100 @@ export function TransactionsView({
         </div>
 
         <div className="space-y-2 border-t border-border pt-3">
-          <dl className="grid grid-cols-1 gap-3 sm:grid-cols-3 sm:gap-4">
-            <div>
-              <dt className="text-xs text-muted-foreground">
-                {isFiltered ? "Filtered income" : "Income"}
-              </dt>
-              <dd className="tabular-mono mt-0.5 text-sm font-semibold text-primary-text sm:text-base">
-                {formatMinor(displayedSummary.incomeMinor, summaryCurrency)}
-              </dd>
+          {displayedSummaries.length > 1 ? (
+            <div className="space-y-3">
+              {displayedSummaries.map((groupSummary) => (
+                <div
+                  key={groupSummary.currency}
+                  className="space-y-1.5 border-t border-border pt-2.5 first:border-t-0 first:pt-0"
+                >
+                  <p className="text-xs font-medium text-foreground">
+                    {groupSummary.currency}
+                    {groupSummary.currency === summaryCurrency ? " (base)" : ""}
+                  </p>
+                  <dl className="grid grid-cols-1 gap-2 sm:grid-cols-3 sm:gap-4">
+                    <div>
+                      <dt className="text-xs text-muted-foreground">
+                        {isFiltered ? "Filtered income" : "Income"}
+                      </dt>
+                      <dd className="tabular-mono mt-0.5 text-sm font-semibold text-primary-text sm:text-base">
+                        {formatMinor(groupSummary.incomeMinor, groupSummary.currency, {
+                          showCode: true,
+                        })}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-xs text-muted-foreground">
+                        {isFiltered ? "Filtered expenses" : "Expenses"}
+                      </dt>
+                      <dd className="tabular-mono mt-0.5 text-sm font-semibold text-foreground sm:text-base">
+                        {formatMinor(groupSummary.expenseMinor, groupSummary.currency, {
+                          showCode: true,
+                        })}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-xs text-muted-foreground">
+                        {isFiltered ? "Filtered net" : "Net"}
+                      </dt>
+                      <dd
+                        className={`tabular-mono mt-0.5 text-sm font-semibold sm:text-base ${
+                          groupSummary.netCashflowMinor < 0
+                            ? "text-destructive"
+                            : "text-foreground"
+                        }`}
+                      >
+                        {formatMinor(groupSummary.netCashflowMinor, groupSummary.currency, {
+                          showCode: true,
+                        })}
+                      </dd>
+                    </div>
+                  </dl>
+                </div>
+              ))}
             </div>
-            <div>
-              <dt className="text-xs text-muted-foreground">
-                {isFiltered ? "Filtered expenses" : "Expenses"}
-              </dt>
-              <dd className="tabular-mono mt-0.5 text-sm font-semibold text-foreground sm:text-base">
-                {formatMinor(displayedSummary.expenseMinor, summaryCurrency)}
-              </dd>
-            </div>
-            <div>
-              <dt className="text-xs text-muted-foreground">
-                {isFiltered ? "Filtered net" : "Net"}
-              </dt>
-              <dd
-                className={`tabular-mono mt-0.5 text-sm font-semibold sm:text-base ${
-                  displayedSummary.netCashflowMinor < 0
-                    ? "text-destructive"
-                    : "text-foreground"
-                }`}
-              >
-                {formatMinor(displayedSummary.netCashflowMinor, summaryCurrency)}
-              </dd>
-            </div>
-          </dl>
+          ) : (
+            <dl className="grid grid-cols-1 gap-3 sm:grid-cols-3 sm:gap-4">
+              <div>
+                <dt className="text-xs text-muted-foreground">
+                  {isFiltered ? "Filtered income" : "Income"}
+                </dt>
+                <dd className="tabular-mono mt-0.5 text-sm font-semibold text-primary-text sm:text-base">
+                  {formatMinor(displayedSummary.incomeMinor, summaryCurrency)}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-xs text-muted-foreground">
+                  {isFiltered ? "Filtered expenses" : "Expenses"}
+                </dt>
+                <dd className="tabular-mono mt-0.5 text-sm font-semibold text-foreground sm:text-base">
+                  {formatMinor(displayedSummary.expenseMinor, summaryCurrency)}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-xs text-muted-foreground">
+                  {isFiltered ? "Filtered net" : "Net"}
+                </dt>
+                <dd
+                  className={`tabular-mono mt-0.5 text-sm font-semibold sm:text-base ${
+                    displayedSummary.netCashflowMinor < 0
+                      ? "text-destructive"
+                      : "text-foreground"
+                  }`}
+                >
+                  {formatMinor(displayedSummary.netCashflowMinor, summaryCurrency)}
+                </dd>
+              </div>
+            </dl>
+          )}
           <p className="text-xs text-muted-foreground">
-            {hasMixedCurrencies
-              ? `Totals reflect ${summaryCurrency} entries only. Select an account to view ${otherTxCurrencies.join(", ")}.`
-              : filterAccountId
-                ? `Totals in ${summaryCurrency}`
-                : `All accounts totaled in ${summaryCurrency}`}
+            {displayedSummaries.length > 1
+              ? "Totals are grouped by currency and are never combined."
+              : hasMixedCurrencies
+                ? `Showing ${summaryCurrency} totals separately from ${otherTxCurrencies.join(", ")}.`
+                : filterAccountId
+                  ? `Totals in ${summaryCurrency}`
+                  : `All accounts totaled in ${summaryCurrency}`}
           </p>
         </div>
       </div>
@@ -594,6 +684,11 @@ export function TransactionsView({
                 : `${sortedTransactions.length} ${sortedTransactions.length === 1 ? "entry" : "entries"}`}
             </p>
             <div className="flex items-center gap-2">
+              {sortMode === "largest" && hasMixedCurrencies && (
+                <span className="text-xs text-muted-foreground">
+                  Grouped by currency
+                </span>
+              )}
               <span id="tx-sort-label" className="sr-only">
                 Sort transactions
               </span>
@@ -627,11 +722,32 @@ export function TransactionsView({
             </div>
 
             {dateGroups.map((group, groupIndex) => {
-              const dailyNetText = group.hasCashflow
-                ? `${group.netMinor > 0 ? "+" : ""}${formatMinor(group.netMinor, summaryCurrency)}`
-                : group.hasTransfer && !group.hasOtherCurrency
+              const currencyEntries = Object.entries(group.netByCurrency).sort(
+                ([a], [b]) => {
+                  if (a === summaryCurrency && b !== summaryCurrency) return -1;
+                  if (b === summaryCurrency && a !== summaryCurrency) return 1;
+                  return a.localeCompare(b);
+                },
+              );
+              const dailyHasAnyCashflow = currencyEntries.length > 0;
+              const dailyNetText = dailyHasAnyCashflow
+                ? currencyEntries
+                    .map(([code, net]) => {
+                      const prefix = net > 0 ? "+" : "";
+                      return `${prefix}${formatMinor(
+                        net,
+                        code,
+                        hasMixedCurrencies ? { showCode: true } : undefined,
+                      )}`;
+                    })
+                    .join("  ")
+                : group.hasTransfer
                   ? "Transfers only"
                   : `${summaryCurrency} unchanged`;
+              const singleCurrencyEntry =
+                currencyEntries.length === 1 ? currencyEntries[0] : undefined;
+              const dailyIsPositiveOnly =
+                singleCurrencyEntry !== undefined && singleCurrencyEntry[1] > 0;
 
               return (
                 <section
@@ -651,10 +767,10 @@ export function TransactionsView({
                       {group.label}
                     </h2>
                     <span
-                      className={`tabular-mono text-xs font-medium ${
-                        !group.hasCashflow
+                      className={`tabular-mono text-right text-xs font-medium ${
+                        !dailyHasAnyCashflow
                           ? "text-muted-foreground"
-                          : group.netMinor > 0
+                          : dailyIsPositiveOnly
                             ? "text-primary-text"
                             : "text-foreground"
                       }`}
@@ -710,7 +826,11 @@ export function TransactionsView({
                           : isTransfer
                             ? "text-muted-foreground"
                             : "text-foreground";
-                      const formattedAmount = `${signedAmount > 0 ? "+" : ""}${formatMinor(signedAmount, tx.accountCurrency)}`;
+                      const formattedAmount = `${signedAmount > 0 ? "+" : ""}${formatMinor(
+                        signedAmount,
+                        tx.accountCurrency,
+                        hasMixedCurrencies ? { showCode: true } : undefined,
+                      )}`;
 
                       return (
                         <li key={tx.id}>
@@ -850,7 +970,7 @@ export function TransactionsView({
                                           htmlFor={`edit-tx-account-${tx.id}`}
                                           className="block text-xs font-medium text-foreground"
                                         >
-                                          Account
+                                          Account ({tx.accountCurrency})
                                         </label>
                                         <select
                                           id={`edit-tx-account-${tx.id}`}
@@ -860,12 +980,25 @@ export function TransactionsView({
                                           }
                                           className={SELECT_CLASS}
                                         >
-                                          {accounts.map((acc) => (
-                                            <option key={acc.id} value={acc.id}>
-                                              {acc.name} ({acc.currency})
-                                            </option>
-                                          ))}
+                                          {accounts
+                                            .filter(
+                                              (acc) =>
+                                                acc.currency === tx.accountCurrency,
+                                            )
+                                            .map((acc) => (
+                                              <option key={acc.id} value={acc.id}>
+                                                {acc.name} ({acc.currency})
+                                              </option>
+                                            ))}
                                         </select>
+                                        {accounts.some(
+                                          (acc) =>
+                                            acc.currency !== tx.accountCurrency,
+                                        ) && (
+                                          <p className="text-[11px] text-muted-foreground">
+                                            Only {tx.accountCurrency} accounts can hold this entry.
+                                          </p>
+                                        )}
                                       </div>
                                     </>
                                   )}
@@ -880,11 +1013,10 @@ export function TransactionsView({
                                     <Input
                                       id={`edit-tx-amount-${tx.id}`}
                                       type="text"
-                                      inputMode={
-                                        !isTransfer && editType === "adjustment"
-                                          ? "text"
-                                          : "decimal"
-                                      }
+                                      inputMode={getAmountInputMode(
+                                        editTargetCurrency,
+                                        !isTransfer && editType === "adjustment",
+                                      )}
                                       className="tabular-mono"
                                       value={editAmount}
                                       onChange={(e) =>
