@@ -19,6 +19,7 @@ import {
   ICON_STROKE_WIDTH,
   TRANSACTION_TYPE_ICONS,
 } from "@/components/ui/icons";
+import { InlineNotice } from "@/components/ui/inline-notice";
 import { Input } from "@/components/ui/input";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Select, type SelectOption } from "@/components/ui/select";
@@ -32,6 +33,7 @@ import {
   formatTransactionGroupDate,
   getMonthSelectOptions,
 } from "@/lib/date";
+import { ACCOUNT_TYPE_LABELS } from "@/lib/ledger-constants";
 import {
   MOTION_ROW_EXIT_MS,
   MOTION_TAP_DELAY_MS,
@@ -70,15 +72,6 @@ const EDIT_TYPE_OPTIONS: ReadonlyArray<SelectOption> = [
   { value: "income", label: "Income" },
   { value: "adjustment", label: "Adjustment" },
 ];
-
-const ACCOUNT_TYPE_LABELS: Record<Account["type"], string> = {
-  e_wallet: "E-wallet",
-  bank: "Bank",
-  cash: "Cash",
-  savings: "Savings",
-  credit: "Credit card",
-  other: "Other",
-};
 
 export interface TransactionsViewProps {
   defaultCurrency: string;
@@ -463,18 +456,22 @@ export function TransactionsView({
 
   if (accounts.length === 0) {
     return (
-      <section className="space-y-4 border-t border-b border-border py-10 text-center">
-        <h1
-          id="transactions-heading"
-          tabIndex={-1}
-          className="text-xl font-semibold focus:outline-none"
-        >
-          Add an account first
-        </h1>
-        <p className="mx-auto max-w-[44ch] text-sm text-muted-foreground">
-          Transactions and transfers belong to your wallets or bank accounts.
-        </p>
-        <Button onClick={onGoToAccounts}>Go to Accounts</Button>
+      <section className="space-y-3 rounded-lg border border-border bg-surface p-6">
+        <div className="space-y-1">
+          <h1
+            id="transactions-heading"
+            tabIndex={-1}
+            className="text-xl font-semibold focus:outline-none"
+          >
+            Add an account first
+          </h1>
+          <p className="max-w-[52ch] text-sm text-muted-foreground">
+            Transactions and transfers belong to your wallets or bank accounts.
+          </p>
+        </div>
+        <Button size="sm" onClick={onGoToAccounts}>
+          Go to Accounts
+        </Button>
       </section>
     );
   }
@@ -690,11 +687,7 @@ export function TransactionsView({
         </div>
       </div>
 
-      {error && (
-        <p role="alert" className="border-l-2 border-destructive pl-3 text-sm text-destructive">
-          {error}
-        </p>
-      )}
+      {error && <InlineNotice tone="error">{error}</InlineNotice>}
 
       {showForm && (
         <TransactionEntryForm
@@ -713,25 +706,29 @@ export function TransactionsView({
       {loading && transactions.length === 0 ? (
         <TransactionsSkeleton />
       ) : transactions.length === 0 ? (
-        <div className="space-y-3 rounded-lg border border-border bg-surface py-10 text-center">
-          <p className="text-sm font-medium text-foreground">
-            No transactions for {month}.
-          </p>
-          <p className="text-sm text-muted-foreground">
-            Record an expense, income, or transfer to keep your balances current.
-          </p>
+        <div className="space-y-3 rounded-lg border border-border bg-surface p-6">
+          <div className="space-y-1">
+            <p className="text-sm font-medium text-foreground">
+              No transactions for {month}
+            </p>
+            <p className="text-xs text-muted-foreground">
+              Record an expense, income, or transfer to keep your balances current.
+            </p>
+          </div>
           <Button size="sm" onClick={() => setShowForm(true)}>
             Add transaction
           </Button>
         </div>
       ) : filteredTransactions.length === 0 ? (
-        <div className="space-y-3 rounded-lg border border-border bg-surface py-10 text-center">
-          <p className="text-sm font-medium text-foreground">
-            No matching transactions.
-          </p>
-          <p className="text-sm text-muted-foreground">
-            Try clearing your search or choosing another entry type.
-          </p>
+        <div className="space-y-3 rounded-lg border border-border bg-surface p-6">
+          <div className="space-y-1">
+            <p className="text-sm font-medium text-foreground">
+              No matching transactions
+            </p>
+            <p className="text-xs text-muted-foreground">
+              Try clearing your search or choosing another entry type.
+            </p>
+          </div>
           <Button
             variant="outline"
             size="sm"
@@ -1046,13 +1043,13 @@ export function TransactionsView({
                                   </p>
                                 )}
                                 {editError && (
-                                  <p
+                                  <InlineNotice
                                     id={`edit-tx-error-${tx.id}`}
-                                    role="alert"
-                                    className="border-l-2 border-destructive pl-3 text-sm text-destructive"
+                                    tone="error"
+                                    size="compact"
                                   >
                                     {editError}
-                                  </p>
+                                  </InlineNotice>
                                 )}
                                 <div className="grid gap-3 sm:grid-cols-2">
                                   {!isTransfer && (

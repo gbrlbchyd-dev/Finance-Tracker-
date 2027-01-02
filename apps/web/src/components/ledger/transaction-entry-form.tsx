@@ -8,6 +8,7 @@ import {
 } from "@finance-tracker/shared";
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
+import { InlineNotice } from "@/components/ui/inline-notice";
 import { Input } from "@/components/ui/input";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Select, type SelectOption } from "@/components/ui/select";
@@ -18,18 +19,10 @@ import {
   generateIdempotencyKey,
 } from "@/lib/api";
 import { getLocalDateIso } from "@/lib/date";
+import { ACCOUNT_TYPE_LABELS } from "@/lib/ledger-constants";
 
 export type EntryMode = NonTransferTransactionType | "transfer";
 type ErrorField = "amount" | "account" | "toAccount" | null;
-
-const ACCOUNT_TYPE_LABELS: Record<Account["type"], string> = {
-  e_wallet: "E-wallet",
-  bank: "Bank",
-  cash: "Cash",
-  savings: "Savings",
-  credit: "Credit card",
-  other: "Other",
-};
 
 const INLINE_MODE_OPTIONS: ReadonlyArray<{ value: EntryMode; label: string }> = [
   { value: "expense", label: "Expense" },
@@ -447,13 +440,9 @@ export function TransactionEntryForm({
       )}
 
       {error && (
-        <p
-          id={errorId}
-          role="alert"
-          className="border-l-2 border-destructive pl-3 text-sm text-destructive"
-        >
+        <InlineNotice id={errorId} tone="error">
           {error}
-        </p>
+        </InlineNotice>
       )}
 
       {isQuickAdd ? (

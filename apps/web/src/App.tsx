@@ -51,6 +51,7 @@ import { ProfilePreferencesPanel } from "@/components/security/profile-preferenc
 import { AppFooter, LandingFooter } from "@/components/layout/footers";
 import { Button } from "@/components/ui/button";
 import { ICON_STROKE_WIDTH } from "@/components/ui/icons";
+import { InlineNotice } from "@/components/ui/inline-notice";
 import { AccountMenu } from "@/components/ui/account-menu";
 import {
   ThemePreferenceSelector,
@@ -1082,12 +1083,7 @@ export function App() {
               )}
 
               {ledgerError && (
-                <p
-                  role="alert"
-                  className="border-l-2 border-destructive pl-3 text-sm text-destructive"
-                >
-                  {ledgerError}
-                </p>
+                <InlineNotice tone="error">{ledgerError}</InlineNotice>
               )}
 
               {activeTab === "overview" && (

@@ -16,6 +16,7 @@ import {
   ICON_STROKE_WIDTH,
   TRANSACTION_TYPE_ICONS,
 } from "@/components/ui/icons";
+import { InlineNotice } from "@/components/ui/inline-notice";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { DashboardSkeleton } from "@/components/ui/skeleton";
 import { scrollIntoViewCalm } from "@/lib/motion";
@@ -410,8 +411,8 @@ export function DashboardView({
               {formatMinor(safeToSpend.safeToSpendMinor, currency)}
             </p>
             {isPaydayOverdue ? (
-              <div className="space-y-2 border-l-2 border-warning pl-3 pt-1">
-                <p className="text-xs font-medium text-warning">
+              <InlineNotice tone="warning" size="compact" className="space-y-2 py-0.5">
+                <p className="font-medium text-warning">
                   Payday date passed ({summary.payCycleNextDate}). Bills due after it aren&apos;t reserved yet.
                 </p>
                 <div className="flex flex-wrap items-center gap-2">
@@ -429,13 +430,13 @@ export function DashboardView({
                     <button
                       type="button"
                       onClick={onGoToSecurity}
-                      className="motion-crisp inline-flex min-h-11 items-center px-2 text-xs font-medium text-primary-text underline-offset-4 hover:underline"
+                      className="motion-crisp inline-flex min-h-11 items-center px-2 text-xs font-medium text-primary-text underline-offset-4 hover:underline motion-safe:active:scale-[0.98]"
                     >
                       Edit date
                     </button>
                   )}
                 </div>
-              </div>
+              </InlineNotice>
             ) : (
               <p className="tabular-mono text-xs text-muted-foreground">
                 {formatPaydayLabel(summary.payCycleNextDate, summary.daysUntilPayday)}
@@ -455,9 +456,9 @@ export function DashboardView({
         </div>
 
         {isNegative && (
-          <p className="border-l-2 border-destructive pl-3 text-sm text-destructive">
+          <InlineNotice tone="error">
             Upcoming bills due before payday exceed your liquid balance.
-          </p>
+          </InlineNotice>
         )}
 
         <InteractiveCashflowChart

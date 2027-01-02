@@ -8,6 +8,7 @@ import { Check, Download, Upload } from "lucide-react";
 import { useRef, useState, type ChangeEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { ICON_STROKE_WIDTH } from "@/components/ui/icons";
+import { InlineNotice } from "@/components/ui/inline-notice";
 import { Select } from "@/components/ui/select";
 import { ApiClientError, downloadExportFile, importBackup } from "@/lib/api";
 import { useTransientConfirm } from "@/lib/motion";
@@ -146,23 +147,9 @@ export function DataExportPanel({ onRestored }: DataExportPanelProps = {}) {
         </p>
       </div>
 
-      {error && (
-        <p
-          role="alert"
-          className="border-l-2 border-destructive pl-3 text-sm text-destructive"
-        >
-          {error}
-        </p>
-      )}
+      {error && <InlineNotice tone="error">{error}</InlineNotice>}
 
-      {status && (
-        <p
-          role="status"
-          className="border-l-2 border-primary pl-3 text-sm text-foreground"
-        >
-          {status}
-        </p>
-      )}
+      {status && <InlineNotice tone="info">{status}</InlineNotice>}
 
       <div className="space-y-4 border-t border-b border-border py-4">
         <div className="flex flex-wrap items-center justify-between gap-3">

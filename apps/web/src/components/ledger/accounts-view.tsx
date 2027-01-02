@@ -15,6 +15,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { SegmentedShareBar } from "@/components/ui/data-viz";
 import { ACCOUNT_TYPE_ICONS, ICON_STROKE_WIDTH } from "@/components/ui/icons";
+import { InlineNotice } from "@/components/ui/inline-notice";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { AccountsSkeleton } from "@/components/ui/skeleton";
@@ -26,32 +27,12 @@ import {
   deleteCategory,
   updateAccount,
 } from "@/lib/api";
+import {
+  ACCOUNT_TYPE_LABELS,
+  ACCOUNT_TYPE_OPTIONS as ACCOUNT_TYPES,
+  STARTER_CATEGORIES,
+} from "@/lib/ledger-constants";
 import { MOTION_ROW_EXIT_MS } from "@/lib/motion";
-
-const STARTER_CATEGORIES: ReadonlyArray<{ name: string; kind: CategoryKind }> = [
-  { name: "Food & Groceries", kind: "expense" },
-  { name: "Bills & Utilities", kind: "expense" },
-  { name: "Transport", kind: "expense" },
-  { name: "Salary", kind: "income" },
-];
-
-const ACCOUNT_TYPE_LABELS: Record<AccountType, string> = {
-  e_wallet: "E-wallet",
-  bank: "Bank",
-  cash: "Cash",
-  savings: "Savings",
-  credit: "Credit card",
-  other: "Other",
-};
-
-const ACCOUNT_TYPES: ReadonlyArray<{ value: AccountType; label: string }> = [
-  { value: "e_wallet", label: ACCOUNT_TYPE_LABELS.e_wallet },
-  { value: "bank", label: ACCOUNT_TYPE_LABELS.bank },
-  { value: "cash", label: ACCOUNT_TYPE_LABELS.cash },
-  { value: "savings", label: ACCOUNT_TYPE_LABELS.savings },
-  { value: "credit", label: ACCOUNT_TYPE_LABELS.credit },
-  { value: "other", label: ACCOUNT_TYPE_LABELS.other },
-];
 
 const CURRENCY_OPTIONS = SUPPORTED_CURRENCIES.map((code) => ({
   value: code,
@@ -499,13 +480,9 @@ export function AccountsView({
         )}
 
         {error && (
-          <p
-            id="accounts-error"
-            role="alert"
-            className="border-l-2 border-destructive pl-3 text-sm text-destructive"
-          >
+          <InlineNotice id="accounts-error" tone="error">
             {error}
-          </p>
+          </InlineNotice>
         )}
 
         {showAddForm && (
@@ -620,13 +597,15 @@ export function AccountsView({
         {loading && accounts.length === 0 ? (
           <AccountsSkeleton />
         ) : accounts.length === 0 ? (
-          <div className="space-y-3 rounded-lg border border-border bg-surface py-10 text-center">
-            <p className="text-sm font-medium text-foreground">
-              No accounts yet.
-            </p>
-            <p className="text-sm text-muted-foreground">
-              Add a wallet, bank account, or cash balance to start tracking.
-            </p>
+          <div className="space-y-3 rounded-lg border border-border bg-surface p-6">
+            <div className="space-y-1">
+              <p className="text-sm font-medium text-foreground">
+                No accounts yet
+              </p>
+              <p className="text-xs text-muted-foreground">
+                Add a wallet, bank account, or cash balance to start tracking.
+              </p>
+            </div>
             <Button size="sm" onClick={() => setShowAddForm(true)}>
               Add your first account
             </Button>
@@ -691,13 +670,13 @@ export function AccountsView({
                       className="reveal-discrete space-y-3 border-l-2 border-primary bg-background p-4"
                     >
                       {editError && (
-                        <p
+                        <InlineNotice
                           id={`edit-acc-error-${account.id}`}
-                          role="alert"
-                          className="border-l-2 border-destructive pl-3 text-xs text-destructive"
+                          tone="error"
+                          size="compact"
                         >
                           {editError}
-                        </p>
+                        </InlineNotice>
                       )}
                       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                         <div className="space-y-1 sm:col-span-2">

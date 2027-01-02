@@ -32,6 +32,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { EditorialDialog } from "@/components/ui/dialog";
 import { ICON_STROKE_WIDTH } from "@/components/ui/icons";
+import { InlineNotice } from "@/components/ui/inline-notice";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { BillsSkeleton } from "@/components/ui/skeleton";
@@ -622,28 +623,14 @@ export function RecurringBillsSection({
             setShowAddForm((prev) => !prev);
           }}
         >
-          <Plus className="h-4 w-4" aria-hidden="true" />
+          <Plus className="h-4 w-4" strokeWidth={ICON_STROKE_WIDTH} aria-hidden="true" />
           {showAddForm ? "Close" : "Add bill"}
         </Button>
       </div>
 
-      {error && (
-        <p
-          role="alert"
-          className="border-l-2 border-destructive pl-3 text-sm text-destructive"
-        >
-          {error}
-        </p>
-      )}
+      {error && <InlineNotice tone="error">{error}</InlineNotice>}
 
-      {notice && (
-        <p
-          role="status"
-          className="border-l-2 border-primary pl-3 text-sm text-foreground"
-        >
-          {notice}
-        </p>
-      )}
+      {notice && <InlineNotice tone="info">{notice}</InlineNotice>}
 
       {showAddForm && (
         <form
@@ -772,7 +759,7 @@ export function RecurringBillsSection({
       {loading && upcomingBills.length === 0 ? (
         <BillsSkeleton />
       ) : upcomingBills.length === 0 ? (
-        <div className="space-y-2 border-t border-b border-border py-5">
+        <div className="space-y-1 rounded-lg border border-border bg-surface p-6">
           <p className="text-sm font-medium text-foreground">
             No active bills yet
           </p>
@@ -1222,12 +1209,9 @@ export function RecurringBillsSection({
               )}
 
               {payDialogError && (
-                <p
-                  role="alert"
-                  className="border-l-2 border-destructive pl-3 text-xs text-destructive"
-                >
+                <InlineNotice tone="error" size="compact">
                   {payDialogError}
-                </p>
+                </InlineNotice>
               )}
 
               <div className="flex flex-wrap justify-end gap-2 border-t border-border pt-4">

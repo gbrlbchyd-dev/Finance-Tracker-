@@ -29,10 +29,17 @@ import {
   SegmentedShareBar,
 } from "../ui/data-viz";
 import { EditorialDialog } from "../ui/dialog";
+import { InlineNotice } from "../ui/inline-notice";
+import { PasswordInput } from "../ui/password-input";
 import { SegmentedControl } from "../ui/segmented-control";
 import { Select } from "../ui/select";
 import { DashboardSkeleton, TransactionsSkeleton } from "../ui/skeleton";
 import { ThemePreferenceSelector, ThemeToggleButton } from "../ui/theme-toggle";
+import {
+  ACCOUNT_TYPE_LABELS,
+  HATCHED_TONE_CLASSES,
+  STARTER_CATEGORIES,
+} from "../../lib/ledger-constants";
 
 function makeSummary(overrides: Partial<DashboardSummaryResponse> = {}): DashboardSummaryResponse {
   return {
@@ -638,4 +645,60 @@ describe("SSR component render smoke tests", () => {
     expect(privacyHtml).not.toContain("text-[11px]");
     expect(securityHtml).not.toContain("text-[11px]");
   });
+
+  it("renders shared polish primitives and central ledger constants consistently", () => {
+    const errorNoticeHtml = renderToStaticMarkup(
+      createElement(InlineNotice, {
+        tone: "error",
+        size: "compact",
+        reveal: true,
+        children: "Enter a valid amount.",
+      }),
+    );
+    expect(errorNoticeHtml).toContain('role="alert"');
+    expect(errorNoticeHtml).toContain("border-destructive");
+    expect(errorNoticeHtml).toContain("text-xs");
+    expect(errorNoticeHtml).toContain("reveal-discrete");
+    expect(errorNoticeHtml).toContain("Enter a valid amount.");
+
+    const infoNoticeHtml = renderToStaticMarkup(
+      createElement(InlineNotice, {
+        tone: "info",
+        children: "Changes saved.",
+      }),
+    );
+    expect(infoNoticeHtml).toContain('role="status"');
+    expect(infoNoticeHtml).toContain("border-primary");
+    expect(infoNoticeHtml).toContain("text-sm");
+
+    const warningNoticeHtml = renderToStaticMarkup(
+      createElement(InlineNotice, {
+        tone: "warning",
+        children: "Payday date is in the past.",
+      }),
+    );
+    expect(warningNoticeHtml).toContain('role="status"');
+    expect(warningNoticeHtml).toContain("border-warning");
+
+    const passwordHtml = renderToStaticMarkup(
+      createElement(PasswordInput, {
+        id: "test-password",
+        autoComplete: "current-password",
+      }),
+    );
+    expect(passwordHtml).toContain('id="test-password"');
+    expect(passwordHtml).toContain('type="password"');
+    expect(passwordHtml).toContain('aria-controls="test-password"');
+    expect(passwordHtml).toContain('aria-pressed="false"');
+    expect(passwordHtml).toContain('aria-label="Show password"');
+    expect(passwordHtml).toContain("min-h-11 min-w-11");
+    expect(passwordHtml).toContain("pr-12");
+
+    expect(ACCOUNT_TYPE_LABELS.credit).toBe("Credit card");
+    expect(STARTER_CATEGORIES).toHaveLength(4);
+    expect(HATCHED_TONE_CLASSES.calm).toBe("bar-hatched-primary");
+    expect(HATCHED_TONE_CLASSES.warn).toBe("bar-hatched-warning");
+    expect(HATCHED_TONE_CLASSES.over).toBe("bar-hatched-destructive");
+  });
 });
+
