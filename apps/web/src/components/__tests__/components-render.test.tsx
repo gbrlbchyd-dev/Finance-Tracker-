@@ -2,7 +2,11 @@ import type { DashboardSummaryResponse } from "@finance-tracker/shared";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import { AuthScreen } from "../auth/auth-screen";
 import { DashboardView } from "../dashboard/dashboard-view";
+import { LandingMobileBar, LandingPage } from "../landing/landing-page";
+import { LandingFooter } from "../layout/footers";
+import { OnboardingFlow } from "../onboarding/onboarding-flow";
 import { DataExportPanel } from "../security/data-export-panel";
 import { TrustDialogs } from "../security/trust-dialogs";
 import {
@@ -266,5 +270,60 @@ describe("SSR component render smoke tests", () => {
     );
     expect(themeHtml).toContain("motion-theme-icon");
     expect(themeHtml).toContain("Switch to dark theme");
+  });
+
+  it("renders audited LandingPage, LandingMobileBar, LandingFooter, OnboardingFlow, and AuthScreen", () => {
+    const landingHtml = renderToStaticMarkup(
+      createElement(LandingPage, {
+        serverStatus: "ready",
+        serverError: null,
+        onRetryServer: () => undefined,
+        onGetStarted: () => undefined,
+      }),
+    );
+    expect(landingHtml).toContain("Authenticator 2FA");
+    expect(landingHtml).not.toContain("text-[11px]");
+    expect(landingHtml).not.toContain("Create your account");
+    expect(landingHtml).toContain("6-month example in PHP");
+
+    const mobileBarHtml = renderToStaticMarkup(
+      createElement(LandingMobileBar, { onGetStarted: () => undefined }),
+    );
+    expect(mobileBarHtml).toContain("Get started free");
+    expect(mobileBarHtml).toContain("Try the demo");
+
+    const footerHtml = renderToStaticMarkup(
+      createElement(LandingFooter, {
+        onOpenSignIn: () => undefined,
+        onOpenCreateAccount: () => undefined,
+      }),
+    );
+    expect(footerHtml).toContain("© 2027");
+    expect(footerHtml).not.toContain("© 2026");
+    // Privacy / Data & Security appear once each (Trust column only)
+    expect(footerHtml.match(/>Privacy</g)?.length).toBe(1);
+    expect(footerHtml.match(/>Data &amp; Security</g)?.length).toBe(1);
+
+    const onboardingHtml = renderToStaticMarkup(
+      createElement(OnboardingFlow, {
+        initialCurrency: "PHP",
+        onCompleted: () => undefined,
+      }),
+    );
+    expect(onboardingHtml).toContain('aria-valuetext="Step 1 of 3"');
+    expect(onboardingHtml).toContain("Encrypted in transit");
+
+    const authHtml = renderToStaticMarkup(
+      createElement(AuthScreen, {
+        initialMode: "login",
+        onAuthenticated: () => undefined,
+      }),
+    );
+    expect(authHtml).toContain('aria-controls="auth-password"');
+    expect(authHtml).toContain('autocapitalize="none"');
+    expect(authHtml).toContain('spellcheck="false"');
+    expect(authHtml).not.toContain("Format: you@example.com");
+    expect(authHtml).not.toContain("Private sign-in");
+    expect(authHtml).not.toContain('role="alert"');
   });
 });

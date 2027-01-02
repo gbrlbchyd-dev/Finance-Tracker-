@@ -1,6 +1,7 @@
 import { ArrowLeft, Eye, EyeOff } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
+import { ICON_STROKE_WIDTH } from "@/components/ui/icons";
 import { Input } from "@/components/ui/input";
 import {
   ApiClientError,
@@ -92,6 +93,14 @@ export function AuthScreen({
 
   const inMfaStep = mfaRequired || googleMfaMode;
 
+  useEffect(() => {
+    if (!inMfaStep) {
+      return;
+    }
+    const targetId = useRecoveryCode ? "recovery-code" : "mfa-code";
+    document.getElementById(targetId)?.focus();
+  }, [inMfaStep, useRecoveryCode]);
+
   const emailError =
     touchedEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())
       ? "Enter an email address in the format you@example.com."
@@ -154,12 +163,15 @@ export function AuthScreen({
 
     const normalizedEmail = email.trim().toLowerCase();
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
+      document.getElementById("auth-email")?.focus();
       return;
     }
     if (mode === "register" && password.length < 10) {
+      document.getElementById("auth-password")?.focus();
       return;
     }
     if (mode === "login" && password.length === 0) {
+      document.getElementById("auth-password")?.focus();
       return;
     }
 
@@ -228,9 +240,13 @@ export function AuthScreen({
           <button
             type="button"
             onClick={onBackToLanding}
-            className="motion-crisp inline-flex min-h-11 items-center gap-1.5 text-sm font-medium text-muted-foreground hover:text-foreground"
+            className="motion-crisp inline-flex min-h-11 items-center gap-1.5 rounded-md pr-2 text-sm font-medium text-muted-foreground hover:text-foreground motion-safe:active:scale-[0.98]"
           >
-            <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+            <ArrowLeft
+              className="h-4 w-4"
+              strokeWidth={ICON_STROKE_WIDTH}
+              aria-hidden="true"
+            />
             Back to overview
           </button>
         </div>
@@ -260,7 +276,7 @@ export function AuthScreen({
       {serverStatus === "warming" && !submitting && (
         <div
           aria-live="polite"
-          className="space-y-2 border-t border-border pt-3 text-xs text-muted-foreground"
+          className="reveal-discrete space-y-2 border-t border-border pt-3 text-xs text-muted-foreground"
         >
           <p>Waking up server… this takes a few seconds on first load.</p>
           <div className="wake-rail" aria-hidden="true" />
@@ -270,7 +286,7 @@ export function AuthScreen({
       {serverStatus === "error" && !submitting && (
         <div
           role="status"
-          className="space-y-2 border-l-2 border-warning pl-3 text-sm text-foreground"
+          className="reveal-discrete space-y-2 border-l-2 border-warning pl-3 text-sm text-foreground"
         >
           <p className="font-medium">Connection check paused</p>
           <p className="text-xs text-muted-foreground">
@@ -302,8 +318,8 @@ export function AuthScreen({
             onClick={() => switchMode("login")}
             className={
               mode === "login"
-                ? "motion-crisp min-h-11 border-b-2 border-primary pb-2 text-sm font-medium text-foreground"
-                : "motion-crisp min-h-11 border-b-2 border-transparent pb-2 text-sm font-medium text-muted-foreground hover:text-foreground"
+                ? "motion-crisp min-h-11 border-b-2 border-primary pb-2 text-sm font-medium text-foreground motion-safe:active:scale-[0.98]"
+                : "motion-crisp min-h-11 border-b-2 border-transparent pb-2 text-sm font-medium text-muted-foreground hover:text-foreground motion-safe:active:scale-[0.98]"
             }
           >
             Sign in
@@ -314,8 +330,8 @@ export function AuthScreen({
             onClick={() => switchMode("register")}
             className={
               mode === "register"
-                ? "motion-crisp min-h-11 border-b-2 border-primary pb-2 text-sm font-medium text-foreground"
-                : "motion-crisp min-h-11 border-b-2 border-transparent pb-2 text-sm font-medium text-muted-foreground hover:text-foreground"
+                ? "motion-crisp min-h-11 border-b-2 border-primary pb-2 text-sm font-medium text-foreground motion-safe:active:scale-[0.98]"
+                : "motion-crisp min-h-11 border-b-2 border-transparent pb-2 text-sm font-medium text-muted-foreground hover:text-foreground motion-safe:active:scale-[0.98]"
             }
           >
             Create account
@@ -327,7 +343,7 @@ export function AuthScreen({
         <div className="space-y-4">
           <a
             href={getGoogleAuthStartUrl()}
-            className="motion-crisp inline-flex min-h-11 w-full items-center justify-center gap-2.5 rounded-md border border-border-control bg-surface px-4 py-2 text-sm font-medium text-foreground hover:bg-muted"
+            className="motion-crisp inline-flex min-h-11 w-full items-center justify-center gap-2.5 rounded-md border border-border-control bg-surface px-4 py-2 text-sm font-medium text-foreground hover:bg-muted motion-safe:active:scale-[0.98]"
           >
             <GoogleMark />
             <span>Continue with Google</span>
@@ -343,28 +359,30 @@ export function AuthScreen({
 
       <form onSubmit={handleSubmit} noValidate className="space-y-5">
         {!inMfaStep ? (
-          <>
+          <div key="creds" className="reveal-discrete space-y-5">
             <div className="space-y-1.5">
               <label htmlFor="auth-email" className="block text-sm font-medium">
                 Email address
               </label>
-              <p id="auth-email-hint" className="text-xs text-muted-foreground">
-                Format: you@example.com
-              </p>
               <Input
                 id="auth-email"
                 name="email"
                 type="email"
                 required
                 autoComplete="email"
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
                 enterKeyHint="next"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                onBlur={() => setTouchedEmail(true)}
+                onBlur={() => {
+                  if (email.trim().length > 0) {
+                    setTouchedEmail(true);
+                  }
+                }}
                 aria-invalid={emailError ? "true" : undefined}
-                aria-describedby={
-                  emailError ? "auth-email-hint auth-email-error" : "auth-email-hint"
-                }
+                aria-describedby={emailError ? "auth-email-error" : undefined}
                 placeholder="you@example.com"
               />
               {emailError && (
@@ -396,7 +414,11 @@ export function AuthScreen({
                   enterKeyHint="done"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  onBlur={() => setTouchedPassword(true)}
+                  onBlur={() => {
+                    if (password.length > 0) {
+                      setTouchedPassword(true);
+                    }
+                  }}
                   aria-invalid={passwordError ? "true" : undefined}
                   aria-describedby={
                     [
@@ -411,14 +433,23 @@ export function AuthScreen({
                 <button
                   type="button"
                   aria-label={showPassword ? "Hide password" : "Show password"}
+                  aria-controls="auth-password"
                   aria-pressed={showPassword}
                   onClick={() => setShowPassword((prev) => !prev)}
-                  className="motion-crisp absolute right-0 inline-flex min-h-11 min-w-11 items-center justify-center rounded-md text-muted-foreground hover:text-foreground"
+                  className="motion-crisp absolute right-0 inline-flex min-h-11 min-w-11 items-center justify-center rounded-md text-muted-foreground hover:text-foreground motion-safe:active:scale-[0.98]"
                 >
                   {showPassword ? (
-                    <EyeOff className="h-4 w-4" aria-hidden="true" />
+                    <EyeOff
+                      className="h-4 w-4"
+                      strokeWidth={ICON_STROKE_WIDTH}
+                      aria-hidden="true"
+                    />
                   ) : (
-                    <Eye className="h-4 w-4" aria-hidden="true" />
+                    <Eye
+                      className="h-4 w-4"
+                      strokeWidth={ICON_STROKE_WIDTH}
+                      aria-hidden="true"
+                    />
                   )}
                 </button>
               </div>
@@ -428,11 +459,11 @@ export function AuthScreen({
                 </p>
               )}
             </div>
-          </>
+          </div>
         ) : (
-          <div className="space-y-4">
+          <div key="mfa" className="reveal-discrete space-y-4">
             {!useRecoveryCode ? (
-              <div className="space-y-1.5">
+              <div key="totp" className="reveal-discrete space-y-1.5">
                 <label htmlFor="mfa-code" className="block text-sm font-medium">
                   6-digit authenticator code
                 </label>
@@ -452,13 +483,18 @@ export function AuthScreen({
                   onChange={(e) =>
                     setTotpCode(e.target.value.replace(/\D/g, "").slice(0, 6))
                   }
-                  aria-describedby="mfa-code-hint"
+                  aria-invalid={errorMessage ? "true" : undefined}
+                  aria-describedby={
+                    errorMessage
+                      ? "mfa-code-hint auth-form-error"
+                      : "mfa-code-hint"
+                  }
                   className="tabular-mono tracking-widest"
                   placeholder="000000"
                 />
               </div>
             ) : (
-              <div className="space-y-1.5">
+              <div key="recovery" className="reveal-discrete space-y-1.5">
                 <label
                   htmlFor="recovery-code"
                   className="block text-sm font-medium"
@@ -476,11 +512,19 @@ export function AuthScreen({
                   name="recoveryCode"
                   type="text"
                   autoComplete="off"
+                  autoCapitalize="characters"
+                  autoCorrect="off"
+                  spellCheck={false}
                   enterKeyHint="done"
                   required
                   value={recoveryCode}
                   onChange={(e) => setRecoveryCode(e.target.value.toUpperCase())}
-                  aria-describedby="recovery-code-hint"
+                  aria-invalid={errorMessage ? "true" : undefined}
+                  aria-describedby={
+                    errorMessage
+                      ? "recovery-code-hint auth-form-error"
+                      : "recovery-code-hint"
+                  }
                   className="tabular-mono tracking-wider"
                   placeholder="ABCDE-23456"
                 />
@@ -495,7 +539,7 @@ export function AuthScreen({
                   setErrorMessage(null);
                   setErrorRequestId(null);
                 }}
-                className="min-h-11 text-primary-text underline underline-offset-4 hover:opacity-80"
+                className="motion-crisp min-h-11 rounded-md text-primary-text underline underline-offset-4 hover:opacity-80 motion-safe:active:scale-[0.98]"
               >
                 {useRecoveryCode
                   ? "Use authenticator app code"
@@ -511,7 +555,7 @@ export function AuthScreen({
                   setErrorMessage(null);
                   setErrorRequestId(null);
                 }}
-                className="min-h-11 text-muted-foreground hover:text-foreground"
+                className="motion-crisp min-h-11 rounded-md px-2 text-muted-foreground hover:text-foreground motion-safe:active:scale-[0.98]"
               >
                 Back
               </button>
@@ -521,6 +565,7 @@ export function AuthScreen({
 
         {errorMessage && (
           <div
+            id="auth-form-error"
             role="alert"
             className="reveal-discrete space-y-1 border-l-2 border-destructive pl-3 text-sm text-destructive"
           >
@@ -562,8 +607,7 @@ export function AuthScreen({
 
       <p className="flex flex-wrap gap-x-4 gap-y-1 border-t border-border pt-4 text-xs text-muted-foreground">
         <span>Encrypted in transit</span>
-        <span>Private sign-in</span>
-        <span>No bank logins required</span>
+        <span>No ads or tracking scripts</span>
       </p>
     </section>
   );
