@@ -10,8 +10,10 @@ import {
 } from "@finance-tracker/shared";
 import { Hono } from "hono";
 import type { AuthRepository } from "../lib/auth-types.js";
+import { extractRequestMeta } from "../lib/client-meta.js";
 import { serializeCsv } from "../lib/csv.js";
 import { AppError } from "../lib/errors.js";
+import type { Logger } from "../lib/logger.js";
 import type { Slice5Repository } from "../lib/slice5-types.js";
 import {
   createSessionAuthMiddleware,
@@ -97,15 +99,19 @@ export function createExportRoutes(options: {
   authRepo: AuthRepository;
   slice5Repo: Slice5Repository;
   cookieSecure: boolean;
+  logger?: Logger;
+  trustCfHeader?: boolean;
   rateLimitMax?: number;
   now?: () => number;
 }): Hono<{ Variables: AuthVariables }> {
   const router = new Hono<{ Variables: AuthVariables }>();
   const nowFn = options.now ?? (() => Date.now());
+  const trustCfHeader = options.trustCfHeader ?? false;
   const exportLimiter = createRateLimiter({
     keyPrefix: "export",
     max: options.rateLimitMax ?? 10,
     windowMs: 15 * 60 * 1000,
+    trustCfHeader,
     keyFn: (c) => {
       const user = (c.get as (key: string) => unknown)("authUser") as
         | { id?: string }
@@ -134,6 +140,23 @@ export function createExportRoutes(options: {
       exportedAt,
     );
     const payload = ExportJsonResponseSchema.parse(snapshot);
+
+    if (options.authRepo.recordSecurityEvent) {
+      const meta = extractRequestMeta(c, { trustCfHeader });
+      void options.authRepo
+        .recordSecurityEvent({
+          userId: user.id,
+          eventType: "export_downloaded",
+          ipHint: meta.ipHint,
+          userAgent: meta.userAgent,
+        })
+        .catch(() => undefined);
+    }
+    options.logger?.info("Data backup exported", {
+      requestId: c.get("requestId"),
+      userId: user.id,
+      format: "json",
+    });
 
     c.header(
       "Content-Disposition",
@@ -171,6 +194,24 @@ export function createExportRoutes(options: {
       data = await options.slice5Repo.getExportSnapshot(user.id, exportedAt);
     }
     const csv = renderCsvForDataset(data, parsedDataset.data);
+
+    if (options.authRepo.recordSecurityEvent) {
+      const meta = extractRequestMeta(c, { trustCfHeader });
+      void options.authRepo
+        .recordSecurityEvent({
+          userId: user.id,
+          eventType: "export_downloaded",
+          ipHint: meta.ipHint,
+          userAgent: meta.userAgent,
+        })
+        .catch(() => undefined);
+    }
+    options.logger?.info("Data backup exported", {
+      requestId: c.get("requestId"),
+      userId: user.id,
+      format: "csv",
+      dataset: parsedDataset.data,
+    });
 
     c.header("Content-Type", "text/csv; charset=utf-8");
     c.header(
@@ -238,6 +279,23 @@ export function createExportRoutes(options: {
       parsed.data.backup,
       parsed.data.mode,
     );
+    if (parsed.data.mode === "commit") {
+      if (options.authRepo.recordSecurityEvent) {
+        const meta = extractRequestMeta(c, { trustCfHeader });
+        void options.authRepo
+          .recordSecurityEvent({
+            userId: user.id,
+            eventType: "backup_imported",
+            ipHint: meta.ipHint,
+            userAgent: meta.userAgent,
+          })
+          .catch(() => undefined);
+      }
+      options.logger?.info("Data backup imported", {
+        requestId: c.get("requestId"),
+        userId: user.id,
+      });
+    }
     return c.json(ImportBackupResponseSchema.parse(result), 200);
   });
 

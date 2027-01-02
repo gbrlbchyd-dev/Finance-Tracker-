@@ -4,10 +4,11 @@ import {
   type AuthenticatedUser,
   type MeResponse,
 } from "@finance-tracker/shared";
-import { Check } from "lucide-react";
+import { Check, Download } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { EditorialDialog } from "@/components/ui/dialog";
+import { ICON_STROKE_WIDTH } from "@/components/ui/icons";
 import { InlineNotice } from "@/components/ui/inline-notice";
 import { Input } from "@/components/ui/input";
 import { PasswordInput } from "@/components/ui/password-input";
@@ -16,9 +17,13 @@ import {
   ApiClientError,
   changePassword,
   deleteOwnAccount,
+  downloadExportFile,
+  getGoogleDeleteReauthUrl,
   updateProfile,
 } from "@/lib/api";
 import { useTransientConfirm } from "@/lib/motion";
+
+const REAUTH_WINDOW_MS = 10 * 60 * 1000;
 
 const CURRENCY_OPTIONS = SUPPORTED_CURRENCIES.map((code) => ({
   value: code,
@@ -41,10 +46,23 @@ function formatPaydayPreview(isoDate: string): string | null {
   });
 }
 
+function isRecentAuth(isoTimestamp: string | undefined): boolean {
+  if (!isoTimestamp) {
+    return false;
+  }
+  const parsed = Date.parse(isoTimestamp);
+  if (Number.isNaN(parsed)) {
+    return false;
+  }
+  return Date.now() - parsed <= REAUTH_WINDOW_MS;
+}
+
 export interface ProfilePreferencesPanelProps {
   user: AuthenticatedUser;
   accountsCount?: number;
   billsCount?: number;
+  initialDeleteDialogOpen?: boolean;
+  reauthReady?: boolean;
   onSessionUpdated: (session: MeResponse) => Promise<void> | void;
   onAccountDeleted?: () => void;
 }
@@ -53,6 +71,8 @@ export function ProfilePreferencesPanel({
   user,
   accountsCount = 0,
   billsCount = 0,
+  initialDeleteDialogOpen = false,
+  reauthReady = false,
   onSessionUpdated,
   onAccountDeleted,
 }: ProfilePreferencesPanelProps) {
@@ -65,7 +85,7 @@ export function ProfilePreferencesPanel({
   const [error, setError] = useState<string | null>(null);
   const [paydayInvalid, setPaydayInvalid] = useState(false);
   const [confirmCurrencyOpen, setConfirmCurrencyOpen] = useState(false);
-  const saveConfirm = useTransientConfirm<"prefs">();
+  const saveConfirm = useTransientConfirm<"prefs" | "backup">();
 
   // Change password state
   const [currentPassword, setCurrentPassword] = useState("");
@@ -81,16 +101,27 @@ export function ProfilePreferencesPanel({
   >(null);
 
   // Delete account state
-  const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
+  const [deleteDialogOpen, setDeleteDialogOpen] = useState(initialDeleteDialogOpen);
   const [deletePassword, setDeletePassword] = useState("");
   const [showDeletePassword, setShowDeletePassword] = useState(false);
   const [deleteConfirmEmail, setDeleteConfirmEmail] = useState("");
   const [deleteTotp, setDeleteTotp] = useState("");
   const [deleteBusy, setDeleteBusy] = useState(false);
+  const [backupBusy, setBackupBusy] = useState(false);
+  const [backupError, setBackupError] = useState<string | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [deleteErrorField, setDeleteErrorField] = useState<
     "password" | "email" | "totp" | null
   >(null);
+
+  useEffect(() => {
+    if (initialDeleteDialogOpen) {
+      setDeleteDialogOpen(true);
+    }
+  }, [initialDeleteDialogOpen]);
+
+  const googleNeedsReauth =
+    !user.hasPassword && !reauthReady && !isRecentAuth(user.recentAuthAt);
 
   useEffect(() => {
     setDefaultCurrency(user.defaultCurrency);
@@ -556,17 +587,94 @@ export function ProfilePreferencesPanel({
       <EditorialDialog
         open={deleteDialogOpen}
         onClose={() => {
-          if (!deleteBusy) {
+          if (!deleteBusy && !backupBusy) {
             setDeleteDialogOpen(false);
           }
         }}
         title="Delete your account?"
-        description="This permanently deletes your accounts, transactions, bills, budgets, and sessions."
+        description="This immediately removes your profile, ledger entries, sessions, OAuth links, two-factor keys, and activity log from the live database."
       >
         <form onSubmit={handleDeleteAccount} noValidate className="space-y-4">
+          <div className="space-y-2 border-t border-b border-border py-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="space-y-0.5">
+                <p className="text-sm font-medium text-foreground">
+                  Save a copy first
+                </p>
+                <p className="text-xs text-muted-foreground">
+                  Export your accounts, transactions, bills, and budgets as JSON.
+                </p>
+              </div>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={backupBusy || deleteBusy}
+                onClick={async () => {
+                  setBackupBusy(true);
+                  setBackupError(null);
+                  try {
+                    await downloadExportFile("json");
+                    saveConfirm.trigger("backup");
+                  } catch (err) {
+                    setBackupError(
+                      err instanceof ApiClientError
+                        ? err.message
+                        : "Could not download backup right now.",
+                    );
+                  } finally {
+                    setBackupBusy(false);
+                  }
+                }}
+              >
+                <span className="motion-icon-swap h-3.5 w-3.5" aria-hidden="true">
+                  <span
+                    className="motion-icon-layer"
+                    data-active={saveConfirm.activeKey === "backup" ? "false" : "true"}
+                  >
+                    <Download className="h-3.5 w-3.5" strokeWidth={ICON_STROKE_WIDTH} />
+                  </span>
+                  <span
+                    className="motion-icon-layer text-primary-text"
+                    data-active={saveConfirm.activeKey === "backup" ? "true" : "false"}
+                  >
+                    <Check className="h-3.5 w-3.5" strokeWidth={2.25} />
+                  </span>
+                </span>
+                {backupBusy
+                  ? "Preparing…"
+                  : saveConfirm.activeKey === "backup"
+                    ? "Backup saved"
+                    : "Download JSON backup"}
+              </Button>
+            </div>
+            {backupError && (
+              <InlineNotice tone="error" size="compact">
+                {backupError}
+              </InlineNotice>
+            )}
+            <p className="text-xs text-muted-foreground">
+              Live database deletion is permanent. If automated database backups are enabled by the host, encrypted copies rotate off automatically.
+            </p>
+          </div>
+
           {deleteError && (
             <InlineNotice id="delete-account-error" tone="error">
               {deleteError}
+            </InlineNotice>
+          )}
+
+          {googleNeedsReauth && (
+            <InlineNotice tone="warning" className="space-y-2">
+              <p className="text-xs text-foreground">
+                For your protection, confirm your identity with Google before deleting this account.
+              </p>
+              <a
+                href={getGoogleDeleteReauthUrl()}
+                className="motion-crisp inline-flex min-h-11 items-center justify-center rounded-md border border-border-control bg-surface px-3 py-1.5 text-xs font-medium text-foreground hover:bg-muted motion-safe:active:scale-[0.98]"
+              >
+                Re-verify with Google
+              </a>
             </InlineNotice>
           )}
 
@@ -614,6 +722,7 @@ export function ProfilePreferencesPanel({
                 autoCapitalize="none"
                 autoCorrect="off"
                 spellCheck={false}
+                disabled={googleNeedsReauth}
                 aria-invalid={deleteErrorField === "email" || undefined}
                 aria-describedby={
                   deleteErrorField === "email" && deleteError
@@ -649,6 +758,7 @@ export function ProfilePreferencesPanel({
                 autoCapitalize="characters"
                 autoCorrect="off"
                 spellCheck={false}
+                disabled={googleNeedsReauth}
                 aria-invalid={deleteErrorField === "totp" || undefined}
                 aria-describedby={
                   deleteErrorField === "totp" && deleteError
@@ -682,7 +792,7 @@ export function ProfilePreferencesPanel({
             <Button
               type="submit"
               variant="outline"
-              disabled={deleteBusy}
+              disabled={deleteBusy || googleNeedsReauth}
               className="border-destructive text-destructive"
             >
               {deleteBusy ? "Deleting…" : "Permanently delete"}

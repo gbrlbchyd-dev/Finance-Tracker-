@@ -31,10 +31,14 @@ describe("History API routing helpers", () => {
     expect(parseUnauthViewFromPath("/signin/")).toBe("login");
     expect(parseUnauthViewFromPath("/register")).toBe("register");
     expect(parseUnauthViewFromPath("/signup")).toBe("register");
+    expect(parseUnauthViewFromPath("/forgot-password")).toBe("forgot-password");
+    expect(parseUnauthViewFromPath("/reset-password/")).toBe("reset-password");
     expect(parseUnauthViewFromPath("/something-else")).toBe("landing");
 
     expect(buildPathForUnauthView("landing")).toBe("/");
     expect(buildPathForUnauthView("login")).toBe("/login");
     expect(buildPathForUnauthView("register")).toBe("/register");
+    expect(buildPathForUnauthView("forgot-password")).toBe("/forgot-password");
+    expect(buildPathForUnauthView("reset-password")).toBe("/reset-password");
   });
 });

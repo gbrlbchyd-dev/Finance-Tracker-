@@ -1,3 +1,4 @@
+import type { SecurityEventType } from "@finance-tracker/shared";
 import { AppError } from "../lib/errors.js";
 import type { DatabasePool } from "./pool.js";
 import {
@@ -8,13 +9,39 @@ import {
 import type {
   AuthRepository,
   RecoveryCodeRecord,
+  SecurityEventRecord,
   SessionWithUser,
   UserRecord,
+  UserSessionRecord,
 } from "../lib/auth-types.js";
+
+const SECURITY_EVENT_RETENTION_DAYS = 90;
+const SECURITY_EVENT_MAX_PER_USER = 100;
 
 interface RawSessionUserRow extends RawUserRow {
   session_id: string;
+  session_public_id: string;
   session_expires_at: Date;
+  session_auth_time: Date;
+}
+
+interface RawUserSessionRow {
+  id: string;
+  public_id: string;
+  user_agent: string | null;
+  ip_hint: string | null;
+  created_at: Date;
+  last_seen_at: Date;
+  expires_at: Date;
+  auth_time: Date;
+}
+
+interface RawSecurityEventRow {
+  id: string;
+  event_type: SecurityEventType;
+  ip_hint: string | null;
+  user_agent: string | null;
+  created_at: Date;
 }
 
 export function createPgAuthRepository(pool: DatabasePool): AuthRepository {
@@ -182,13 +209,21 @@ export function createPgAuthRepository(pool: DatabasePool): AuthRepository {
       return row ? mapUserRow(row) : null;
     },
 
-    async createSession({ idHash, userId, expiresAt }): Promise<void> {
+    async createSession({
+      idHash,
+      userId,
+      expiresAt,
+      userAgent = null,
+      ipHint = null,
+      authTime,
+    }): Promise<void> {
+      const authTimeIso = (authTime ?? new Date()).toISOString();
       await pool.query(
         `
-        INSERT INTO sessions (id, user_id, expires_at)
-        VALUES ($1, $2, $3)
+        INSERT INTO sessions (id, user_id, expires_at, user_agent, ip_hint, auth_time, last_seen_at)
+        VALUES ($1, $2, $3, $4, $5, $6, $6)
         `,
-        [idHash, userId, expiresAt.toISOString()],
+        [idHash, userId, expiresAt.toISOString(), userAgent, ipHint, authTimeIso],
       );
     },
 
@@ -197,7 +232,9 @@ export function createPgAuthRepository(pool: DatabasePool): AuthRepository {
         `
         SELECT
           s.id AS session_id,
+          s.public_id AS session_public_id,
           s.expires_at AS session_expires_at,
+          s.auth_time AS session_auth_time,
           u.id,
           u.email,
           u.password_hash,
@@ -222,7 +259,9 @@ export function createPgAuthRepository(pool: DatabasePool): AuthRepository {
       }
       return {
         sessionIdHash: row.session_id,
+        sessionPublicId: row.session_public_id,
         expiresAt: row.session_expires_at.toISOString(),
+        authTime: row.session_auth_time.toISOString(),
         user: mapUserRow(row),
       };
     },
@@ -235,6 +274,70 @@ export function createPgAuthRepository(pool: DatabasePool): AuthRepository {
       await pool.query("DELETE FROM sessions WHERE expires_at <= $1", [
         now.toISOString(),
       ]);
+    },
+
+    async touchSession(idHash, now): Promise<void> {
+      await pool.query(
+        `
+        UPDATE sessions
+        SET last_seen_at = $2::timestamptz
+        WHERE id = $1
+          AND last_seen_at < ($2::timestamptz - INTERVAL '5 minutes')
+        `,
+        [idHash, now.toISOString()],
+      );
+    },
+
+    async updateSessionAuthTime(idHash, authTime): Promise<void> {
+      await pool.query(
+        `
+        UPDATE sessions
+        SET auth_time = $2::timestamptz, last_seen_at = $2::timestamptz
+        WHERE id = $1
+        `,
+        [idHash, authTime.toISOString()],
+      );
+    },
+
+    async listUserSessions(userId): Promise<UserSessionRecord[]> {
+      const result = await pool.query<RawUserSessionRow>(
+        `
+        SELECT id, public_id, user_agent, ip_hint, created_at, last_seen_at, expires_at, auth_time
+        FROM sessions
+        WHERE user_id = $1 AND expires_at > NOW()
+        ORDER BY last_seen_at DESC, created_at DESC
+        `,
+        [userId],
+      );
+      return result.rows.map((row) => ({
+        idHash: row.id,
+        publicId: row.public_id,
+        userAgent: row.user_agent,
+        ipHint: row.ip_hint,
+        createdAt: row.created_at.toISOString(),
+        lastSeenAt: row.last_seen_at.toISOString(),
+        expiresAt: row.expires_at.toISOString(),
+        authTime: row.auth_time.toISOString(),
+      }));
+    },
+
+    async deleteUserSessionByPublicId(userId, publicId): Promise<boolean> {
+      const result = await pool.query(
+        `
+        DELETE FROM sessions
+        WHERE user_id = $1 AND public_id = $2
+        `,
+        [userId, publicId],
+      );
+      return (result.rowCount ?? 0) > 0;
+    },
+
+    async deleteAllUserSessions(userId): Promise<number> {
+      const result = await pool.query(
+        "DELETE FROM sessions WHERE user_id = $1",
+        [userId],
+      );
+      return result.rowCount ?? 0;
     },
 
     async setPendingTotpSecret(userId, encryptedSecret): Promise<void> {
@@ -279,6 +382,43 @@ export function createPgAuthRepository(pool: DatabasePool): AuthRepository {
       } finally {
         client.release();
       }
+    },
+
+    async replaceRecoveryCodes(userId, codeHashes): Promise<void> {
+      const client = await pool.connect();
+      try {
+        await client.query("BEGIN");
+        await client.query("DELETE FROM recovery_codes WHERE user_id = $1", [
+          userId,
+        ]);
+        for (const codeHash of codeHashes) {
+          await client.query(
+            `
+            INSERT INTO recovery_codes (user_id, code_hash)
+            VALUES ($1, $2)
+            `,
+            [userId, codeHash],
+          );
+        }
+        await client.query("COMMIT");
+      } catch (error) {
+        await client.query("ROLLBACK");
+        throw error;
+      } finally {
+        client.release();
+      }
+    },
+
+    async countUnusedRecoveryCodes(userId): Promise<number> {
+      const result = await pool.query<{ count: string }>(
+        `
+        SELECT COUNT(*)::text AS count
+        FROM recovery_codes
+        WHERE user_id = $1 AND used_at IS NULL
+        `,
+        [userId],
+      );
+      return Number(result.rows[0]?.count ?? "0");
     },
 
     async consumeTotpStep(userId, step): Promise<boolean> {
@@ -396,14 +536,15 @@ export function createPgAuthRepository(pool: DatabasePool): AuthRepository {
       );
     },
 
-    async deleteOtherSessions(userId, keepSessionIdHash): Promise<void> {
-      await pool.query(
+    async deleteOtherSessions(userId, keepSessionIdHash): Promise<number> {
+      const result = await pool.query(
         `
         DELETE FROM sessions
         WHERE user_id = $1 AND id <> $2
         `,
         [userId, keepSessionIdHash],
       );
+      return result.rowCount ?? 0;
     },
 
     async deleteUser(userId): Promise<boolean> {
@@ -412,6 +553,171 @@ export function createPgAuthRepository(pool: DatabasePool): AuthRepository {
         [userId],
       );
       return (result.rowCount ?? 0) > 0;
+    },
+
+    async createPasswordResetToken({ userId, tokenHash, expiresAt }): Promise<void> {
+      const client = await pool.connect();
+      try {
+        await client.query("BEGIN");
+        await client.query(
+          `
+          DELETE FROM password_reset_tokens
+          WHERE expires_at <= NOW()
+          `,
+        );
+        await client.query(
+          `
+          UPDATE password_reset_tokens
+          SET used_at = NOW()
+          WHERE user_id = $1 AND used_at IS NULL
+          `,
+          [userId],
+        );
+        await client.query(
+          `
+          INSERT INTO password_reset_tokens (user_id, token_hash, expires_at)
+          VALUES ($1, $2, $3::timestamptz)
+          `,
+          [userId, tokenHash, expiresAt.toISOString()],
+        );
+        await client.query("COMMIT");
+      } catch (error) {
+        await client.query("ROLLBACK");
+        throw error;
+      } finally {
+        client.release();
+      }
+    },
+
+    async resetPasswordWithToken({
+      tokenHash,
+      newPasswordHash,
+      now,
+    }): Promise<{ userId: string } | null> {
+      const nowIso = now.toISOString();
+      const client = await pool.connect();
+      try {
+        await client.query("BEGIN");
+
+        const tokenRes = await client.query<{ id: string; user_id: string }>(
+          `
+          UPDATE password_reset_tokens
+          SET used_at = $2::timestamptz
+          WHERE token_hash = $1
+            AND used_at IS NULL
+            AND expires_at > $2::timestamptz
+          RETURNING id, user_id
+          `,
+          [tokenHash, nowIso],
+        );
+        const claimed = tokenRes.rows[0];
+        if (!claimed) {
+          await client.query("ROLLBACK");
+          return null;
+        }
+
+        const userRes = await client.query<{
+          id: string;
+          password_hash: string | null;
+        }>(
+          `
+          SELECT id, password_hash
+          FROM users
+          WHERE id = $1
+          FOR UPDATE
+          `,
+          [claimed.user_id],
+        );
+        const userRow = userRes.rows[0];
+        if (!userRow || userRow.password_hash === null) {
+          await client.query("ROLLBACK");
+          return null;
+        }
+
+        // Invalidate any other unused reset tokens for this user.
+        await client.query(
+          `
+          UPDATE password_reset_tokens
+          SET used_at = $2::timestamptz
+          WHERE user_id = $1 AND used_at IS NULL
+          `,
+          [claimed.user_id, nowIso],
+        );
+
+        await client.query(
+          `
+          UPDATE users
+          SET password_hash = $2
+          WHERE id = $1
+          `,
+          [claimed.user_id, newPasswordHash],
+        );
+
+        // Revoke ALL active sessions across every device; TOTP 2FA stays intact.
+        await client.query("DELETE FROM sessions WHERE user_id = $1", [
+          claimed.user_id,
+        ]);
+
+        await client.query("COMMIT");
+        return { userId: claimed.user_id };
+      } catch (error) {
+        await client.query("ROLLBACK");
+        throw error;
+      } finally {
+        client.release();
+      }
+    },
+
+    async recordSecurityEvent({
+      userId,
+      eventType,
+      ipHint,
+      userAgent,
+    }): Promise<void> {
+      await pool.query(
+        `
+        INSERT INTO security_events (user_id, event_type, ip_hint, user_agent)
+        VALUES ($1, $2, $3, $4)
+        `,
+        [userId, eventType, ipHint, userAgent],
+      );
+      await pool.query(
+        `
+        DELETE FROM security_events
+        WHERE user_id = $1
+          AND (
+            created_at < NOW() - ($2::int * INTERVAL '1 day')
+            OR id IN (
+              SELECT id FROM security_events
+              WHERE user_id = $1
+              ORDER BY created_at DESC, id DESC
+              OFFSET $3::int
+            )
+          )
+        `,
+        [userId, SECURITY_EVENT_RETENTION_DAYS, SECURITY_EVENT_MAX_PER_USER],
+      );
+    },
+
+    async listSecurityEvents(userId, limit): Promise<SecurityEventRecord[]> {
+      const clampedLimit = Math.max(1, Math.min(limit, 50));
+      const result = await pool.query<RawSecurityEventRow>(
+        `
+        SELECT id, event_type, ip_hint, user_agent, created_at
+        FROM security_events
+        WHERE user_id = $1
+        ORDER BY created_at DESC, id DESC
+        LIMIT $2
+        `,
+        [userId, clampedLimit],
+      );
+      return result.rows.map((row) => ({
+        id: row.id,
+        eventType: row.event_type,
+        ipHint: row.ip_hint,
+        userAgent: row.user_agent,
+        createdAt: row.created_at.toISOString(),
+      }));
     },
   };
 }

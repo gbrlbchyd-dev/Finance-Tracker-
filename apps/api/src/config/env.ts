@@ -62,6 +62,9 @@ const EnvSchema = z
     GOOGLE_CLIENT_ID: OptionalNonEmptyStringSchema,
     GOOGLE_CLIENT_SECRET: OptionalNonEmptyStringSchema,
     GOOGLE_REDIRECT_URI: OptionalUrlSchema,
+    TRUST_PROXY_CF: BooleanStringSchema.default("false"),
+    RESEND_API_KEY: OptionalNonEmptyStringSchema,
+    EMAIL_FROM: OptionalNonEmptyStringSchema,
   })
   .transform((data) => ({
     ...data,

@@ -48,6 +48,7 @@ import {
 import { OnboardingFlow } from "@/components/onboarding/onboarding-flow";
 import { DataExportPanel } from "@/components/security/data-export-panel";
 import { ProfilePreferencesPanel } from "@/components/security/profile-preferences-panel";
+import { SessionsActivityPanel } from "@/components/security/sessions-activity-panel";
 import { AppFooter, LandingFooter } from "@/components/layout/footers";
 import { Button } from "@/components/ui/button";
 import { ICON_STROKE_WIDTH } from "@/components/ui/icons";
@@ -169,6 +170,14 @@ function persistBannerDismissed(userId: string): void {
   }
 }
 
+function clearBannerDismissed(userId: string): void {
+  try {
+    window.localStorage.removeItem(getBannerStorageKey(userId));
+  } catch {
+    // Ignore storage errors in restricted privacy contexts.
+  }
+}
+
 function getStoredSidebarCollapsed(): boolean {
   try {
     return window.localStorage.getItem(SIDEBAR_STORAGE_KEY) === "1";
@@ -234,12 +243,18 @@ export function App() {
   const [unauthView, setUnauthView] = useState<UnauthView>(() =>
     parseUnauthViewFromPath(getCurrentPathname()) === "landing" ? "landing" : "auth",
   );
-  const [authMode, setAuthMode] = useState<AuthMode>(() =>
-    parseUnauthViewFromPath(getCurrentPathname()) === "register" ? "register" : "login",
-  );
+  const [authMode, setAuthMode] = useState<AuthMode>(() => {
+    const parsed = parseUnauthViewFromPath(getCurrentPathname());
+    return parsed === "landing" ? "login" : parsed;
+  });
   const [googleEnabled, setGoogleEnabled] = useState(false);
+  const [passwordResetEnabled, setPasswordResetEnabled] = useState(false);
+  const [initialResetToken, setInitialResetToken] = useState<string | null>(null);
   const [initialGoogleMfa, setInitialGoogleMfa] = useState(false);
   const [initialAuthError, setInitialAuthError] = useState<string | null>(null);
+  const [initialAuthNotice, setInitialAuthNotice] = useState<string | null>(null);
+  const [deleteDialogFromReauth, setDeleteDialogFromReauth] = useState(false);
+  const [reauthReady, setReauthReady] = useState(false);
   const [serverStatus, setServerStatus] = useState<ServerConnectionStatus>("idle");
   const [serverError, setServerError] = useState<string | null>(null);
   const [twoFactorOpen, setTwoFactorOpen] = useState(false);
@@ -526,7 +541,32 @@ export function App() {
     const params = new URLSearchParams(window.location.search);
     const authParam = params.get("auth");
     const authErrorParam = params.get("auth_error");
-    if (authParam === "google_mfa") {
+    const reauthParam = params.get("reauth");
+    const reauthErrorParam = params.get("reauth_error");
+    const initialPathView = parseUnauthViewFromPath(window.location.pathname);
+
+    if (initialPathView === "reset-password") {
+      const hashRaw = window.location.hash.startsWith("#")
+        ? window.location.hash.slice(1)
+        : window.location.hash;
+      const hashParams = new URLSearchParams(hashRaw);
+      const token = hashParams.get("token")?.trim() || params.get("token")?.trim() || null;
+      setInitialResetToken(token);
+      setAuthMode("reset-password");
+      setUnauthView("auth");
+      window.history.replaceState({}, "", buildPathForUnauthView("reset-password"));
+    } else if (reauthParam === "delete_ready") {
+      setActiveTab("security");
+      setDeleteDialogFromReauth(true);
+      setReauthReady(true);
+      window.history.replaceState({}, "", buildPathForAppTab("security"));
+    } else if (reauthErrorParam) {
+      setActiveTab("security");
+      setDeleteDialogFromReauth(true);
+      setReauthReady(false);
+      setLedgerError("Could not confirm your Google account. Please sign in with the matching account.");
+      window.history.replaceState({}, "", buildPathForAppTab("security"));
+    } else if (authParam === "google_mfa") {
       setInitialGoogleMfa(true);
       setAuthMode("login");
       setUnauthView("auth");
@@ -546,6 +586,7 @@ export function App() {
       .then((providers) => {
         if (!controller.signal.aborted) {
           setGoogleEnabled(providers.google);
+          setPasswordResetEnabled(providers.passwordReset);
         }
       })
       .catch(() => undefined);
@@ -620,6 +661,10 @@ export function App() {
   const openAuth = (mode: AuthMode): void => {
     setInitialGoogleMfa(false);
     setInitialAuthError(null);
+    setInitialAuthNotice(null);
+    if (mode !== "reset-password") {
+      setInitialResetToken(null);
+    }
     syncUrl(buildPathForUnauthView(mode));
     runViewTransition(() => {
       setAuthMode(mode);
@@ -630,6 +675,8 @@ export function App() {
   const openLanding = (): void => {
     setInitialGoogleMfa(false);
     setInitialAuthError(null);
+    setInitialAuthNotice(null);
+    setInitialResetToken(null);
     syncUrl(buildPathForUnauthView("landing"));
     runViewTransition(() => {
       setUnauthView("landing");
@@ -809,6 +856,13 @@ export function App() {
   };
 
   const resetSessionToSignedOut = (): void => {
+    const signedInUserId =
+      sessionStateRef.current.kind === "signed_in"
+        ? sessionStateRef.current.session.user.id
+        : null;
+    if (signedInUserId) {
+      clearBannerDismissed(signedInUserId);
+    }
     setQuickAddOpen(false);
     setToast(null);
     setAccounts([]);
@@ -825,6 +879,9 @@ export function App() {
     setOverviewBudgets(null);
     setRecentTransactions([]);
     setTwoFactorOpen(false);
+    setDeleteDialogFromReauth(false);
+    setReauthReady(false);
+    setInitialResetToken(null);
     setFilterAccountId("");
     setFilterType("all");
     setSearchQuery("");
@@ -854,14 +911,23 @@ export function App() {
     resetSessionToSignedOut();
   };
 
-  const handleTotpUpdated = (totpEnabled: boolean): void => {
+  const handleTotpUpdated = (
+    totpEnabled: boolean,
+    unusedRecoveryCodesCount?: number,
+  ): void => {
     setSessionState((prev) =>
       prev.kind === "signed_in"
         ? {
             kind: "signed_in",
             session: {
               ...prev.session,
-              user: { ...prev.session.user, totpEnabled },
+              user: {
+                ...prev.session.user,
+                totpEnabled,
+                ...(unusedRecoveryCodesCount !== undefined
+                  ? { unusedRecoveryCodesCount }
+                  : {}),
+              },
             },
           }
         : prev,
@@ -1186,6 +1252,8 @@ export function App() {
                     user={user}
                     accountsCount={accounts.length}
                     billsCount={recurringBills.length}
+                    initialDeleteDialogOpen={deleteDialogFromReauth}
+                    reauthReady={reauthReady}
                     onSessionUpdated={async (updatedSession) => {
                       setSessionState({
                         kind: "signed_in",
@@ -1210,6 +1278,7 @@ export function App() {
                     open={twoFactorOpen}
                     onToggle={setTwoFactorOpen}
                   />
+                  <SessionsActivityPanel />
                   <DataExportPanel
                     onRestored={() =>
                       loadLedger(month, filterAccountId, filterType, debouncedSearchQuery)
@@ -1471,17 +1540,29 @@ export function App() {
               <AuthScreen
                 initialMode={authMode}
                 googleEnabled={googleEnabled}
+                passwordResetEnabled={passwordResetEnabled}
+                initialResetToken={initialResetToken}
+                initialNotice={initialAuthNotice}
                 initialGoogleMfa={initialGoogleMfa}
                 initialError={initialAuthError}
                 serverStatus={serverStatus}
                 serverError={serverError}
                 onRetryServer={() => runWarmUp()}
                 onBackToLanding={openLanding}
+                onModeChange={(nextMode, nextNotice) => {
+                  setAuthMode(nextMode);
+                  setInitialAuthNotice(nextNotice ?? null);
+                  if (nextMode !== "reset-password") {
+                    setInitialResetToken(null);
+                  }
+                  syncUrl(buildPathForUnauthView(nextMode));
+                }}
                 onAuthenticated={(session) => {
                   setServerStatus("ready");
                   setServerError(null);
                   setInitialGoogleMfa(false);
                   setInitialAuthError(null);
+                  setInitialAuthNotice(null);
                   setBannerDismissed(isBannerDismissed(session.user.id));
                   syncUrl(
                     session.needsOnboarding ? "/" : buildPathForAppTab(activeTab),

@@ -1,24 +1,35 @@
 import {
   AuthProvidersResponseSchema,
   BRAND,
+  ForgotPasswordRequestSchema,
   GoogleMfaVerifyRequestSchema,
   LoginRequestSchema,
   LoginResponseSchema,
   MeResponseSchema,
   OkResponseSchema,
   RegisterRequestSchema,
+  ResetPasswordRequestSchema,
   TotpDisableRequestSchema,
+  TotpRegenerateRecoveryCodesRequestSchema,
+  TotpRegenerateRecoveryCodesResponseSchema,
+  TotpSetupRequestSchema,
   TotpSetupResponseSchema,
   TotpVerifyRequestSchema,
   TotpVerifyResponseSchema,
+  type SecurityEventType,
 } from "@finance-tracker/shared";
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
+import type { z } from "zod";
 import {
   toAuthenticatedUser,
   type AuthRepository,
   type UserRecord,
 } from "../lib/auth-types.js";
+import {
+  extractRequestMeta,
+  hashRateLimitIdentifier,
+} from "../lib/client-meta.js";
 import {
   clearSessionCookie,
   readSessionCookie,
@@ -44,6 +55,11 @@ import {
   type GoogleOAuthOptions,
 } from "../lib/google-oauth.js";
 import type { Logger } from "../lib/logger.js";
+import type { PasswordResetMailer } from "../lib/mailer.js";
+import {
+  verifyMfaIfEnabled,
+  verifySecondFactorCode,
+} from "../lib/mfa-verify.js";
 import {
   buildOtpauthUri,
   generateRecoveryCodes,
@@ -56,7 +72,10 @@ import {
   createSessionAuthMiddleware,
   type AuthVariables,
 } from "../middleware/auth.js";
-import { createRateLimiter } from "../middleware/rate-limit.js";
+import {
+  createRateLimiter,
+  type RateLimitStore,
+} from "../middleware/rate-limit.js";
 import type { AppVariables } from "../middleware/request-logger.js";
 
 const OAUTH_STATE_COOKIE = "pm_oauth_state";
@@ -64,12 +83,16 @@ const OAUTH_MFA_COOKIE = "pm_oauth_mfa";
 const OAUTH_COOKIE_PATH = "/api/auth/google";
 const OAUTH_STATE_MAX_AGE_SECONDS = 600;
 const OAUTH_MFA_MAX_AGE_SECONDS = 300;
+const PASSWORD_RESET_TTL_MINUTES = 30;
+const PASSWORD_RESET_TTL_MS = PASSWORD_RESET_TTL_MINUTES * 60 * 1000;
 
 interface OAuthStatePayload {
   state: string;
   codeVerifier: string;
   nonce: string;
   issuedAt: number;
+  intent?: "login" | "reauth_delete";
+  expectedUserId?: string;
 }
 
 interface OAuthMfaPayload {
@@ -85,12 +108,17 @@ export interface AuthRouteOptions {
   totpEncryptionKey: Buffer;
   frontendOrigin?: string;
   googleOAuth?: GoogleOAuthOptions;
+  mailer?: PasswordResetMailer;
+  rateLimitStore?: RateLimitStore;
+  trustCfHeader?: boolean;
   issuer?: string;
   now?: () => number;
   rateLimitMax?: {
     register?: number;
     login?: number;
     twoFactor?: number;
+    forgotPassword?: number;
+    resetPassword?: number;
   };
 }
 
@@ -103,65 +131,47 @@ function isPgUniqueViolation(error: unknown): boolean {
   );
 }
 
-async function consumeMatchingRecoveryCode(
-  authRepo: AuthRepository,
-  userId: string,
-  rawCode: string,
-  key: Buffer,
-): Promise<boolean> {
-  const candidateHash = hashRecoveryCode(rawCode, key);
-  const unusedCodes = await authRepo.listUnusedRecoveryCodes(userId);
-
-  let matchedId: string | null = null;
-  for (const record of unusedCodes) {
-    if (constantTimeEqual(record.codeHash, candidateHash)) {
-      matchedId = record.id;
+async function parseOptionalJsonBody<T extends z.ZodTypeAny>(
+  c: Context,
+  schema: T,
+): Promise<z.infer<T>> {
+  const rawText = await c.req.text();
+  if (rawText.trim().length === 0) {
+    const emptyParsed = schema.safeParse({});
+    if (!emptyParsed.success) {
+      throw new AppError({
+        statusCode: 400,
+        code: "VALIDATION_ERROR",
+        message:
+          emptyParsed.error.issues[0]?.message ??
+          "Please check your input and try again.",
+      });
     }
+    return emptyParsed.data;
   }
 
-  if (!matchedId) {
-    return false;
-  }
-
-  return authRepo.markRecoveryCodeUsed(userId, matchedId);
-}
-
-async function verifySecondFactor(options: {
-  authRepo: AuthRepository;
-  user: UserRecord;
-  totpCode?: string;
-  recoveryCode?: string;
-  encryptionKey: Buffer;
-  nowMs: number;
-}): Promise<boolean> {
-  if (!options.user.totpSecretEncrypted) {
-    return false;
-  }
-
-  if (options.totpCode) {
-    const secret = decryptSecret(
-      options.user.totpSecretEncrypted,
-      options.encryptionKey,
-    );
-    const matchedStep = matchTotpStep(secret, options.totpCode, {
-      nowMs: options.nowMs,
+  let rawJson: unknown;
+  try {
+    rawJson = JSON.parse(rawText);
+  } catch {
+    throw new AppError({
+      statusCode: 400,
+      code: "INVALID_JSON",
+      message: "Request body must be valid JSON.",
     });
-    if (matchedStep === null) {
-      return false;
-    }
-    return options.authRepo.consumeTotpStep(options.user.id, matchedStep);
   }
 
-  if (options.recoveryCode) {
-    return consumeMatchingRecoveryCode(
-      options.authRepo,
-      options.user.id,
-      options.recoveryCode,
-      options.encryptionKey,
-    );
+  const parsed = schema.safeParse(rawJson);
+  if (!parsed.success) {
+    throw new AppError({
+      statusCode: 400,
+      code: "VALIDATION_ERROR",
+      message:
+        parsed.error.issues[0]?.message ??
+        "Please check your input and try again.",
+    });
   }
-
-  return false;
+  return parsed.data;
 }
 
 export function createAuthRoutes(
@@ -172,6 +182,7 @@ export function createAuthRoutes(
   const maxAgeSeconds = options.sessionTtlHours * 3600;
   const issuer = options.issuer ?? BRAND.totpIssuer;
   const frontendBase = (options.frontendOrigin ?? "").replace(/\/+$/, "");
+  const trustCfHeader = options.trustCfHeader ?? false;
 
   const googleVerifier = options.googleOAuth
     ? options.googleOAuth.verifier ??
@@ -187,24 +198,72 @@ export function createAuthRoutes(
     keyPrefix: "auth:register",
     max: options.rateLimitMax?.register ?? 10,
     windowMs: 15 * 60 * 1000,
+    store: options.rateLimitStore,
+    trustCfHeader,
     now,
   });
   const loginLimiter = createRateLimiter({
-    keyPrefix: "auth:login",
+    keyPrefix: "auth:login:ip",
     max: options.rateLimitMax?.login ?? 15,
     windowMs: 15 * 60 * 1000,
+    store: options.rateLimitStore,
+    trustCfHeader,
+    now,
+  });
+  const loginAccountLimiter = createRateLimiter({
+    keyPrefix: "auth:login:acct",
+    max: options.rateLimitMax?.login ?? 10,
+    windowMs: 15 * 60 * 1000,
+    store: options.rateLimitStore,
+    trustCfHeader,
     now,
   });
   const twoFactorLimiter = createRateLimiter({
     keyPrefix: "auth:2fa",
     max: options.rateLimitMax?.twoFactor ?? 10,
     windowMs: 15 * 60 * 1000,
+    store: options.rateLimitStore,
+    trustCfHeader,
     now,
   });
   const googleStartLimiter = createRateLimiter({
     keyPrefix: "auth:google:start",
     max: 20,
     windowMs: 15 * 60 * 1000,
+    store: options.rateLimitStore,
+    trustCfHeader,
+    now,
+  });
+  const googleCallbackLimiter = createRateLimiter({
+    keyPrefix: "auth:google:cb",
+    max: 20,
+    windowMs: 15 * 60 * 1000,
+    store: options.rateLimitStore,
+    trustCfHeader,
+    now,
+  });
+  const forgotPasswordIpLimiter = createRateLimiter({
+    keyPrefix: "auth:forgot:ip",
+    max: options.rateLimitMax?.forgotPassword ?? 5,
+    windowMs: 15 * 60 * 1000,
+    store: options.rateLimitStore,
+    trustCfHeader,
+    now,
+  });
+  const forgotPasswordEmailLimiter = createRateLimiter({
+    keyPrefix: "auth:forgot:acct",
+    max: 3,
+    windowMs: 15 * 60 * 1000,
+    store: options.rateLimitStore,
+    trustCfHeader,
+    now,
+  });
+  const resetPasswordLimiter = createRateLimiter({
+    keyPrefix: "auth:reset:ip",
+    max: options.rateLimitMax?.resetPassword ?? 10,
+    windowMs: 15 * 60 * 1000,
+    store: options.rateLimitStore,
+    trustCfHeader,
     now,
   });
 
@@ -214,15 +273,44 @@ export function createAuthRoutes(
     now,
   });
 
-  const issueSession = async (
-    c: Parameters<typeof setSessionCookie>[0],
+  const recordEvent = async (
+    c: Context,
     userId: string,
+    eventType: SecurityEventType,
   ): Promise<void> => {
+    if (!options.authRepo.recordSecurityEvent) {
+      return;
+    }
+    const meta = extractRequestMeta(c, { trustCfHeader });
+    try {
+      await options.authRepo.recordSecurityEvent({
+        userId,
+        eventType,
+        ipHint: meta.ipHint,
+        userAgent: meta.userAgent,
+      });
+    } catch {
+      // Telemetry failures must not block authentication flows.
+    }
+  };
+
+  const issueSession = async (c: Context, userId: string): Promise<void> => {
     const rawToken = generateSessionToken();
     const idHash = hashSessionToken(rawToken);
+    const nowDate = new Date(now());
     const expiresAt = new Date(now() + maxAgeSeconds * 1000);
-    await options.authRepo.createSession({ idHash, userId, expiresAt });
-    void options.authRepo.pruneExpiredSessions?.(new Date(now())).catch(() => undefined);
+    const meta = extractRequestMeta(c, { trustCfHeader });
+    await options.authRepo.createSession({
+      idHash,
+      userId,
+      expiresAt,
+      userAgent: meta.userAgent,
+      ipHint: meta.ipHint,
+      authTime: nowDate,
+    });
+    void options.authRepo
+      .pruneExpiredSessions?.(nowDate)
+      .catch(() => undefined);
     setSessionCookie(c, rawToken, {
       secure: options.cookieSecure,
       maxAgeSeconds,
@@ -236,18 +324,21 @@ export function createAuthRoutes(
     path: OAUTH_COOKIE_PATH,
   };
 
-  const redirectToFrontend = (c: Parameters<typeof setSessionCookie>[0], suffix: string) =>
+  const redirectToFrontend = (c: Context, suffix: string) =>
     c.redirect(`${frontendBase}${suffix}`, 302);
 
   router.get("/providers", (c) => {
     c.header("Cache-Control", "no-store");
     const payload = AuthProvidersResponseSchema.parse({
       google: Boolean(options.googleOAuth && googleVerifier),
+      passwordReset: Boolean(
+        options.mailer && options.authRepo.createPasswordResetToken,
+      ),
     });
     return c.json(payload, 200);
   });
 
-  router.get("/google/start", googleStartLimiter.middleware, (c) => {
+  router.get("/google/start", googleStartLimiter.middleware, async (c) => {
     c.header("Cache-Control", "no-store");
     if (!options.googleOAuth || !googleVerifier) {
       throw new AppError({
@@ -255,6 +346,31 @@ export function createAuthRoutes(
         code: "PROVIDER_DISABLED",
         message: "Google sign-in is not configured on this server.",
       });
+    }
+
+    const intentParam = c.req.query("intent");
+    let intent: "login" | "reauth_delete" = "login";
+    let expectedUserId: string | undefined;
+    let loginHint: string | undefined;
+    let maxAgeSecondsHint: number | undefined;
+
+    if (intentParam === "reauth_delete") {
+      const rawSessionToken = readSessionCookie(c, {
+        secure: options.cookieSecure,
+      });
+      if (!rawSessionToken || rawSessionToken.length < 32) {
+        return redirectToFrontend(c, "/login?auth_error=google_state_invalid");
+      }
+      const activeSession = await options.authRepo.findSessionWithUser(
+        hashSessionToken(rawSessionToken),
+      );
+      if (!activeSession || Date.parse(activeSession.expiresAt) <= now()) {
+        return redirectToFrontend(c, "/login?auth_error=google_state_invalid");
+      }
+      intent = "reauth_delete";
+      expectedUserId = activeSession.user.id;
+      loginHint = activeSession.user.email;
+      maxAgeSecondsHint = 60;
     }
 
     const { codeVerifier, codeChallenge } = generatePkcePair();
@@ -265,6 +381,8 @@ export function createAuthRoutes(
       codeVerifier,
       nonce,
       issuedAt: now(),
+      intent,
+      ...(expectedUserId ? { expectedUserId } : {}),
     };
 
     const sealed = encryptSecret(
@@ -282,11 +400,13 @@ export function createAuthRoutes(
       state,
       nonce,
       codeChallenge,
+      loginHint,
+      maxAgeSeconds: maxAgeSecondsHint,
     });
     return c.redirect(authorizeUrl, 302);
   });
 
-  router.get("/google/callback", async (c) => {
+  router.get("/google/callback", googleCallbackLimiter.middleware, async (c) => {
     c.header("Cache-Control", "no-store");
     const sealedState = getCookie(c, OAUTH_STATE_COOKIE);
     deleteCookie(c, OAUTH_STATE_COOKIE, oauthCookieAttrs);
@@ -345,6 +465,35 @@ export function createAuthRoutes(
       return redirectToFrontend(c, "/?auth_error=google_email_unverified");
     }
 
+    let reauthSessionIdHash: string | null = null;
+    if (statePayload.intent === "reauth_delete") {
+      if (!statePayload.expectedUserId) {
+        return redirectToFrontend(c, "/login?auth_error=google_state_invalid");
+      }
+      const rawSessionToken = readSessionCookie(c, {
+        secure: options.cookieSecure,
+      });
+      if (!rawSessionToken || rawSessionToken.length < 32) {
+        return redirectToFrontend(c, "/login?auth_error=google_state_invalid");
+      }
+      reauthSessionIdHash = hashSessionToken(rawSessionToken);
+      const activeSession =
+        await options.authRepo.findSessionWithUser(reauthSessionIdHash);
+      if (
+        !activeSession ||
+        Date.parse(activeSession.expiresAt) <= now() ||
+        activeSession.user.id !== statePayload.expectedUserId
+      ) {
+        return redirectToFrontend(c, "/login?auth_error=google_state_invalid");
+      }
+      if (
+        profile.email.trim().toLowerCase() !==
+        activeSession.user.email.trim().toLowerCase()
+      ) {
+        return redirectToFrontend(c, "/security?reauth_error=mismatch");
+      }
+    }
+
     let oauthResult: Awaited<ReturnType<AuthRepository["findOrCreateGoogleUser"]>>;
     try {
       oauthResult = await options.authRepo.findOrCreateGoogleUser({
@@ -354,15 +503,40 @@ export function createAuthRoutes(
     } catch (error) {
       if (error instanceof AppError) {
         if (error.code === "OAUTH_IDENTITY_CONFLICT") {
-          return redirectToFrontend(c, "/?auth_error=google_conflict");
+          return redirectToFrontend(
+            c,
+            statePayload.intent === "reauth_delete"
+              ? "/security?reauth_error=mismatch"
+              : "/?auth_error=google_conflict",
+          );
         }
         if (error.code === "OAUTH_EMAIL_EXISTS") {
-          return redirectToFrontend(c, "/?auth_error=google_email_exists");
+          return redirectToFrontend(
+            c,
+            statePayload.intent === "reauth_delete"
+              ? "/security?reauth_error=mismatch"
+              : "/?auth_error=google_email_exists",
+          );
         }
       }
       throw error;
     }
     const { user, isNew } = oauthResult;
+
+    if (statePayload.intent === "reauth_delete" && reauthSessionIdHash) {
+      if (!statePayload.expectedUserId || user.id !== statePayload.expectedUserId) {
+        return redirectToFrontend(c, "/security?reauth_error=mismatch");
+      }
+      await options.authRepo.updateSessionAuthTime?.(
+        reauthSessionIdHash,
+        new Date(now()),
+      );
+      options.logger.info("User re-authenticated via Google for account deletion", {
+        requestId: c.get("requestId"),
+        userId: user.id,
+      });
+      return redirectToFrontend(c, "/security?reauth=delete_ready");
+    }
 
     if (user.totpEnabled) {
       const mfaPayload: OAuthMfaPayload = { userId: user.id, issuedAt: now() };
@@ -378,6 +552,7 @@ export function createAuthRoutes(
     }
 
     await issueSession(c, user.id);
+    await recordEvent(c, user.id, "login_success");
     options.logger.info(
       isNew ? "User registered via Google" : "User signed in via Google",
       {
@@ -437,7 +612,7 @@ export function createAuthRoutes(
       });
     }
 
-    const mfaOk = await verifySecondFactor({
+    const mfaOk = await verifySecondFactorCode({
       authRepo: options.authRepo,
       user,
       totpCode: body.totpCode,
@@ -446,6 +621,11 @@ export function createAuthRoutes(
       nowMs: now(),
     });
     if (!mfaOk) {
+      await recordEvent(c, user.id, "mfa_failed");
+      options.logger.warn("Google MFA verification failed", {
+        requestId: c.get("requestId"),
+        userId: user.id,
+      });
       throw new AppError({
         statusCode: 401,
         code: "INVALID_MFA_CODE",
@@ -456,13 +636,16 @@ export function createAuthRoutes(
 
     deleteCookie(c, OAUTH_MFA_COOKIE, oauthCookieAttrs);
     await issueSession(c, user.id);
+    await recordEvent(c, user.id, "login_success");
     options.logger.info("User signed in via Google with MFA", {
       requestId: c.get("requestId"),
       userId: user.id,
     });
 
     const payload = MeResponseSchema.parse({
-      user: toAuthenticatedUser(user),
+      user: toAuthenticatedUser(user, {
+        recentAuthAt: new Date(now()).toISOString(),
+      }),
       needsOnboarding: !user.onboardingCompletedAt,
     });
     return c.json(payload, 200);
@@ -491,13 +674,16 @@ export function createAuthRoutes(
     }
 
     await issueSession(c, user.id);
+    await recordEvent(c, user.id, "login_success");
     options.logger.info("User registered", {
       requestId: c.get("requestId"),
       userId: user.id,
     });
 
     const payload = MeResponseSchema.parse({
-      user: toAuthenticatedUser(user),
+      user: toAuthenticatedUser(user, {
+        recentAuthAt: new Date(now()).toISOString(),
+      }),
       needsOnboarding: !user.onboardingCompletedAt,
     });
     return c.json(payload, 201);
@@ -505,6 +691,18 @@ export function createAuthRoutes(
 
   router.post("/login", loginLimiter.middleware, async (c) => {
     const body = await parseJsonBody(c, LoginRequestSchema);
+    const accountLimit = await loginAccountLimiter.consume(
+      hashRateLimitIdentifier(body.email),
+    );
+    if (!accountLimit.allowed) {
+      c.header("Retry-After", String(accountLimit.retryAfterSeconds));
+      throw new AppError({
+        statusCode: 429,
+        code: "RATE_LIMITED",
+        message: "Too many attempts. Please wait a moment and try again.",
+      });
+    }
+
     const user = await options.authRepo.findUserByEmail(body.email);
 
     if (!user || !user.passwordHash) {
@@ -518,6 +716,11 @@ export function createAuthRoutes(
 
     const passwordValid = await verifyPassword(user.passwordHash, body.password);
     if (!passwordValid) {
+      await recordEvent(c, user.id, "login_failed");
+      options.logger.warn("Login failed: invalid password", {
+        requestId: c.get("requestId"),
+        userId: user.id,
+      });
       throw new AppError({
         statusCode: 401,
         code: "INVALID_CREDENTIALS",
@@ -531,7 +734,7 @@ export function createAuthRoutes(
         return c.json(challenge, 200);
       }
 
-      const mfaOk = await verifySecondFactor({
+      const mfaOk = await verifySecondFactorCode({
         authRepo: options.authRepo,
         user,
         totpCode: body.totpCode,
@@ -540,6 +743,11 @@ export function createAuthRoutes(
         nowMs: now(),
       });
       if (!mfaOk) {
+        await recordEvent(c, user.id, "mfa_failed");
+        options.logger.warn("Login failed: invalid MFA code", {
+          requestId: c.get("requestId"),
+          userId: user.id,
+        });
         throw new AppError({
           statusCode: 401,
           code: "INVALID_MFA_CODE",
@@ -550,6 +758,7 @@ export function createAuthRoutes(
     }
 
     await issueSession(c, user.id);
+    await recordEvent(c, user.id, "login_success");
     options.logger.info("User signed in", {
       requestId: c.get("requestId"),
       userId: user.id,
@@ -557,11 +766,133 @@ export function createAuthRoutes(
 
     const payload = LoginResponseSchema.parse({
       status: "authenticated",
-      user: toAuthenticatedUser(user),
+      user: toAuthenticatedUser(user, {
+        recentAuthAt: new Date(now()).toISOString(),
+      }),
       needsOnboarding: !user.onboardingCompletedAt,
     });
     return c.json(payload, 200);
   });
+
+  router.post(
+    "/forgot-password",
+    forgotPasswordIpLimiter.middleware,
+    async (c) => {
+      if (!options.mailer || !options.authRepo.createPasswordResetToken) {
+        throw new AppError({
+          statusCode: 404,
+          code: "PROVIDER_DISABLED",
+          message: "Password reset email is not configured on this server.",
+        });
+      }
+
+      const body = await parseJsonBody(c, ForgotPasswordRequestSchema);
+      const emailLimit = await forgotPasswordEmailLimiter.consume(
+        hashRateLimitIdentifier(body.email),
+      );
+      if (!emailLimit.allowed) {
+        // Return identical 200 OK to avoid disclosing whether an email exists.
+        return c.json(OkResponseSchema.parse({ ok: true }), 200);
+      }
+
+      const user = await options.authRepo.findUserByEmail(body.email);
+      if (!user) {
+        await verifyDummyPassword("password-reset-timing-pad");
+        return c.json(OkResponseSchema.parse({ ok: true }), 200);
+      }
+
+      await recordEvent(c, user.id, "password_reset_requested");
+
+      if (!user.passwordHash) {
+        try {
+          await options.mailer.sendOAuthOnlyRecoveryNotice({
+            to: user.email,
+            loginUrl: `${frontendBase}/login`,
+          });
+        } catch (error) {
+          options.logger.error("Failed to send OAuth recovery notice", {
+            requestId: c.get("requestId"),
+            userId: user.id,
+            error,
+          });
+        }
+        return c.json(OkResponseSchema.parse({ ok: true }), 200);
+      }
+
+      const rawToken = generateSessionToken();
+      const tokenHash = hashSessionToken(rawToken);
+      const expiresAt = new Date(now() + PASSWORD_RESET_TTL_MS);
+
+      await options.authRepo.createPasswordResetToken({
+        userId: user.id,
+        tokenHash,
+        expiresAt,
+      });
+
+      const resetUrl = `${frontendBase}/reset-password#token=${encodeURIComponent(rawToken)}`;
+      try {
+        await options.mailer.sendPasswordResetEmail({
+          to: user.email,
+          resetUrl,
+          expiresMinutes: PASSWORD_RESET_TTL_MINUTES,
+        });
+        options.logger.info("Password reset email dispatched", {
+          requestId: c.get("requestId"),
+          userId: user.id,
+        });
+      } catch (error) {
+        options.logger.error("Failed to send password reset email", {
+          requestId: c.get("requestId"),
+          userId: user.id,
+          error,
+        });
+      }
+
+      return c.json(OkResponseSchema.parse({ ok: true }), 200);
+    },
+  );
+
+  router.post(
+    "/reset-password",
+    resetPasswordLimiter.middleware,
+    async (c) => {
+      if (!options.authRepo.resetPasswordWithToken) {
+        throw new AppError({
+          statusCode: 501,
+          code: "NOT_SUPPORTED",
+          message: "Password reset is not available right now.",
+        });
+      }
+
+      const body = await parseJsonBody(c, ResetPasswordRequestSchema);
+      const tokenHash = hashSessionToken(body.token);
+      const newPasswordHash = await hashPassword(body.newPassword);
+
+      const result = await options.authRepo.resetPasswordWithToken({
+        tokenHash,
+        newPasswordHash,
+        now: new Date(now()),
+      });
+
+      if (!result) {
+        throw new AppError({
+          statusCode: 400,
+          code: "INVALID_RESET_TOKEN",
+          message:
+            "This password reset link is invalid or has expired. Request a new link.",
+        });
+      }
+
+      clearSessionCookie(c, { secure: options.cookieSecure });
+      await recordEvent(c, result.userId, "password_reset_completed");
+      options.logger.info("Password reset completed", {
+        requestId: c.get("requestId"),
+        userId: result.userId,
+      });
+
+      return c.json(OkResponseSchema.parse({ ok: true }), 200);
+    },
+  );
 
   router.post("/logout", async (c) => {
     const rawToken = readSessionCookie(c, { secure: options.cookieSecure });
@@ -586,6 +917,26 @@ export function createAuthRoutes(
       });
     }
 
+    const body = await parseOptionalJsonBody(c, TotpSetupRequestSchema);
+    if (user.passwordHash !== null) {
+      if (!body.password || body.password.length === 0) {
+        throw new AppError({
+          statusCode: 400,
+          code: "PASSWORD_REQUIRED",
+          message: "Enter your current password to set up two-factor authentication.",
+        });
+      }
+      const passwordValid = await verifyPassword(user.passwordHash, body.password);
+      if (!passwordValid) {
+        await recordEvent(c, user.id, "login_failed");
+        throw new AppError({
+          statusCode: 401,
+          code: "INVALID_CREDENTIALS",
+          message: "Your current password is incorrect.",
+        });
+      }
+    }
+
     const secret = generateTotpSecret();
     const encrypted = encryptSecret(secret, options.totpEncryptionKey);
     await options.authRepo.setPendingTotpSecret(user.id, encrypted);
@@ -605,6 +956,7 @@ export function createAuthRoutes(
 
   twoFactorRouter.post("/verify", async (c) => {
     const user = c.get("authUser");
+    const sessionIdHash = c.get("sessionIdHash");
     const body = await parseJsonBody(c, TotpVerifyRequestSchema);
 
     if (!user.totpSecretEncrypted) {
@@ -621,6 +973,7 @@ export function createAuthRoutes(
     );
     const matchedStep = matchTotpStep(secret, body.code, { nowMs: now() });
     if (matchedStep === null) {
+      await recordEvent(c, user.id, "mfa_failed");
       throw new AppError({
         statusCode: 401,
         code: "INVALID_MFA_CODE",
@@ -636,6 +989,8 @@ export function createAuthRoutes(
       );
       await options.authRepo.enableTotpWithRecoveryCodes(user.id, codeHashes);
       await options.authRepo.consumeTotpStep(user.id, matchedStep);
+      await options.authRepo.deleteOtherSessions?.(user.id, sessionIdHash);
+      await recordEvent(c, user.id, "totp_enabled");
       options.logger.info("Two-factor authentication enabled", {
         requestId: c.get("requestId"),
         userId: user.id,
@@ -654,6 +1009,7 @@ export function createAuthRoutes(
       matchedStep,
     );
     if (!consumed) {
+      await recordEvent(c, user.id, "mfa_failed");
       throw new AppError({
         statusCode: 401,
         code: "INVALID_MFA_CODE",
@@ -668,8 +1024,72 @@ export function createAuthRoutes(
     );
   });
 
+  twoFactorRouter.post("/recovery-codes/regenerate", async (c) => {
+    const user = c.get("authUser");
+    if (!options.authRepo.replaceRecoveryCodes) {
+      throw new AppError({
+        statusCode: 501,
+        code: "NOT_SUPPORTED",
+        message: "Recovery code regeneration is not available right now.",
+      });
+    }
+    if (!user.totpEnabled) {
+      throw new AppError({
+        statusCode: 400,
+        code: "TWO_FACTOR_NOT_ENABLED",
+        message: "Turn on two-factor authentication before regenerating codes.",
+      });
+    }
+
+    const body = await parseJsonBody(c, TotpRegenerateRecoveryCodesRequestSchema);
+    if (user.passwordHash !== null) {
+      if (!body.password || body.password.length === 0) {
+        throw new AppError({
+          statusCode: 400,
+          code: "PASSWORD_REQUIRED",
+          message: "Enter your current password to regenerate recovery codes.",
+        });
+      }
+      const passwordValid = await verifyPassword(user.passwordHash, body.password);
+      if (!passwordValid) {
+        await recordEvent(c, user.id, "login_failed");
+        throw new AppError({
+          statusCode: 401,
+          code: "INVALID_CREDENTIALS",
+          message: "Your current password is incorrect.",
+        });
+      }
+    }
+
+    await verifyMfaIfEnabled({
+      authRepo: options.authRepo,
+      user,
+      totpCode: body.totpCode,
+      encryptionKey: options.totpEncryptionKey,
+      nowMs: now(),
+      onFailure: () => recordEvent(c, user.id, "mfa_failed"),
+    });
+
+    const recoveryCodes = generateRecoveryCodes(8);
+    const codeHashes = recoveryCodes.map((code) =>
+      hashRecoveryCode(code, options.totpEncryptionKey),
+    );
+    await options.authRepo.replaceRecoveryCodes(user.id, codeHashes);
+    await recordEvent(c, user.id, "recovery_codes_regenerated");
+    options.logger.info("Two-factor recovery codes regenerated", {
+      requestId: c.get("requestId"),
+      userId: user.id,
+    });
+
+    return c.json(
+      TotpRegenerateRecoveryCodesResponseSchema.parse({ recoveryCodes }),
+      200,
+    );
+  });
+
   twoFactorRouter.post("/disable", async (c) => {
     const user = c.get("authUser");
+    const sessionIdHash = c.get("sessionIdHash");
     const body = await parseJsonBody(c, TotpDisableRequestSchema);
 
     if (!user.totpEnabled) {
@@ -690,6 +1110,7 @@ export function createAuthRoutes(
       }
       const passwordValid = await verifyPassword(user.passwordHash, body.password);
       if (!passwordValid) {
+        await recordEvent(c, user.id, "login_failed");
         throw new AppError({
           statusCode: 401,
           code: "INVALID_CREDENTIALS",
@@ -698,7 +1119,7 @@ export function createAuthRoutes(
       }
     }
 
-    const mfaOk = await verifySecondFactor({
+    const mfaOk = await verifySecondFactorCode({
       authRepo: options.authRepo,
       user,
       totpCode: body.totpCode,
@@ -707,6 +1128,7 @@ export function createAuthRoutes(
       nowMs: now(),
     });
     if (!mfaOk) {
+      await recordEvent(c, user.id, "mfa_failed");
       throw new AppError({
         statusCode: 401,
         code: "INVALID_MFA_CODE",
@@ -716,6 +1138,8 @@ export function createAuthRoutes(
     }
 
     await options.authRepo.disableTotp(user.id);
+    await options.authRepo.deleteOtherSessions?.(user.id, sessionIdHash);
+    await recordEvent(c, user.id, "totp_disabled");
     options.logger.info("Two-factor authentication disabled", {
       requestId: c.get("requestId"),
       userId: user.id,

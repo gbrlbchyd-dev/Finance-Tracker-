@@ -66,18 +66,26 @@ export function buildGoogleAuthorizeUrl(input: {
   state: string;
   nonce: string;
   codeChallenge: string;
+  loginHint?: string;
+  maxAgeSeconds?: number;
 }): string {
   const params = new URLSearchParams({
     client_id: input.clientId,
     redirect_uri: input.redirectUri,
     response_type: "code",
-    scope: "openid email profile",
+    scope: "openid email",
     state: input.state,
     nonce: input.nonce,
     code_challenge: input.codeChallenge,
     code_challenge_method: "S256",
     prompt: "select_account",
   });
+  if (input.loginHint) {
+    params.set("login_hint", input.loginHint);
+  }
+  if (input.maxAgeSeconds !== undefined) {
+    params.set("max_age", String(input.maxAgeSeconds));
+  }
   return `${GOOGLE_AUTHORIZE_URL}?${params.toString()}`;
 }
 

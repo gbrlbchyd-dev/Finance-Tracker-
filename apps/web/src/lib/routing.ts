@@ -5,7 +5,12 @@ export type AppTab =
   | "budgets"
   | "security";
 
-export type UnauthRouteView = "landing" | "login" | "register";
+export type UnauthRouteView =
+  | "landing"
+  | "login"
+  | "register"
+  | "forgot-password"
+  | "reset-password";
 
 const TAB_TO_PATH: Record<AppTab, string> = {
   overview: "/",
@@ -28,6 +33,8 @@ const UNAUTH_TO_PATH: Record<UnauthRouteView, string> = {
   landing: "/",
   login: "/login",
   register: "/register",
+  "forgot-password": "/forgot-password",
+  "reset-password": "/reset-password",
 };
 
 function normalizePath(pathname: string): string {
@@ -50,6 +57,12 @@ export function parseUnauthViewFromPath(pathname: string): UnauthRouteView {
   }
   if (normalized === "/register" || normalized === "/signup") {
     return "register";
+  }
+  if (normalized === "/forgot-password") {
+    return "forgot-password";
+  }
+  if (normalized === "/reset-password") {
+    return "reset-password";
   }
   return "landing";
 }

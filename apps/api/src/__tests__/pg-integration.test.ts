@@ -11,9 +11,14 @@ import {
   ImportBackupResponseSchema,
   LoginResponseSchema,
   MeResponseSchema,
+  OkResponseSchema,
   OnboardingCompleteResponseSchema,
   PayRecurringBillResponseSchema,
   RecurringBillResponseSchema,
+  RevokeSessionsResponseSchema,
+  SecurityEventsListResponseSchema,
+  SessionsListResponseSchema,
+  TotpSetupResponseSchema,
   TransactionResponseSchema,
   TransactionsListResponseSchema,
   TransferResponseSchema,
@@ -30,9 +35,12 @@ import {
   type DatabasePool,
 } from "../db/pool.js";
 import { createPgSlice5Repository } from "../db/slice5-repository.js";
-import { deriveEncryptionKey } from "../lib/crypto.js";
+import { deriveEncryptionKey, hashSessionToken } from "../lib/crypto.js";
 import { createPgIdempotencyStore } from "../lib/idempotency.js";
 import type { Logger } from "../lib/logger.js";
+import type { PasswordResetMailer } from "../lib/mailer.js";
+import { generateTotpCode } from "../lib/totp.js";
+import { createPgRateLimitStore } from "../middleware/rate-limit.js";
 
 const INTEGRATION_DATABASE_URL = process.env.INTEGRATION_DATABASE_URL;
 const ORIGIN = "http://localhost:5173";
@@ -823,7 +831,14 @@ describe.skipIf(!INTEGRATION_DATABASE_URL)(
           await pool.query("DELETE FROM users WHERE lower(email) = lower($1)", [restoreEmail]);
         }
 
-        // 6. Change password succeeds and new password authenticates
+        // 6. Change password succeeds, rotates current session, and new password authenticates
+        const userRowRes = await pool.query<{ id: string }>(
+          "SELECT id FROM users WHERE lower(email) = lower($1)",
+          [lifecycleEmail],
+        );
+        const lifecycleUserId = userRowRes.rows[0]?.id ?? "";
+        expect(lifecycleUserId).not.toBe("");
+
         const pwRes = await app.request("/api/me/password", {
           method: "POST",
           headers: { Origin: ORIGIN, Cookie: cookie, "Content-Type": "application/json" },
@@ -833,6 +848,9 @@ describe.skipIf(!INTEGRATION_DATABASE_URL)(
           }),
         });
         expect(pwRes.status).toBe(200);
+        const rotatedCookie = extractSessionCookie(pwRes);
+        expect(rotatedCookie).not.toBe(cookie);
+        expect((await app.request("/api/me", { headers: { Cookie: cookie } })).status).toBe(401);
 
         const reloginRes = await app.request("/api/auth/login", {
           method: "POST",
@@ -841,21 +859,227 @@ describe.skipIf(!INTEGRATION_DATABASE_URL)(
         });
         expect(reloginRes.status).toBe(200);
 
-        // 7. Self-service account deletion cascades user rows & clears cookie
+        const sessionsRes = await app.request("/api/me/sessions", {
+          headers: { Cookie: rotatedCookie },
+        });
+        expect(sessionsRes.status).toBe(200);
+        const sessionsBody = SessionsListResponseSchema.parse(await sessionsRes.json());
+        expect(sessionsBody.sessions).toHaveLength(2);
+        expect(sessionsBody.sessions.some((s) => s.isCurrent)).toBe(true);
+        const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+        expect(sessionsBody.sessions.every((s) => uuidRe.test(s.id))).toBe(true);
+
+        const revokeRes = await app.request("/api/me/sessions/revoke-others", {
+          method: "POST",
+          headers: { Origin: ORIGIN, Cookie: rotatedCookie },
+        });
+        expect(revokeRes.status).toBe(200);
+        expect(RevokeSessionsResponseSchema.parse(await revokeRes.json()).revokedCount).toBe(1);
+
+        const eventsRes = await app.request("/api/me/security-events", {
+          headers: { Cookie: rotatedCookie },
+        });
+        expect(eventsRes.status).toBe(200);
+        const eventsBody = SecurityEventsListResponseSchema.parse(await eventsRes.json());
+        const eventTypes = new Set(eventsBody.events.map((e) => e.eventType));
+        expect(eventTypes.has("password_changed")).toBe(true);
+        expect(eventTypes.has("sessions_revoked")).toBe(true);
+        expect(eventTypes.has("export_downloaded")).toBe(true);
+
+        // 7. Self-service account deletion cascades across all user tables & clears cookie
         const delRes = await app.request("/api/me", {
           method: "DELETE",
-          headers: { Origin: ORIGIN, Cookie: cookie, "Content-Type": "application/json" },
+          headers: { Origin: ORIGIN, Cookie: rotatedCookie, "Content-Type": "application/json" },
           body: JSON.stringify({ password: updatedPassword }),
         });
         expect(delRes.status).toBe(200);
+        expect(OkResponseSchema.parse(await delRes.json())).toEqual({ ok: true });
 
-        const checkDeleted = await pool.query<{ count: string }>(
-          "SELECT COUNT(*)::text AS count FROM users WHERE lower(email) = lower($1)",
-          [lifecycleEmail],
-        );
-        expect(Number(checkDeleted.rows[0]?.count ?? "0")).toBe(0);
+        for (const [table, col, val] of [
+          ["users", "id", lifecycleUserId],
+          ["sessions", "user_id", lifecycleUserId],
+          ["password_reset_tokens", "user_id", lifecycleUserId],
+          ["security_events", "user_id", lifecycleUserId],
+        ] as const) {
+          const checkDeleted = await pool.query<{ count: string }>(
+            `SELECT COUNT(*)::text AS count FROM ${table} WHERE ${col} = $1`,
+            [val],
+          );
+          expect(Number(checkDeleted.rows[0]?.count ?? "0")).toBe(0);
+        }
       } finally {
         await pool.query("DELETE FROM users WHERE lower(email) = lower($1)", [lifecycleEmail]);
+      }
+    });
+
+    it("persists rate_limit_buckets, atomic password_reset_tokens, full session revocation, and 2FA preservation (0006/0007)", async () => {
+      const rateLimitStore = createPgRateLimitStore(pool);
+      const bucketKey = `ci:rl:${randomUUID()}`;
+      const baseNow = Date.now();
+
+      // 1. rate_limit_buckets increments inside window and resets once expired
+      try {
+        const hit1 = await rateLimitStore.increment(bucketKey, 60_000, baseNow);
+        expect(hit1.count).toBe(1);
+        const hit2 = await rateLimitStore.increment(bucketKey, 60_000, baseNow + 10_000);
+        expect(hit2.count).toBe(2);
+        const hitReset = await rateLimitStore.increment(
+          bucketKey,
+          60_000,
+          baseNow + 61_000,
+        );
+        expect(hitReset.count).toBe(1);
+      } finally {
+        await pool.query("DELETE FROM rate_limit_buckets WHERE bucket_key = $1", [
+          bucketKey,
+        ]);
+      }
+
+      // 2. Password reset lifecycle against real PostgreSQL with 2FA enabled
+      let currentNow = baseNow;
+      const resetEmail = `reset-${randomUUID()}@example.test`;
+      const initialPassword = "initial reset passphrase 123";
+      const nextPassword = "updated reset passphrase 456";
+      const sentResets: Array<{ to: string; resetUrl: string }> = [];
+      const mailer: PasswordResetMailer = {
+        async sendPasswordResetEmail(input) {
+          sentResets.push({ to: input.to, resetUrl: input.resetUrl });
+        },
+        async sendOAuthOnlyRecoveryNotice() {
+          // Unused in password-user flow
+        },
+      };
+
+      const resetApp = createApp({
+        checkDatabase: () => checkDatabaseHealth(pool),
+        logger: createSilentLogger(),
+        auth: {
+          authRepo: createPgAuthRepository(pool),
+          rateLimitStore,
+          mailer,
+          frontendOrigin: ORIGIN,
+          cookieSecure: false,
+          sessionTtlHours: 24,
+          totpEncryptionKey: deriveEncryptionKey(
+            "ci-integration-test-key-at-least-32-chars",
+          ),
+          now: () => currentNow,
+          rateLimitMax: {
+            register: 20,
+            login: 20,
+            twoFactor: 20,
+            forgotPassword: 20,
+            resetPassword: 20,
+          },
+        },
+      });
+
+      try {
+        const regRes = await resetApp.request("/api/auth/register", {
+          method: "POST",
+          headers: { Origin: ORIGIN, "Content-Type": "application/json" },
+          body: JSON.stringify({ email: resetEmail, password: initialPassword }),
+        });
+        expect(regRes.status).toBe(201);
+        const cookie = extractSessionCookie(regRes);
+        const userId = MeResponseSchema.parse(await regRes.json()).user.id;
+
+        // Enable TOTP 2FA (password required for step-up)
+        const setupRes = await resetApp.request("/api/auth/2fa/setup", {
+          method: "POST",
+          headers: {
+            Origin: ORIGIN,
+            Cookie: cookie,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ password: initialPassword }),
+        });
+        expect(setupRes.status).toBe(200);
+        const setup = TotpSetupResponseSchema.parse(await setupRes.json());
+
+        const verifyRes = await resetApp.request("/api/auth/2fa/verify", {
+          method: "POST",
+          headers: {
+            Origin: ORIGIN,
+            Cookie: cookie,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ code: generateTotpCode(setup.secret, currentNow) }),
+        });
+        expect(verifyRes.status).toBe(200);
+
+        // Request reset email and verify only SHA-256 hash is stored in DB
+        const forgotRes = await resetApp.request("/api/auth/forgot-password", {
+          method: "POST",
+          headers: { Origin: ORIGIN, "Content-Type": "application/json" },
+          body: JSON.stringify({ email: resetEmail }),
+        });
+        expect(forgotRes.status).toBe(200);
+        expect(OkResponseSchema.parse(await forgotRes.json())).toEqual({ ok: true });
+        expect(sentResets).toHaveLength(1);
+        const resetUrl = sentResets[0]?.resetUrl ?? "";
+        expect(resetUrl).toContain("/reset-password#token=");
+        const rawToken = decodeURIComponent(resetUrl.split("#token=")[1] ?? "");
+
+        const tokenRow = await pool.query<{ token_hash: string; used_at: Date | null }>(
+          "SELECT token_hash, used_at FROM password_reset_tokens WHERE user_id = $1",
+          [userId],
+        );
+        expect(tokenRow.rows).toHaveLength(1);
+        expect(tokenRow.rows[0]?.token_hash).toBe(hashSessionToken(rawToken));
+        expect(tokenRow.rows[0]?.used_at).toBeNull();
+
+        // Consume token atomically
+        const resetOkRes = await resetApp.request("/api/auth/reset-password", {
+          method: "POST",
+          headers: { Origin: ORIGIN, "Content-Type": "application/json" },
+          body: JSON.stringify({ token: rawToken, newPassword: nextPassword }),
+        });
+        expect(resetOkRes.status).toBe(200);
+        expect(OkResponseSchema.parse(await resetOkRes.json())).toEqual({ ok: true });
+
+        // Replay must fail
+        const replayRes = await resetApp.request("/api/auth/reset-password", {
+          method: "POST",
+          headers: { Origin: ORIGIN, "Content-Type": "application/json" },
+          body: JSON.stringify({
+            token: rawToken,
+            newPassword: "another reset passphrase 789",
+          }),
+        });
+        expect(replayRes.status).toBe(400);
+
+        // Existing session must be revoked
+        const oldMe = await resetApp.request("/api/me", {
+          headers: { Cookie: cookie },
+        });
+        expect(oldMe.status).toBe(401);
+
+        // Next login with new password still requires TOTP 2FA
+        currentNow += 30_000;
+        const loginChallengeRes = await resetApp.request("/api/auth/login", {
+          method: "POST",
+          headers: { Origin: ORIGIN, "Content-Type": "application/json" },
+          body: JSON.stringify({ email: resetEmail, password: nextPassword }),
+        });
+        expect(loginChallengeRes.status).toBe(200);
+        expect(LoginResponseSchema.parse(await loginChallengeRes.json()).status).toBe(
+          "mfa_required",
+        );
+
+        // Security events persisted in PG
+        const eventsRes = await pool.query<{ event_type: string }>(
+          "SELECT event_type FROM security_events WHERE user_id = $1",
+          [userId],
+        );
+        const types = new Set(eventsRes.rows.map((r) => r.event_type));
+        expect(types.has("totp_enabled")).toBe(true);
+        expect(types.has("password_reset_requested")).toBe(true);
+        expect(types.has("password_reset_completed")).toBe(true);
+      } finally {
+        await pool.query("DELETE FROM users WHERE lower(email) = lower($1)", [
+          resetEmail,
+        ]);
       }
     });
   },

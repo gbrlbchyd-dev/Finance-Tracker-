@@ -12,12 +12,15 @@ import { createPgSlice5Repository } from "./db/slice5-repository.js";
 import { deriveEncryptionKey } from "./lib/crypto.js";
 import { createPgIdempotencyStore } from "./lib/idempotency.js";
 import { createLogger } from "./lib/logger.js";
+import { createResendMailer } from "./lib/mailer.js";
 import { hasBuiltWebApp } from "./lib/static-web.js";
+import { createPgRateLimitStore } from "./middleware/rate-limit.js";
 
 const logger = createLogger();
 const env = loadEnv();
 const pool = createDatabasePool(env, logger);
 const idempotencyStore = createPgIdempotencyStore(pool);
+const rateLimitStore = createPgRateLimitStore(pool);
 const authRepo = createPgAuthRepository(pool);
 const onboardingRepo = createPgOnboardingRepository(pool);
 const ledgerRepo = createPgLedgerRepository(pool);
@@ -66,6 +69,14 @@ const googleOAuth =
       }
     : undefined;
 
+const mailer =
+  env.RESEND_API_KEY && env.EMAIL_FROM
+    ? createResendMailer({
+        apiKey: env.RESEND_API_KEY,
+        from: env.EMAIL_FROM,
+      })
+    : undefined;
+
 const app = createApp({
   checkDatabase: () => checkDatabaseHealth(pool),
   logger,
@@ -77,6 +88,9 @@ const app = createApp({
     dashboardRepo,
     slice5Repo,
     idempotencyStore,
+    rateLimitStore,
+    mailer,
+    trustCfHeader: env.TRUST_PROXY_CF,
     frontendOrigin: canonicalAppOrigin,
     additionalAllowedOrigins,
     cookieSecure: env.COOKIE_SECURE,

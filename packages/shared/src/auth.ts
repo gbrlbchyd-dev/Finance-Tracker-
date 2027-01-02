@@ -47,6 +47,8 @@ export const AuthenticatedUserSchema = z.object({
   payCycleNextDate: IsoDateSchema.nullable(),
   totpEnabled: z.boolean(),
   hasPassword: z.boolean().default(true),
+  unusedRecoveryCodesCount: z.number().int().nonnegative().optional(),
+  recentAuthAt: z.string().datetime().optional(),
   onboardingCompletedAt: z.string().datetime().nullable(),
   createdAt: z.string().datetime(),
 });
@@ -54,6 +56,7 @@ export type AuthenticatedUser = z.infer<typeof AuthenticatedUserSchema>;
 
 export const AuthProvidersResponseSchema = z.object({
   google: z.boolean(),
+  passwordReset: z.boolean().default(false),
 });
 export type AuthProvidersResponse = z.infer<typeof AuthProvidersResponseSchema>;
 
@@ -86,6 +89,26 @@ export const LoginResponseSchema = z.discriminatedUnion("status", [
 ]);
 export type LoginResponse = z.infer<typeof LoginResponseSchema>;
 
+export const ForgotPasswordRequestSchema = z.object({
+  email: EmailSchema,
+});
+export type ForgotPasswordRequest = z.infer<typeof ForgotPasswordRequestSchema>;
+
+export const ResetPasswordRequestSchema = z.object({
+  token: z
+    .string()
+    .trim()
+    .min(32, "Reset link is invalid or incomplete.")
+    .max(256, "Reset link is invalid or incomplete."),
+  newPassword: PasswordSchema,
+});
+export type ResetPasswordRequest = z.infer<typeof ResetPasswordRequestSchema>;
+
+export const TotpSetupRequestSchema = z.object({
+  password: z.string().max(128).optional(),
+});
+export type TotpSetupRequest = z.infer<typeof TotpSetupRequestSchema>;
+
 export const TotpSetupResponseSchema = z.object({
   secret: z.string().min(16),
   otpauthUri: z.string().startsWith("otpauth://totp/"),
@@ -117,6 +140,21 @@ export const TotpDisableRequestSchema = z
     "Enter a 6-digit authenticator code or a recovery code.",
   );
 export type TotpDisableRequest = z.infer<typeof TotpDisableRequestSchema>;
+
+export const TotpRegenerateRecoveryCodesRequestSchema = z.object({
+  password: z.string().max(128).optional(),
+  totpCode: TotpCodeSchema,
+});
+export type TotpRegenerateRecoveryCodesRequest = z.infer<
+  typeof TotpRegenerateRecoveryCodesRequestSchema
+>;
+
+export const TotpRegenerateRecoveryCodesResponseSchema = z.object({
+  recoveryCodes: z.array(z.string().min(1)),
+});
+export type TotpRegenerateRecoveryCodesResponse = z.infer<
+  typeof TotpRegenerateRecoveryCodesResponseSchema
+>;
 
 export const OkResponseSchema = z.object({
   ok: z.literal(true),
@@ -155,3 +193,57 @@ export const DeleteAccountRequestSchema = z.object({
   recoveryCode: RecoveryCodeSchema.optional(),
 });
 export type DeleteAccountRequest = z.infer<typeof DeleteAccountRequestSchema>;
+
+export const SessionInfoSchema = z.object({
+  id: z.string().uuid(),
+  deviceLabel: z.string(),
+  ipHint: z.string().nullable(),
+  createdAt: z.string().datetime(),
+  lastSeenAt: z.string().datetime(),
+  expiresAt: z.string().datetime(),
+  isCurrent: z.boolean(),
+});
+export type SessionInfo = z.infer<typeof SessionInfoSchema>;
+
+export const SessionsListResponseSchema = z.object({
+  sessions: z.array(SessionInfoSchema),
+});
+export type SessionsListResponse = z.infer<typeof SessionsListResponseSchema>;
+
+export const RevokeSessionsResponseSchema = z.object({
+  ok: z.literal(true),
+  revokedCount: z.number().int().nonnegative(),
+});
+export type RevokeSessionsResponse = z.infer<typeof RevokeSessionsResponseSchema>;
+
+export const SecurityEventTypeSchema = z.enum([
+  "login_success",
+  "login_failed",
+  "mfa_failed",
+  "password_changed",
+  "password_reset_requested",
+  "password_reset_completed",
+  "totp_enabled",
+  "totp_disabled",
+  "recovery_codes_regenerated",
+  "sessions_revoked",
+  "export_downloaded",
+  "backup_imported",
+]);
+export type SecurityEventType = z.infer<typeof SecurityEventTypeSchema>;
+
+export const SecurityEventSchema = z.object({
+  id: z.string().uuid(),
+  eventType: SecurityEventTypeSchema,
+  deviceLabel: z.string(),
+  ipHint: z.string().nullable(),
+  createdAt: z.string().datetime(),
+});
+export type SecurityEvent = z.infer<typeof SecurityEventSchema>;
+
+export const SecurityEventsListResponseSchema = z.object({
+  events: z.array(SecurityEventSchema),
+});
+export type SecurityEventsListResponse = z.infer<
+  typeof SecurityEventsListResponseSchema
+>;

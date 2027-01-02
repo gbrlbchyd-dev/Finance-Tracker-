@@ -18,6 +18,10 @@ import {
   PayRecurringBillResponseSchema,
   RecurringBillResponseSchema,
   RecurringBillsListResponseSchema,
+  RevokeSessionsResponseSchema,
+  SecurityEventsListResponseSchema,
+  SessionsListResponseSchema,
+  TotpRegenerateRecoveryCodesResponseSchema,
   TotpSetupResponseSchema,
   TotpVerifyResponseSchema,
   TransactionResponseSchema,
@@ -41,6 +45,7 @@ import {
   type DashboardSummaryResponse,
   type DeleteAccountRequest,
   type ExportDataset,
+  type ForgotPasswordRequest,
   type GoogleMfaVerifyRequest,
   type HealthResponse,
   type ImportBackupRequest,
@@ -56,7 +61,14 @@ import {
   type RecurringBillResponse,
   type RecurringBillsListResponse,
   type RegisterRequest,
+  type ResetPasswordRequest,
+  type RevokeSessionsResponse,
+  type SecurityEventsListResponse,
+  type SessionsListResponse,
   type TotpDisableRequest,
+  type TotpRegenerateRecoveryCodesRequest,
+  type TotpRegenerateRecoveryCodesResponse,
+  type TotpSetupRequest,
   type TotpSetupResponse,
   type TotpVerifyRequest,
   type TotpVerifyResponse,
@@ -375,6 +387,32 @@ export function getGoogleAuthStartUrl(): string {
   return buildApiUrl("/api/auth/google/start");
 }
 
+export function getGoogleDeleteReauthUrl(): string {
+  return buildApiUrl("/api/auth/google/start?intent=reauth_delete");
+}
+
+export function requestPasswordReset(
+  input: ForgotPasswordRequest,
+  options: SlowOption = {},
+): Promise<OkResponse> {
+  return requestJson("/api/auth/forgot-password", OkResponseSchema, {
+    method: "POST",
+    body: input,
+    ...options,
+  });
+}
+
+export function confirmPasswordReset(
+  input: ResetPasswordRequest,
+  options: SlowOption = {},
+): Promise<OkResponse> {
+  return requestJson("/api/auth/reset-password", OkResponseSchema, {
+    method: "POST",
+    body: input,
+    ...options,
+  });
+}
+
 export function completeGoogleMfa(
   input: GoogleMfaVerifyRequest,
   options: SlowOption = {},
@@ -387,10 +425,12 @@ export function completeGoogleMfa(
 }
 
 export function startTwoFactorSetup(
+  input: TotpSetupRequest = {},
   options: SlowOption = {},
 ): Promise<TotpSetupResponse> {
   return requestJson("/api/auth/2fa/setup", TotpSetupResponseSchema, {
     method: "POST",
+    body: input,
     ...options,
   });
 }
@@ -406,6 +446,21 @@ export function verifyTwoFactorSetup(
   });
 }
 
+export function regenerateRecoveryCodes(
+  input: TotpRegenerateRecoveryCodesRequest,
+  options: SlowOption = {},
+): Promise<TotpRegenerateRecoveryCodesResponse> {
+  return requestJson(
+    "/api/auth/2fa/recovery-codes/regenerate",
+    TotpRegenerateRecoveryCodesResponseSchema,
+    {
+      method: "POST",
+      body: input,
+      ...options,
+    },
+  );
+}
+
 export function disableTwoFactor(
   input: TotpDisableRequest,
   options: SlowOption = {},
@@ -415,6 +470,51 @@ export function disableTwoFactor(
     body: input,
     ...options,
   });
+}
+
+export function listSessions(
+  options: SlowOption = {},
+): Promise<SessionsListResponse> {
+  return requestJson("/api/me/sessions", SessionsListResponseSchema, {
+    method: "GET",
+    ...options,
+  });
+}
+
+export function revokeOtherSessions(
+  options: SlowOption = {},
+): Promise<RevokeSessionsResponse> {
+  return requestJson(
+    "/api/me/sessions/revoke-others",
+    RevokeSessionsResponseSchema,
+    {
+      method: "POST",
+      ...options,
+    },
+  );
+}
+
+export function revokeSessionById(
+  id: string,
+  options: SlowOption = {},
+): Promise<OkResponse> {
+  return requestJson(`/api/me/sessions/${id}`, OkResponseSchema, {
+    method: "DELETE",
+    ...options,
+  });
+}
+
+export function listSecurityEvents(
+  options: SlowOption = {},
+): Promise<SecurityEventsListResponse> {
+  return requestJson(
+    "/api/me/security-events",
+    SecurityEventsListResponseSchema,
+    {
+      method: "GET",
+      ...options,
+    },
+  );
 }
 
 export function completeOnboarding(

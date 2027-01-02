@@ -8,24 +8,30 @@ import { PasswordInput } from "@/components/ui/password-input";
 import {
   ApiClientError,
   completeGoogleMfa,
+  confirmPasswordReset,
   getGoogleAuthStartUrl,
   loginAccount,
   registerAccount,
+  requestPasswordReset,
 } from "@/lib/api";
 import type { MeResponse } from "@finance-tracker/shared";
 
-export type AuthMode = "login" | "register";
+export type AuthMode = "login" | "register" | "forgot-password" | "reset-password";
 export type ServerConnectionStatus = "idle" | "warming" | "ready" | "error";
 
 export interface AuthScreenProps {
   initialMode?: AuthMode;
   googleEnabled?: boolean;
+  passwordResetEnabled?: boolean;
+  initialResetToken?: string | null;
+  initialNotice?: string | null;
   initialGoogleMfa?: boolean;
   initialError?: string | null;
   serverStatus?: ServerConnectionStatus;
   serverError?: string | null;
   onRetryServer?: () => void;
   onBackToLanding?: () => void;
+  onModeChange?: (mode: AuthMode, notice?: string | null) => void;
   onAuthenticated: (session: MeResponse) => void;
 }
 
@@ -59,17 +65,25 @@ function GoogleMark() {
 export function AuthScreen({
   initialMode = "login",
   googleEnabled = false,
+  passwordResetEnabled = false,
+  initialResetToken = null,
+  initialNotice = null,
   initialGoogleMfa = false,
   initialError = null,
   serverStatus = "idle",
   serverError = null,
   onRetryServer,
   onBackToLanding,
+  onModeChange,
   onAuthenticated,
 }: AuthScreenProps) {
   const [mode, setMode] = useState<AuthMode>(initialMode);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [resetToken, setResetToken] = useState<string | null>(initialResetToken);
+  const [forgotSubmitted, setForgotSubmitted] = useState(false);
+  const [noticeMessage, setNoticeMessage] = useState<string | null>(initialNotice);
 
   const [mfaRequired, setMfaRequired] = useState(false);
   const [googleMfaMode, setGoogleMfaMode] = useState(initialGoogleMfa);
@@ -79,6 +93,7 @@ export function AuthScreen({
 
   const [touchedEmail, setTouchedEmail] = useState(false);
   const [touchedPassword, setTouchedPassword] = useState(false);
+  const [touchedConfirmPassword, setTouchedConfirmPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [isSlow, setIsSlow] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(initialError);
@@ -88,11 +103,15 @@ export function AuthScreen({
     setMode(initialMode);
     setMfaRequired(false);
     setGoogleMfaMode(initialGoogleMfa);
+    setResetToken(initialResetToken);
+    setForgotSubmitted(false);
+    setNoticeMessage(initialNotice);
     setErrorMessage(initialError);
     setErrorRequestId(null);
-  }, [initialMode, initialGoogleMfa, initialError]);
+  }, [initialMode, initialGoogleMfa, initialResetToken, initialNotice, initialError]);
 
   const inMfaStep = mfaRequired || googleMfaMode;
+  const isRecoveryMode = mode === "forgot-password" || mode === "reset-password";
 
   useEffect(() => {
     if (!inMfaStep) {
@@ -108,29 +127,123 @@ export function AuthScreen({
       : null;
 
   const passwordError =
-    touchedPassword && mode === "register" && password.length < 10
+    touchedPassword &&
+    (mode === "register" || mode === "reset-password") &&
+    password.length < 10
       ? "Use at least 10 characters for your password."
       : touchedPassword && mode === "login" && password.length === 0
         ? "Enter your password."
         : null;
 
-  const switchMode = (next: AuthMode): void => {
+  const confirmPasswordError =
+    touchedConfirmPassword &&
+    mode === "reset-password" &&
+    confirmPassword !== password
+      ? "Passwords do not match."
+      : null;
+
+  const switchMode = (next: AuthMode, nextNotice: string | null = null): void => {
     setMode(next);
     setMfaRequired(false);
     setGoogleMfaMode(false);
     setUseRecoveryCode(false);
     setTotpCode("");
     setRecoveryCode("");
+    setPassword("");
+    setConfirmPassword("");
+    setForgotSubmitted(false);
+    setNoticeMessage(nextNotice);
     setErrorMessage(null);
     setErrorRequestId(null);
     setTouchedEmail(false);
     setTouchedPassword(false);
+    setTouchedConfirmPassword(false);
+    if (next !== "reset-password") {
+      setResetToken(null);
+    }
+    onModeChange?.(next, nextNotice);
   };
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault();
     setErrorMessage(null);
     setErrorRequestId(null);
+
+    if (mode === "forgot-password") {
+      setTouchedEmail(true);
+      const normalizedEmail = email.trim().toLowerCase();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
+        document.getElementById("auth-email")?.focus();
+        return;
+      }
+      setSubmitting(true);
+      setIsSlow(false);
+      try {
+        await requestPasswordReset(
+          { email: normalizedEmail },
+          { onSlowServer: () => setIsSlow(true) },
+        );
+        setForgotSubmitted(true);
+        setNoticeMessage(
+          "If an account exists for that email, check your inbox for a reset link. Links expire after 30 minutes.",
+        );
+      } catch (error) {
+        if (error instanceof ApiClientError) {
+          setErrorMessage(error.message);
+          setErrorRequestId(error.requestId ?? null);
+        } else {
+          setErrorMessage(
+            "Could not reach the server. Please check your connection and try again.",
+          );
+        }
+      } finally {
+        setSubmitting(false);
+        setIsSlow(false);
+      }
+      return;
+    }
+
+    if (mode === "reset-password") {
+      if (!resetToken) {
+        setErrorMessage("This password reset link is invalid or incomplete. Request a new link.");
+        return;
+      }
+      setTouchedPassword(true);
+      setTouchedConfirmPassword(true);
+      if (password.length < 10) {
+        document.getElementById("auth-password")?.focus();
+        return;
+      }
+      if (confirmPassword !== password) {
+        document.getElementById("auth-confirm-password")?.focus();
+        return;
+      }
+      setSubmitting(true);
+      setIsSlow(false);
+      try {
+        await confirmPasswordReset(
+          { token: resetToken, newPassword: password },
+          { onSlowServer: () => setIsSlow(true) },
+        );
+        switchMode(
+          "login",
+          "Your password has been updated and active sessions were signed out. Sign in with your new password.",
+        );
+      } catch (error) {
+        if (error instanceof ApiClientError) {
+          setErrorMessage(error.message);
+          setErrorRequestId(error.requestId ?? null);
+        } else {
+          setErrorMessage(
+            "Could not reach the server. Please check your connection and try again.",
+          );
+        }
+      } finally {
+        setSubmitting(false);
+        setIsSlow(false);
+      }
+      return;
+    }
 
     if (googleMfaMode) {
       setSubmitting(true);
@@ -261,16 +374,24 @@ export function AuthScreen({
         >
           {inMfaStep
             ? "Two-factor check"
-            : mode === "login"
-              ? "Sign in"
-              : "Create your account"}
+            : mode === "forgot-password"
+              ? "Reset your password"
+              : mode === "reset-password"
+                ? "Set a new password"
+                : mode === "login"
+                  ? "Sign in"
+                  : "Create your account"}
         </h1>
         <p className="text-sm text-muted-foreground">
           {inMfaStep
             ? "Enter the 6-digit code from your authenticator app or a recovery code."
-            : mode === "login"
-              ? "See what is left to spend safely before payday."
-              : "No bank logins required. You can turn on extra protection later."}
+            : mode === "forgot-password"
+              ? "Enter your account email and we will send a single-use reset link."
+              : mode === "reset-password"
+                ? "Choose a new password. All active sessions will be signed out."
+                : mode === "login"
+                  ? "See what is left to spend safely before payday."
+                  : "No bank logins required. You can turn on extra protection later."}
         </p>
       </div>
 
@@ -304,7 +425,13 @@ export function AuthScreen({
         </InlineNotice>
       )}
 
-      {!inMfaStep && (
+      {noticeMessage && (
+        <InlineNotice tone="info" reveal>
+          <p>{noticeMessage}</p>
+        </InlineNotice>
+      )}
+
+      {!inMfaStep && !isRecoveryMode && (
         <div
           className="grid grid-cols-2 border-b border-border"
           role="group"
@@ -337,7 +464,7 @@ export function AuthScreen({
         </div>
       )}
 
-      {!inMfaStep && googleEnabled && (
+      {!inMfaStep && !isRecoveryMode && googleEnabled && (
         <div className="space-y-4">
           <a
             href={getGoogleAuthStartUrl()}
@@ -355,228 +482,458 @@ export function AuthScreen({
         </div>
       )}
 
-      <form onSubmit={handleSubmit} noValidate className="space-y-5">
-        {!inMfaStep ? (
-          <div key="creds" className="reveal-discrete space-y-5">
-            <div className="space-y-1.5">
-              <label htmlFor="auth-email" className="block text-sm font-medium">
-                Email address
-              </label>
-              <Input
-                id="auth-email"
-                name="email"
-                type="email"
-                required
-                autoComplete="email"
-                autoCapitalize="none"
-                autoCorrect="off"
-                spellCheck={false}
-                enterKeyHint="next"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                onBlur={() => {
-                  if (email.trim().length > 0) {
-                    setTouchedEmail(true);
-                  }
-                }}
-                aria-invalid={emailError ? "true" : undefined}
-                aria-describedby={emailError ? "auth-email-error" : undefined}
-                placeholder="you@example.com"
-              />
-              {emailError && (
-                <p id="auth-email-error" className="text-sm text-destructive">
-                  {emailError}
-                </p>
+      {mode === "reset-password" && !resetToken ? (
+        <div className="space-y-4">
+          <InlineNotice tone="warning" reveal>
+            This reset link is missing or incomplete. Request a new password reset link to continue.
+          </InlineNotice>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              type="button"
+              onClick={() => switchMode("forgot-password")}
+            >
+              Request a new reset link
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              onClick={() => switchMode("login")}
+            >
+              Back to sign in
+            </Button>
+          </div>
+        </div>
+      ) : (
+        <form onSubmit={handleSubmit} noValidate className="space-y-5">
+          {mode === "forgot-password" ? (
+            <div key="forgot" className="reveal-discrete space-y-5">
+              {!forgotSubmitted && (
+                <div className="space-y-1.5">
+                  <label htmlFor="auth-email" className="block text-sm font-medium">
+                    Email address
+                  </label>
+                  <Input
+                    id="auth-email"
+                    name="email"
+                    type="email"
+                    required
+                    autoComplete="email"
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    spellCheck={false}
+                    enterKeyHint="done"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    onBlur={() => {
+                      if (email.trim().length > 0) {
+                        setTouchedEmail(true);
+                      }
+                    }}
+                    aria-invalid={emailError ? "true" : undefined}
+                    aria-describedby={emailError ? "auth-email-error" : undefined}
+                    placeholder="you@example.com"
+                  />
+                  {emailError && (
+                    <p id="auth-email-error" className="text-sm text-destructive">
+                      {emailError}
+                    </p>
+                  )}
+                </div>
+              )}
+
+              {errorMessage && (
+                <InlineNotice
+                  id="auth-form-error"
+                  tone="error"
+                  reveal
+                  className="space-y-1"
+                >
+                  <p>{errorMessage}</p>
+                  {errorRequestId && (
+                    <p className="tabular-mono text-xs text-muted-foreground">
+                      Ref: {errorRequestId}
+                    </p>
+                  )}
+                </InlineNotice>
+              )}
+
+              {forgotSubmitted ? (
+                <Button
+                  type="button"
+                  className="w-full"
+                  onClick={() => switchMode("login")}
+                >
+                  Back to sign in
+                </Button>
+              ) : (
+                <div className="space-y-2">
+                  <Button type="submit" className="w-full" disabled={submitting}>
+                    {submitting
+                      ? isSlow
+                        ? "Waking up server…"
+                        : "Sending…"
+                      : "Send reset link"}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    className="w-full"
+                    onClick={() => switchMode("login")}
+                  >
+                    Back to sign in
+                  </Button>
+                </div>
               )}
             </div>
-
-            <div className="space-y-1.5">
-              <label htmlFor="auth-password" className="block text-sm font-medium">
-                Password
-              </label>
-              {mode === "register" && (
+          ) : mode === "reset-password" ? (
+            <div key="reset" className="reveal-discrete space-y-5">
+              <div className="space-y-1.5">
+                <label htmlFor="auth-password" className="block text-sm font-medium">
+                  New password
+                </label>
                 <p id="auth-password-hint" className="text-xs text-muted-foreground">
                   Use at least 10 characters. Password managers are supported.
                 </p>
-              )}
-              <PasswordInput
-                id="auth-password"
-                name="password"
-                required
-                minLength={mode === "register" ? 10 : 1}
-                autoComplete={
-                  mode === "login" ? "current-password" : "new-password"
-                }
-                enterKeyHint="done"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                onBlur={() => {
-                  if (password.length > 0) {
-                    setTouchedPassword(true);
-                  }
-                }}
-                aria-invalid={passwordError ? "true" : undefined}
-                aria-describedby={
-                  [
-                    mode === "register" ? "auth-password-hint" : null,
-                    passwordError ? "auth-password-error" : null,
-                  ]
-                    .filter(Boolean)
-                    .join(" ") || undefined
-                }
-              />
-              {passwordError && (
-                <p id="auth-password-error" className="text-sm text-destructive">
-                  {passwordError}
-                </p>
-              )}
-            </div>
-          </div>
-        ) : (
-          <div key="mfa" className="reveal-discrete space-y-4">
-            {!useRecoveryCode ? (
-              <div key="totp" className="reveal-discrete space-y-1.5">
-                <label htmlFor="mfa-code" className="block text-sm font-medium">
-                  6-digit authenticator code
-                </label>
-                <p id="mfa-code-hint" className="text-xs text-muted-foreground">
-                  Open your authenticator app and enter the current code.
-                </p>
-                <Input
-                  id="mfa-code"
-                  name="totpCode"
-                  type="text"
-                  inputMode="numeric"
-                  autoComplete="one-time-code"
-                  enterKeyHint="done"
-                  maxLength={6}
+                <PasswordInput
+                  id="auth-password"
+                  name="newPassword"
                   required
-                  value={totpCode}
-                  onChange={(e) =>
-                    setTotpCode(e.target.value.replace(/\D/g, "").slice(0, 6))
-                  }
-                  aria-invalid={errorMessage ? "true" : undefined}
+                  minLength={10}
+                  autoComplete="new-password"
+                  enterKeyHint="next"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  onBlur={() => {
+                    if (password.length > 0) {
+                      setTouchedPassword(true);
+                    }
+                  }}
+                  aria-invalid={passwordError ? "true" : undefined}
                   aria-describedby={
-                    errorMessage
-                      ? "mfa-code-hint auth-form-error"
-                      : "mfa-code-hint"
+                    [
+                      "auth-password-hint",
+                      passwordError ? "auth-password-error" : null,
+                    ]
+                      .filter(Boolean)
+                      .join(" ") || undefined
                   }
-                  className="tabular-mono tracking-widest"
-                  placeholder="000000"
                 />
+                {passwordError && (
+                  <p id="auth-password-error" className="text-sm text-destructive">
+                    {passwordError}
+                  </p>
+                )}
               </div>
-            ) : (
-              <div key="recovery" className="reveal-discrete space-y-1.5">
+
+              <div className="space-y-1.5">
                 <label
-                  htmlFor="recovery-code"
+                  htmlFor="auth-confirm-password"
                   className="block text-sm font-medium"
                 >
-                  Single-use recovery code
+                  Confirm new password
                 </label>
-                <p
-                  id="recovery-code-hint"
-                  className="text-xs text-muted-foreground"
-                >
-                  Format: XXXXX-XXXXX. Each code works once.
-                </p>
-                <Input
-                  id="recovery-code"
-                  name="recoveryCode"
-                  type="text"
-                  autoComplete="off"
-                  autoCapitalize="characters"
-                  autoCorrect="off"
-                  spellCheck={false}
-                  enterKeyHint="done"
+                <PasswordInput
+                  id="auth-confirm-password"
+                  name="confirmPassword"
+                  showLabel="Show confirmed password"
+                  hideLabel="Hide confirmed password"
                   required
-                  value={recoveryCode}
-                  onChange={(e) => setRecoveryCode(e.target.value.toUpperCase())}
-                  aria-invalid={errorMessage ? "true" : undefined}
+                  minLength={10}
+                  autoComplete="new-password"
+                  enterKeyHint="done"
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                  onBlur={() => {
+                    if (confirmPassword.length > 0) {
+                      setTouchedConfirmPassword(true);
+                    }
+                  }}
+                  aria-invalid={confirmPasswordError ? "true" : undefined}
                   aria-describedby={
-                    errorMessage
-                      ? "recovery-code-hint auth-form-error"
-                      : "recovery-code-hint"
+                    confirmPasswordError ? "auth-confirm-password-error" : undefined
                   }
-                  className="tabular-mono tracking-wider"
-                  placeholder="ABCDE-23456"
                 />
+                {confirmPasswordError && (
+                  <p
+                    id="auth-confirm-password-error"
+                    className="text-sm text-destructive"
+                  >
+                    {confirmPasswordError}
+                  </p>
+                )}
               </div>
-            )}
 
-            <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
-              <button
-                type="button"
-                onClick={() => {
-                  setUseRecoveryCode((prev) => !prev);
-                  setErrorMessage(null);
-                  setErrorRequestId(null);
-                }}
-                className="motion-crisp min-h-11 rounded-md text-primary-text underline underline-offset-4 hover:opacity-80 motion-safe:active:scale-[0.98]"
-              >
-                {useRecoveryCode
-                  ? "Use authenticator app code"
-                  : "Use a recovery code instead"}
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setMfaRequired(false);
-                  setGoogleMfaMode(false);
-                  setTotpCode("");
-                  setRecoveryCode("");
-                  setErrorMessage(null);
-                  setErrorRequestId(null);
-                }}
-                className="motion-crisp min-h-11 rounded-md px-2 text-muted-foreground hover:text-foreground motion-safe:active:scale-[0.98]"
-              >
-                Back
-              </button>
+              {errorMessage && (
+                <InlineNotice
+                  id="auth-form-error"
+                  tone="error"
+                  reveal
+                  className="space-y-1"
+                >
+                  <p>{errorMessage}</p>
+                  {errorRequestId && (
+                    <p className="tabular-mono text-xs text-muted-foreground">
+                      Ref: {errorRequestId}
+                    </p>
+                  )}
+                </InlineNotice>
+              )}
+
+              <div className="space-y-2">
+                <Button type="submit" className="w-full" disabled={submitting}>
+                  {submitting
+                    ? isSlow
+                      ? "Waking up server…"
+                      : "Updating…"
+                    : "Set new password"}
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  className="w-full"
+                  onClick={() => switchMode("login")}
+                >
+                  Back to sign in
+                </Button>
+              </div>
             </div>
-          </div>
-        )}
+          ) : (
+            <>
+              {!inMfaStep ? (
+                <div key="creds" className="reveal-discrete space-y-5">
+                  <div className="space-y-1.5">
+                    <label htmlFor="auth-email" className="block text-sm font-medium">
+                      Email address
+                    </label>
+                    <Input
+                      id="auth-email"
+                      name="email"
+                      type="email"
+                      required
+                      autoComplete="email"
+                      autoCapitalize="none"
+                      autoCorrect="off"
+                      spellCheck={false}
+                      enterKeyHint="next"
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      onBlur={() => {
+                        if (email.trim().length > 0) {
+                          setTouchedEmail(true);
+                        }
+                      }}
+                      aria-invalid={emailError ? "true" : undefined}
+                      aria-describedby={emailError ? "auth-email-error" : undefined}
+                      placeholder="you@example.com"
+                    />
+                    {emailError && (
+                      <p id="auth-email-error" className="text-sm text-destructive">
+                        {emailError}
+                      </p>
+                    )}
+                  </div>
 
-        {errorMessage && (
-          <InlineNotice
-            id="auth-form-error"
-            tone="error"
-            reveal
-            className="space-y-1"
-          >
-            <p>{errorMessage}</p>
-            {errorRequestId && (
-              <p className="tabular-mono text-xs text-muted-foreground">
-                Ref: {errorRequestId}
-              </p>
-            )}
-          </InlineNotice>
-        )}
+                  <div className="space-y-1.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <label htmlFor="auth-password" className="block text-sm font-medium">
+                        Password
+                      </label>
+                      {mode === "login" && passwordResetEnabled && (
+                        <button
+                          type="button"
+                          onClick={() => switchMode("forgot-password")}
+                          className="motion-crisp -my-2 inline-flex min-h-11 items-center rounded-md px-1 text-xs font-medium text-primary-text underline underline-offset-4 hover:opacity-80 motion-safe:active:scale-[0.98]"
+                        >
+                          Forgot password?
+                        </button>
+                      )}
+                    </div>
+                    {mode === "register" && (
+                      <p id="auth-password-hint" className="text-xs text-muted-foreground">
+                        Use at least 10 characters. Password managers are supported.
+                      </p>
+                    )}
+                    <PasswordInput
+                      id="auth-password"
+                      name="password"
+                      required
+                      minLength={mode === "register" ? 10 : 1}
+                      autoComplete={
+                        mode === "login" ? "current-password" : "new-password"
+                      }
+                      enterKeyHint="done"
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      onBlur={() => {
+                        if (password.length > 0) {
+                          setTouchedPassword(true);
+                        }
+                      }}
+                      aria-invalid={passwordError ? "true" : undefined}
+                      aria-describedby={
+                        [
+                          mode === "register" ? "auth-password-hint" : null,
+                          passwordError ? "auth-password-error" : null,
+                        ]
+                          .filter(Boolean)
+                          .join(" ") || undefined
+                      }
+                    />
+                    {passwordError && (
+                      <p id="auth-password-error" className="text-sm text-destructive">
+                        {passwordError}
+                      </p>
+                    )}
+                  </div>
+                </div>
+              ) : (
+                <div key="mfa" className="reveal-discrete space-y-4">
+                  {!useRecoveryCode ? (
+                    <div key="totp" className="reveal-discrete space-y-1.5">
+                      <label htmlFor="mfa-code" className="block text-sm font-medium">
+                        6-digit authenticator code
+                      </label>
+                      <p id="mfa-code-hint" className="text-xs text-muted-foreground">
+                        Open your authenticator app and enter the current code.
+                      </p>
+                      <Input
+                        id="mfa-code"
+                        name="totpCode"
+                        type="text"
+                        inputMode="numeric"
+                        autoComplete="one-time-code"
+                        enterKeyHint="done"
+                        maxLength={6}
+                        required
+                        value={totpCode}
+                        onChange={(e) =>
+                          setTotpCode(e.target.value.replace(/\D/g, "").slice(0, 6))
+                        }
+                        aria-invalid={errorMessage ? "true" : undefined}
+                        aria-describedby={
+                          errorMessage
+                            ? "mfa-code-hint auth-form-error"
+                            : "mfa-code-hint"
+                        }
+                        className="tabular-mono tracking-widest"
+                        placeholder="000000"
+                      />
+                    </div>
+                  ) : (
+                    <div key="recovery" className="reveal-discrete space-y-1.5">
+                      <label
+                        htmlFor="recovery-code"
+                        className="block text-sm font-medium"
+                      >
+                        Single-use recovery code
+                      </label>
+                      <p
+                        id="recovery-code-hint"
+                        className="text-xs text-muted-foreground"
+                      >
+                        Format: XXXXX-XXXXX. Each code works once.
+                      </p>
+                      <Input
+                        id="recovery-code"
+                        name="recoveryCode"
+                        type="text"
+                        autoComplete="off"
+                        autoCapitalize="characters"
+                        autoCorrect="off"
+                        spellCheck={false}
+                        enterKeyHint="done"
+                        required
+                        value={recoveryCode}
+                        onChange={(e) => setRecoveryCode(e.target.value.toUpperCase())}
+                        aria-invalid={errorMessage ? "true" : undefined}
+                        aria-describedby={
+                          errorMessage
+                            ? "recovery-code-hint auth-form-error"
+                            : "recovery-code-hint"
+                        }
+                        className="tabular-mono tracking-wider"
+                        placeholder="ABCDE-23456"
+                      />
+                    </div>
+                  )}
 
-        {submitting && isSlow && (
-          <div
-            aria-live="polite"
-            className="reveal-discrete space-y-2 text-sm text-muted-foreground"
-          >
-            <p>Waking up server… this takes a few seconds on first load.</p>
-            <div className="wake-rail" aria-hidden="true" />
-          </div>
-        )}
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setUseRecoveryCode((prev) => !prev);
+                        setErrorMessage(null);
+                        setErrorRequestId(null);
+                      }}
+                      className="motion-crisp min-h-11 rounded-md text-primary-text underline underline-offset-4 hover:opacity-80 motion-safe:active:scale-[0.98]"
+                    >
+                      {useRecoveryCode
+                        ? "Use authenticator app code"
+                        : "Use a recovery code instead"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMfaRequired(false);
+                        setGoogleMfaMode(false);
+                        setTotpCode("");
+                        setRecoveryCode("");
+                        setErrorMessage(null);
+                        setErrorRequestId(null);
+                      }}
+                      className="motion-crisp min-h-11 rounded-md px-2 text-muted-foreground hover:text-foreground motion-safe:active:scale-[0.98]"
+                    >
+                      Back
+                    </button>
+                  </div>
+                </div>
+              )}
 
-        <Button type="submit" className="w-full" disabled={submitting}>
-          {submitting
-            ? isSlow
-              ? "Waking up server…"
-              : inMfaStep
-                ? "Verifying…"
-                : mode === "login"
-                  ? "Signing in…"
-                  : "Creating account…"
-            : inMfaStep
-              ? "Verify and sign in"
-              : mode === "login"
-                ? "Sign in"
-                : "Create account"}
-        </Button>
-      </form>
+              {errorMessage && (
+                <InlineNotice
+                  id="auth-form-error"
+                  tone="error"
+                  reveal
+                  className="space-y-1"
+                >
+                  <p>{errorMessage}</p>
+                  {errorRequestId && (
+                    <p className="tabular-mono text-xs text-muted-foreground">
+                      Ref: {errorRequestId}
+                    </p>
+                  )}
+                </InlineNotice>
+              )}
+
+              {submitting && isSlow && (
+                <div
+                  aria-live="polite"
+                  className="reveal-discrete space-y-2 text-sm text-muted-foreground"
+                >
+                  <p>Waking up server… this takes a few seconds on first load.</p>
+                  <div className="wake-rail" aria-hidden="true" />
+                </div>
+              )}
+
+              <Button type="submit" className="w-full" disabled={submitting}>
+                {submitting
+                  ? isSlow
+                    ? "Waking up server…"
+                    : inMfaStep
+                      ? "Verifying…"
+                      : mode === "login"
+                        ? "Signing in…"
+                        : "Creating account…"
+                  : inMfaStep
+                    ? "Verify and sign in"
+                    : mode === "login"
+                      ? "Sign in"
+                      : "Create account"}
+              </Button>
+            </>
+          )}
+        </form>
+      )}
 
       <p className="flex flex-wrap gap-x-4 gap-y-1 border-t border-border pt-4 text-xs text-muted-foreground">
         <span>Encrypted in transit</span>

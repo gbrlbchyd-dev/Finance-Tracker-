@@ -26,7 +26,7 @@ export function createCorsMiddleware(
   return cors({
     origin: (origin) => (allowedSet.has(origin) ? origin : null),
     allowMethods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-    allowHeaders: ["Content-Type", "Accept"],
+    allowHeaders: ["Content-Type", "Accept", "Idempotency-Key"],
     exposeHeaders: ["X-Request-Id", "Retry-After"],
     credentials: true,
     maxAge: 600,
@@ -87,7 +87,10 @@ export function createOriginGuardMiddleware(options: {
     }
 
     const cookieHeader = c.req.header("cookie") ?? "";
-    if (cookieHeader.includes(`${sessionCookieName}=`)) {
+    if (
+      cookieHeader.includes(`${sessionCookieName}=`) ||
+      cookieHeader.includes("pm_oauth_mfa=")
+    ) {
       throw new AppError({
         statusCode: 403,
         code: "ORIGIN_REQUIRED",

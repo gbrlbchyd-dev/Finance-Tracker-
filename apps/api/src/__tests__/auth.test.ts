@@ -4,6 +4,11 @@ import {
   AuthProvidersResponseSchema,
   LoginResponseSchema,
   MeResponseSchema,
+  OkResponseSchema,
+  RevokeSessionsResponseSchema,
+  SecurityEventsListResponseSchema,
+  SessionsListResponseSchema,
+  TotpRegenerateRecoveryCodesResponseSchema,
   TotpSetupResponseSchema,
   TotpVerifyResponseSchema,
 } from "@finance-tracker/shared";
@@ -12,11 +17,14 @@ import { createApp } from "../app.js";
 import type {
   AuthRepository,
   RecoveryCodeRecord,
+  SecurityEventRecord,
   UserRecord,
+  UserSessionRecord,
 } from "../lib/auth-types.js";
 import { deriveEncryptionKey } from "../lib/crypto.js";
 import { AppError } from "../lib/errors.js";
 import type { Logger } from "../lib/logger.js";
+import type { PasswordResetMailer } from "../lib/mailer.js";
 import { generateTotpCode } from "../lib/totp.js";
 
 const ORIGIN = "http://localhost:5173";
@@ -34,8 +42,13 @@ function createTestLogger(): Logger {
 function createMemoryAuthRepo(): AuthRepository {
   const users = new Map<string, UserRecord>();
   const oauthIdentities = new Map<string, string>();
-  const sessions = new Map<string, { userId: string; expiresAt: string }>();
+  const sessions = new Map<string, UserSessionRecord & { userId: string }>();
   const recoveryCodes = new Map<string, Array<RecoveryCodeRecord & { usedAt: string | null }>>();
+  const resetTokens = new Map<
+    string,
+    { id: string; userId: string; expiresAt: string; usedAt: string | null }
+  >();
+  const securityEvents = new Map<string, SecurityEventRecord[]>();
 
   return {
     async createUser({ email, passwordHash }) {
@@ -126,18 +139,89 @@ function createMemoryAuthRepo(): AuthRepository {
     async findUserById(userId) {
       return users.get(userId) ?? null;
     },
-    async createSession({ idHash, userId, expiresAt }) {
-      sessions.set(idHash, { userId, expiresAt: expiresAt.toISOString() });
+    async createSession({
+      idHash,
+      userId,
+      expiresAt,
+      userAgent = null,
+      ipHint = null,
+      authTime,
+    }) {
+      const authIso = (authTime ?? new Date()).toISOString();
+      sessions.set(idHash, {
+        idHash,
+        publicId: randomUUID(),
+        userId,
+        userAgent,
+        ipHint,
+        createdAt: authIso,
+        lastSeenAt: authIso,
+        expiresAt: expiresAt.toISOString(),
+        authTime: authIso,
+      });
     },
     async findSessionWithUser(idHash) {
       const session = sessions.get(idHash);
       if (!session) return null;
       const user = users.get(session.userId);
       if (!user) return null;
-      return { sessionIdHash: idHash, expiresAt: session.expiresAt, user };
+      return {
+        sessionIdHash: idHash,
+        sessionPublicId: session.publicId,
+        expiresAt: session.expiresAt,
+        authTime: session.authTime,
+        user,
+      };
     },
     async deleteSession(idHash) {
       sessions.delete(idHash);
+    },
+    async touchSession(idHash, nowDate) {
+      const session = sessions.get(idHash);
+      if (session) {
+        session.lastSeenAt = nowDate.toISOString();
+      }
+    },
+    async updateSessionAuthTime(idHash, authTime) {
+      const session = sessions.get(idHash);
+      if (session) {
+        session.authTime = authTime.toISOString();
+        session.lastSeenAt = authTime.toISOString();
+      }
+    },
+    async listUserSessions(userId) {
+      return [...sessions.values()]
+        .filter((s) => s.userId === userId)
+        .map(({ userId: _uid, ...rest }) => rest);
+    },
+    async deleteUserSessionByPublicId(userId, publicId) {
+      for (const [idHash, s] of sessions.entries()) {
+        if (s.userId === userId && s.publicId === publicId) {
+          sessions.delete(idHash);
+          return true;
+        }
+      }
+      return false;
+    },
+    async deleteAllUserSessions(userId) {
+      let count = 0;
+      for (const [idHash, s] of sessions.entries()) {
+        if (s.userId === userId) {
+          sessions.delete(idHash);
+          count += 1;
+        }
+      }
+      return count;
+    },
+    async deleteOtherSessions(userId, keepSessionIdHash) {
+      let count = 0;
+      for (const [idHash, s] of sessions.entries()) {
+        if (s.userId === userId && idHash !== keepSessionIdHash) {
+          sessions.delete(idHash);
+          count += 1;
+        }
+      }
+      return count;
     },
     async setPendingTotpSecret(userId, encryptedSecret) {
       const user = users.get(userId);
@@ -160,6 +244,20 @@ function createMemoryAuthRepo(): AuthRepository {
           usedAt: null,
         })),
       );
+    },
+    async replaceRecoveryCodes(userId, codeHashes) {
+      recoveryCodes.set(
+        userId,
+        codeHashes.map((codeHash) => ({
+          id: randomUUID(),
+          codeHash,
+          usedAt: null,
+        })),
+      );
+    },
+    async countUnusedRecoveryCodes(userId) {
+      return (recoveryCodes.get(userId) ?? []).filter((r) => r.usedAt === null)
+        .length;
     },
     async consumeTotpStep(userId, step) {
       const user = users.get(userId);
@@ -198,6 +296,72 @@ function createMemoryAuthRepo(): AuthRepository {
       if (payCycleNextDate !== undefined) user.payCycleNextDate = payCycleNextDate;
       user.updatedAt = new Date().toISOString();
       return user;
+    },
+    async updatePasswordHash(userId, passwordHash) {
+      const user = users.get(userId);
+      if (user) {
+        user.passwordHash = passwordHash;
+      }
+    },
+    async deleteUser(userId) {
+      if (!users.has(userId)) return false;
+      users.delete(userId);
+      recoveryCodes.delete(userId);
+      securityEvents.delete(userId);
+      for (const [idHash, s] of sessions.entries()) {
+        if (s.userId === userId) sessions.delete(idHash);
+      }
+      for (const [tok, row] of resetTokens.entries()) {
+        if (row.userId === userId) resetTokens.delete(tok);
+      }
+      return true;
+    },
+    async createPasswordResetToken({ userId, tokenHash, expiresAt }) {
+      for (const row of resetTokens.values()) {
+        if (row.userId === userId && row.usedAt === null) {
+          row.usedAt = new Date().toISOString();
+        }
+      }
+      resetTokens.set(tokenHash, {
+        id: randomUUID(),
+        userId,
+        expiresAt: expiresAt.toISOString(),
+        usedAt: null,
+      });
+    },
+    async resetPasswordWithToken({ tokenHash, newPasswordHash, now }) {
+      const row = resetTokens.get(tokenHash);
+      if (!row || row.usedAt !== null || Date.parse(row.expiresAt) <= now.getTime()) {
+        return null;
+      }
+      const user = users.get(row.userId);
+      if (!user || user.passwordHash === null) {
+        return null;
+      }
+      for (const existing of resetTokens.values()) {
+        if (existing.userId === row.userId && existing.usedAt === null) {
+          existing.usedAt = now.toISOString();
+        }
+      }
+      user.passwordHash = newPasswordHash;
+      for (const [idHash, s] of sessions.entries()) {
+        if (s.userId === user.id) sessions.delete(idHash);
+      }
+      return { userId: user.id };
+    },
+    async recordSecurityEvent({ userId, eventType, ipHint, userAgent }) {
+      const list = securityEvents.get(userId) ?? [];
+      list.unshift({
+        id: randomUUID(),
+        eventType,
+        ipHint,
+        userAgent,
+        createdAt: new Date().toISOString(),
+      });
+      securityEvents.set(userId, list.slice(0, 100));
+    },
+    async listSecurityEvents(userId, limit) {
+      return (securityEvents.get(userId) ?? []).slice(0, limit);
     },
   };
 }
@@ -334,7 +498,12 @@ describe("auth & optional TOTP 2FA routes", () => {
 
     const setupRes = await app.request("/api/auth/2fa/setup", {
       method: "POST",
-      headers: { Origin: ORIGIN, Cookie: cookie },
+      headers: {
+        "Content-Type": "application/json",
+        Origin: ORIGIN,
+        Cookie: cookie,
+      },
+      body: JSON.stringify({ password: "strong-passphrase-123" }),
     });
     expect(setupRes.status).toBe(200);
     const setup = TotpSetupResponseSchema.parse(await setupRes.json());
@@ -536,6 +705,7 @@ describe("auth & optional TOTP 2FA routes", () => {
     expect(providersRes.status).toBe(200);
     expect(AuthProvidersResponseSchema.parse(await providersRes.json())).toEqual({
       google: false,
+      passwordReset: false,
     });
 
     const startRes = await app.request("/api/auth/google/start");
@@ -581,6 +751,7 @@ describe("auth & optional TOTP 2FA routes", () => {
     expect(providersRes.status).toBe(200);
     expect(AuthProvidersResponseSchema.parse(await providersRes.json())).toEqual({
       google: true,
+      passwordReset: false,
     });
 
     // 2. Start OAuth flow & capture state + encrypted cookie
@@ -590,6 +761,7 @@ describe("auth & optional TOTP 2FA routes", () => {
     expect(authorizeLocation).toContain("https://accounts.google.com/o/oauth2/v2/auth");
     expect(authorizeLocation).toContain("code_challenge_method=S256");
     const authorizeUrl = new URL(authorizeLocation);
+    expect(authorizeUrl.searchParams.get("scope")).toBe("openid email");
     const state = authorizeUrl.searchParams.get("state") ?? "";
     expect(state.length).toBeGreaterThan(10);
     const stateCookie = extractCookieHeader(startRes);
@@ -765,5 +937,426 @@ describe("auth & optional TOTP 2FA routes", () => {
     expect(linkCbRes.headers.get("location")).toBe(
       `${ORIGIN}/?auth_error=google_email_exists`,
     );
+  });
+
+  it("enforces no-store API headers, ignores spoofed CF-Connecting-IP by default, and protects pm_oauth_mfa CSRF", async () => {
+    const authRepo = createMemoryAuthRepo();
+    const app = createApp({
+      checkDatabase: async () => ({ status: "connected", latencyMs: 5 }),
+      logger: createTestLogger(),
+      auth: {
+        authRepo,
+        frontendOrigin: ORIGIN,
+        cookieSecure: false,
+        sessionTtlHours: 168,
+        totpEncryptionKey: KEY,
+        trustCfHeader: false,
+        rateLimitMax: { login: 2 },
+      },
+    });
+
+    const regRes = await app.request("/api/auth/register", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: ORIGIN },
+      body: JSON.stringify({
+        email: "headers@example.com",
+        password: "strong-passphrase-123",
+      }),
+    });
+    const cookie = extractCookieHeader(regRes);
+
+    const meRes = await app.request("/api/me", { headers: { Cookie: cookie } });
+    expect(meRes.headers.get("cache-control")).toBe("no-store");
+    expect(meRes.headers.get("pragma")).toBe("no-cache");
+
+    // Spoofing CF-Connecting-IP with different IPs must NOT bypass X-Forwarded-For rate limit.
+    for (let i = 0; i < 2; i += 1) {
+      const res = await app.request("/api/auth/login", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Origin: ORIGIN,
+          "X-Forwarded-For": "203.0.113.10",
+          "CF-Connecting-IP": `198.51.100.${i + 1}`,
+        },
+        body: JSON.stringify({ email: "victim@example.com", password: "wrong" }),
+      });
+      expect(res.status).toBe(401);
+    }
+    const blockedRes = await app.request("/api/auth/login", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Origin: ORIGIN,
+        "X-Forwarded-For": "203.0.113.10",
+        "CF-Connecting-IP": "198.51.100.99",
+      },
+      body: JSON.stringify({ email: "victim@example.com", password: "wrong" }),
+    });
+    expect(blockedRes.status).toBe(429);
+
+    // State-changing request bearing pm_oauth_mfa cookie without Origin/Referer is rejected.
+    const csrfMfaRes = await app.request("/api/auth/google/mfa", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: "pm_oauth_mfa=fake-cookie",
+      },
+      body: JSON.stringify({ totpCode: "123456" }),
+    });
+    expect(csrfMfaRes.status).toBe(403);
+    expect(ApiErrorResponseSchema.parse(await csrfMfaRes.json()).error.code).toBe(
+      "ORIGIN_REQUIRED",
+    );
+  });
+
+  it("supports anti-enumerating password reset, single-use token, full session revocation, and preserves 2FA", async () => {
+    let currentNow = 1_766_827_200_000;
+    const authRepo = createMemoryAuthRepo();
+    const sentResets: Array<{ to: string; resetUrl: string }> = [];
+    const sentOAuthNotices: Array<{ to: string; loginUrl: string }> = [];
+    const mailer: PasswordResetMailer = {
+      async sendPasswordResetEmail(input) {
+        sentResets.push({ to: input.to, resetUrl: input.resetUrl });
+      },
+      async sendOAuthOnlyRecoveryNotice(input) {
+        sentOAuthNotices.push({ to: input.to, loginUrl: input.loginUrl });
+      },
+    };
+
+    const app = createApp({
+      checkDatabase: async () => ({ status: "connected", latencyMs: 5 }),
+      logger: createTestLogger(),
+      auth: {
+        authRepo,
+        mailer,
+        frontendOrigin: ORIGIN,
+        cookieSecure: false,
+        sessionTtlHours: 168,
+        totpEncryptionKey: KEY,
+        now: () => currentNow,
+        rateLimitMax: { forgotPassword: 10 },
+      },
+    });
+
+    const providersRes = await app.request("/api/auth/providers");
+    expect(AuthProvidersResponseSchema.parse(await providersRes.json())).toEqual({
+      google: false,
+      passwordReset: true,
+    });
+
+    // Register password user and enable 2FA
+    const regRes = await app.request("/api/auth/register", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: ORIGIN },
+      body: JSON.stringify({
+        email: "recover@example.com",
+        password: "initial-strong-password",
+      }),
+    });
+    const sessionCookie = extractCookieHeader(regRes);
+
+    // Password-less setup rejected for password accounts
+    const missingPwSetup = await app.request("/api/auth/2fa/setup", {
+      method: "POST",
+      headers: { Origin: ORIGIN, Cookie: sessionCookie },
+    });
+    expect(missingPwSetup.status).toBe(400);
+
+    const setupRes = await app.request("/api/auth/2fa/setup", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Origin: ORIGIN,
+        Cookie: sessionCookie,
+      },
+      body: JSON.stringify({ password: "initial-strong-password" }),
+    });
+    const setup = TotpSetupResponseSchema.parse(await setupRes.json());
+    await app.request("/api/auth/2fa/verify", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Origin: ORIGIN,
+        Cookie: sessionCookie,
+      },
+      body: JSON.stringify({ code: generateTotpCode(setup.secret, currentNow) }),
+    });
+
+    // Create Google-only user directly in memory repo
+    await authRepo.findOrCreateGoogleUser({
+      providerUserId: "sub-only-google",
+      email: "google-only@example.com",
+    });
+
+    // 1. Unknown email -> identical 200 OK, zero emails sent
+    const unknownRes = await app.request("/api/auth/forgot-password", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: ORIGIN },
+      body: JSON.stringify({ email: "nobody@example.com" }),
+    });
+    expect(unknownRes.status).toBe(200);
+    expect(OkResponseSchema.parse(await unknownRes.json())).toEqual({ ok: true });
+    expect(sentResets).toHaveLength(0);
+    expect(sentOAuthNotices).toHaveLength(0);
+
+    // 2. Google-only email -> identical 200 OK, sends Google sign-in guidance
+    const oauthForgotRes = await app.request("/api/auth/forgot-password", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: ORIGIN },
+      body: JSON.stringify({ email: "google-only@example.com" }),
+    });
+    expect(oauthForgotRes.status).toBe(200);
+    expect(sentOAuthNotices).toHaveLength(1);
+    expect(sentResets).toHaveLength(0);
+
+    // 3. Password user -> sends #token= fragment URL
+    const pwForgotRes = await app.request("/api/auth/forgot-password", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: ORIGIN },
+      body: JSON.stringify({ email: "recover@example.com" }),
+    });
+    expect(pwForgotRes.status).toBe(200);
+    expect(sentResets).toHaveLength(1);
+    const resetUrl = sentResets[0]?.resetUrl ?? "";
+    expect(resetUrl).toContain("/reset-password#token=");
+    const rawToken = decodeURIComponent(resetUrl.split("#token=")[1] ?? "");
+
+    // 4. Expired token rejected
+    currentNow += 31 * 60 * 1000;
+    const expiredRes = await app.request("/api/auth/reset-password", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: ORIGIN },
+      body: JSON.stringify({
+        token: rawToken,
+        newPassword: "brand-new-strong-password",
+      }),
+    });
+    expect(expiredRes.status).toBe(400);
+
+    // Request a fresh token and consume it within 30 minutes
+    const pwForgotRes2 = await app.request("/api/auth/forgot-password", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: ORIGIN },
+      body: JSON.stringify({ email: "recover@example.com" }),
+    });
+    expect(pwForgotRes2.status).toBe(200);
+    const rawToken2 = decodeURIComponent(
+      (sentResets[1]?.resetUrl ?? "").split("#token=")[1] ?? "",
+    );
+
+    const resetOkRes = await app.request("/api/auth/reset-password", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: ORIGIN },
+      body: JSON.stringify({
+        token: rawToken2,
+        newPassword: "brand-new-strong-password",
+      }),
+    });
+    expect(resetOkRes.status).toBe(200);
+
+    // Single-use replay rejected
+    const replayResetRes = await app.request("/api/auth/reset-password", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: ORIGIN },
+      body: JSON.stringify({
+        token: rawToken2,
+        newPassword: "third-strong-password",
+      }),
+    });
+    expect(replayResetRes.status).toBe(400);
+
+    // ALL existing sessions are revoked
+    const oldSessionMe = await app.request("/api/me", {
+      headers: { Cookie: sessionCookie },
+    });
+    expect(oldSessionMe.status).toBe(401);
+
+    // Next login with new password STILL requires TOTP 2FA!
+    const nextLoginChallenge = await app.request("/api/auth/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: ORIGIN },
+      body: JSON.stringify({
+        email: "recover@example.com",
+        password: "brand-new-strong-password",
+      }),
+    });
+    expect(nextLoginChallenge.status).toBe(200);
+    expect(LoginResponseSchema.parse(await nextLoginChallenge.json()).status).toBe(
+      "mfa_required",
+    );
+  });
+
+  it("manages sessions, rotates session on password change, regenerates recovery codes, and gates stale Google-only delete", async () => {
+    let currentNow = 1_766_827_200_000;
+    const authRepo = createMemoryAuthRepo();
+    const app = createApp({
+      checkDatabase: async () => ({ status: "connected", latencyMs: 5 }),
+      logger: createTestLogger(),
+      auth: {
+        authRepo,
+        frontendOrigin: ORIGIN,
+        cookieSecure: false,
+        sessionTtlHours: 168,
+        totpEncryptionKey: KEY,
+        now: () => currentNow,
+      },
+    });
+
+    const regRes = await app.request("/api/auth/register", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Origin: ORIGIN,
+        "User-Agent": "Mozilla/5.0 (Macintosh) Chrome/130.0",
+        "X-Forwarded-For": "203.0.113.42",
+      },
+      body: JSON.stringify({
+        email: "sessions@example.com",
+        password: "initial-strong-password",
+      }),
+    });
+    const cookie1 = extractCookieHeader(regRes);
+
+    const login2Res = await app.request("/api/auth/login", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Origin: ORIGIN,
+        "User-Agent": "Mozilla/5.0 (iPhone) Safari/604.1",
+        "X-Forwarded-For": "198.51.100.77",
+      },
+      body: JSON.stringify({
+        email: "sessions@example.com",
+        password: "initial-strong-password",
+      }),
+    });
+    const cookie2 = extractCookieHeader(login2Res);
+
+    const sessionsRes = await app.request("/api/me/sessions", {
+      headers: { Cookie: cookie2 },
+    });
+    expect(sessionsRes.status).toBe(200);
+    const sessionsList = SessionsListResponseSchema.parse(await sessionsRes.json());
+    expect(sessionsList.sessions).toHaveLength(2);
+    expect(sessionsList.sessions.some((s) => s.ipHint === "203.0.113.0/24")).toBe(true);
+    expect(sessionsList.sessions.some((s) => s.isCurrent)).toBe(true);
+
+    // Revoke other devices from cookie2
+    const revokeRes = await app.request("/api/me/sessions/revoke-others", {
+      method: "POST",
+      headers: { Origin: ORIGIN, Cookie: cookie2 },
+    });
+    expect(revokeRes.status).toBe(200);
+    expect(RevokeSessionsResponseSchema.parse(await revokeRes.json()).revokedCount).toBe(1);
+    expect((await app.request("/api/me", { headers: { Cookie: cookie1 } })).status).toBe(401);
+
+    // Enable 2FA & regenerate recovery codes
+    const setupRes = await app.request("/api/auth/2fa/setup", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Origin: ORIGIN,
+        Cookie: cookie2,
+      },
+      body: JSON.stringify({ password: "initial-strong-password" }),
+    });
+    const setup = TotpSetupResponseSchema.parse(await setupRes.json());
+    await app.request("/api/auth/2fa/verify", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Origin: ORIGIN,
+        Cookie: cookie2,
+      },
+      body: JSON.stringify({ code: generateTotpCode(setup.secret, currentNow) }),
+    });
+
+    currentNow += 30_000;
+    const regenRes = await app.request("/api/auth/2fa/recovery-codes/regenerate", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Origin: ORIGIN,
+        Cookie: cookie2,
+      },
+      body: JSON.stringify({
+        password: "initial-strong-password",
+        totpCode: generateTotpCode(setup.secret, currentNow),
+      }),
+    });
+    expect(regenRes.status).toBe(200);
+    expect(
+      TotpRegenerateRecoveryCodesResponseSchema.parse(await regenRes.json())
+        .recoveryCodes,
+    ).toHaveLength(8);
+
+    // Change password rotates current session cookie
+    currentNow += 30_000;
+    const pwRes = await app.request("/api/me/password", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Origin: ORIGIN,
+        Cookie: cookie2,
+      },
+      body: JSON.stringify({
+        currentPassword: "initial-strong-password",
+        newPassword: "rotated-strong-password",
+        totpCode: generateTotpCode(setup.secret, currentNow),
+      }),
+    });
+    expect(pwRes.status).toBe(200);
+    const rotatedCookie = extractCookieHeader(pwRes);
+    expect(rotatedCookie).not.toBe(cookie2);
+    expect((await app.request("/api/me", { headers: { Cookie: cookie2 } })).status).toBe(401);
+    expect((await app.request("/api/me", { headers: { Cookie: rotatedCookie } })).status).toBe(200);
+
+    const eventsRes = await app.request("/api/me/security-events", {
+      headers: { Cookie: rotatedCookie },
+    });
+    const eventsBody = SecurityEventsListResponseSchema.parse(await eventsRes.json());
+    expect(eventsBody.events.some((e) => e.eventType === "password_changed")).toBe(true);
+    expect(eventsBody.events.some((e) => e.eventType === "recovery_codes_regenerated")).toBe(true);
+    expect(eventsBody.events.some((e) => e.eventType === "sessions_revoked")).toBe(true);
+
+    // Stale Google-only session is blocked from deleting without fresh re-auth
+    const { user: oauthUser } = await authRepo.findOrCreateGoogleUser({
+      providerUserId: "sub-delete-check",
+      email: "del-oauth@example.com",
+    });
+    const staleRaw = "s".repeat(44);
+    const staleHash = (await import("../lib/crypto.js")).hashSessionToken(staleRaw);
+    await authRepo.createSession({
+      idHash: staleHash,
+      userId: oauthUser.id,
+      expiresAt: new Date(currentNow + 86_400_000),
+      authTime: new Date(currentNow - 20 * 60 * 1000),
+    });
+    const staleDeleteRes = await app.request("/api/me", {
+      method: "DELETE",
+      headers: {
+        "Content-Type": "application/json",
+        Origin: ORIGIN,
+        Cookie: `ft_session=${staleRaw}`,
+      },
+      body: JSON.stringify({ confirmEmail: "del-oauth@example.com" }),
+    });
+    expect(staleDeleteRes.status).toBe(403);
+    expect(ApiErrorResponseSchema.parse(await staleDeleteRes.json()).error.code).toBe(
+      "REAUTH_REQUIRED",
+    );
+
+    await authRepo.updateSessionAuthTime?.(staleHash, new Date(currentNow));
+    const freshDeleteRes = await app.request("/api/me", {
+      method: "DELETE",
+      headers: {
+        "Content-Type": "application/json",
+        Origin: ORIGIN,
+        Cookie: `ft_session=${staleRaw}`,
+      },
+      body: JSON.stringify({ confirmEmail: "del-oauth@example.com" }),
+    });
+    expect(freshDeleteRes.status).toBe(200);
   });
 });
