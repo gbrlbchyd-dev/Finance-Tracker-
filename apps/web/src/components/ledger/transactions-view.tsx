@@ -65,6 +65,12 @@ const SORT_OPTIONS: ReadonlyArray<SelectOption> = [
   { value: "largest", label: "Largest amount" },
 ];
 
+const EDIT_TYPE_OPTIONS: ReadonlyArray<SelectOption> = [
+  { value: "expense", label: "Expense" },
+  { value: "income", label: "Income" },
+  { value: "adjustment", label: "Adjustment" },
+];
+
 const ACCOUNT_TYPE_LABELS: Record<Account["type"], string> = {
   e_wallet: "E-wallet",
   bank: "Bank",
@@ -73,9 +79,6 @@ const ACCOUNT_TYPE_LABELS: Record<Account["type"], string> = {
   credit: "Credit card",
   other: "Other",
 };
-
-const SELECT_CLASS =
-  "motion-crisp min-h-11 w-full rounded-md border border-border-control bg-surface px-3 py-2 text-base text-foreground";
 
 export interface TransactionsViewProps {
   defaultCurrency: string;
@@ -92,7 +95,6 @@ export interface TransactionsViewProps {
   hasMore?: boolean;
   loading: boolean;
   loadingMore?: boolean;
-  openFormTrigger?: number;
   onMonthChange: (month: string) => void;
   onFilterAccountChange: (accountId: string) => void;
   onFilterTypeChange?: (type: TypeFilter) => void;
@@ -118,7 +120,6 @@ export function TransactionsView({
   hasMore = false,
   loading,
   loadingMore = false,
-  openFormTrigger,
   onMonthChange,
   onFilterAccountChange,
   onFilterTypeChange,
@@ -146,7 +147,7 @@ export function TransactionsView({
   const [sortAnimateKey, setSortAnimateKey] = useState(0);
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
-  const [exitingTxId, setExitingTxId] = useState<string | null>(null);
+  const [exitingTxIds, setExitingTxIds] = useState<Set<string>>(() => new Set());
   const [tappedTxId, setTappedTxId] = useState<string | null>(null);
   const [editingTxId, setEditingTxId] = useState<string | null>(null);
   const [editType, setEditType] = useState<NonTransferTransactionType>("expense");
@@ -155,13 +156,25 @@ export function TransactionsView({
   const [editAmount, setEditAmount] = useState("");
   const [editOccurredOn, setEditOccurredOn] = useState("");
   const [editNote, setEditNote] = useState("");
+  const [editError, setEditError] = useState<string | null>(null);
+  const [editAmountInvalid, setEditAmountInvalid] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const deleteTimer = useExitTimer();
+  const exitTimersRef = useRef<Map<string, number>>(new Map());
   const tapTimer = useExitTimer();
   const hadSkeletonRef = useRef(loading && transactions.length === 0);
   const [revealAfterSkeleton, setRevealAfterSkeleton] = useState(false);
+
+  useEffect(() => {
+    const timers = exitTimersRef.current;
+    return () => {
+      for (const timerId of timers.values()) {
+        window.clearTimeout(timerId);
+      }
+      timers.clear();
+    };
+  }, []);
 
   useEffect(() => {
     if (loading && transactions.length === 0) {
@@ -171,12 +184,6 @@ export function TransactionsView({
       setRevealAfterSkeleton(true);
     }
   }, [loading, transactions.length]);
-
-  useEffect(() => {
-    if (openFormTrigger && openFormTrigger > 0) {
-      setShowForm(true);
-    }
-  }, [openFormTrigger]);
 
   useEffect(() => {
     setVisibleCount(PAGE_SIZE);
@@ -296,21 +303,42 @@ export function TransactionsView({
     const target = transactions.find((tx) => tx.id === id);
     setBusy(true);
     setError(null);
+    setEditError(null);
+    setEditAmountInvalid(false);
     try {
       await deleteTransaction(id);
       setConfirmDeleteId(null);
       setEditingTxId((prev) => (prev === id ? null : prev));
-      setExitingTxId(id);
-      deleteTimer.schedule(MOTION_ROW_EXIT_MS, () => {
-        setExitingTxId((prev) => (prev === id ? null : prev));
+      setExitingTxIds((prev) => {
+        const next = new Set(prev);
+        next.add(id);
+        return next;
+      });
+      const existingTimer = exitTimersRef.current.get(id);
+      if (existingTimer !== undefined) {
+        window.clearTimeout(existingTimer);
+      }
+      const timerId = window.setTimeout(() => {
+        exitTimersRef.current.delete(id);
+        setExitingTxIds((prev) => {
+          const next = new Set(prev);
+          next.delete(id);
+          return next;
+        });
         if (target) {
           onDeleted?.(target);
         }
         void onRefresh();
-      });
+      }, MOTION_ROW_EXIT_MS);
+      exitTimersRef.current.set(id, timerId);
     } catch (err) {
-      setExitingTxId(null);
-      setError(
+      setExitingTxIds((prev) => {
+        if (!prev.has(id)) return prev;
+        const next = new Set(prev);
+        next.delete(id);
+        return next;
+      });
+      setEditError(
         err instanceof ApiClientError
           ? err.message
           : "Could not delete entry.",
@@ -322,6 +350,8 @@ export function TransactionsView({
 
   const openEditTx = (tx: Transaction): void => {
     setError(null);
+    setEditError(null);
+    setEditAmountInvalid(false);
     setConfirmDeleteId(null);
     if (editingTxId === tx.id) {
       setEditingTxId(null);
@@ -341,7 +371,7 @@ export function TransactionsView({
   };
 
   const handleMobileRowTap = (tx: Transaction): void => {
-    if (busy || exitingTxId === tx.id) {
+    if (busy || exitingTxIds.has(tx.id)) {
       return;
     }
     setTappedTxId(tx.id);
@@ -353,6 +383,8 @@ export function TransactionsView({
 
   const handleSaveEdit = async (tx: Transaction): Promise<void> => {
     setError(null);
+    setEditError(null);
+    setEditAmountInvalid(false);
     const isTransfer = tx.type === "transfer_in" || tx.type === "transfer_out";
     const targetCurrency = isTransfer
       ? tx.accountCurrency
@@ -360,21 +392,33 @@ export function TransactionsView({
     const minor = parseToMinor(editAmount, targetCurrency);
     if (minor === null) {
       const decimals = getCurrencyMinorUnits(targetCurrency);
-      setError(
+      setEditError(
         `Enter a valid amount with up to ${decimals} decimal place${decimals === 1 ? "" : "s"}.`,
+      );
+      setEditAmountInvalid(true);
+      requestAnimationFrame(() =>
+        document.getElementById(`edit-tx-amount-${tx.id}`)?.focus(),
       );
       return;
     }
 
     if (isTransfer && minor <= 0) {
-      setError("Enter a transfer amount greater than zero.");
+      setEditError("Enter a transfer amount greater than zero.");
+      setEditAmountInvalid(true);
+      requestAnimationFrame(() =>
+        document.getElementById(`edit-tx-amount-${tx.id}`)?.focus(),
+      );
       return;
     }
     if (!isTransfer && (editType === "adjustment" ? minor === 0 : minor <= 0)) {
-      setError(
+      setEditError(
         editType === "adjustment"
           ? "Enter a non-zero signed adjustment amount."
           : "Enter an amount greater than zero.",
+      );
+      setEditAmountInvalid(true);
+      requestAnimationFrame(() =>
+        document.getElementById(`edit-tx-amount-${tx.id}`)?.focus(),
       );
       return;
     }
@@ -403,9 +447,11 @@ export function TransactionsView({
             },
       );
       setEditingTxId(null);
+      setEditError(null);
+      setEditAmountInvalid(false);
       await onRefresh();
     } catch (err) {
-      setError(
+      setEditError(
         err instanceof ApiClientError
           ? err.message
           : "Could not update entry.",
@@ -456,7 +502,7 @@ export function TransactionsView({
             setError(null);
           }}
         >
-          <Plus className="h-4 w-4" aria-hidden="true" />
+          <Plus className="h-4 w-4" strokeWidth={ICON_STROKE_WIDTH} aria-hidden="true" />
           {showForm ? "Close" : "Add transaction"}
         </Button>
       </div>
@@ -796,7 +842,7 @@ export function TransactionsView({
                   className={groupIndex > 0 ? "border-t border-border" : undefined}
                 >
                   <div
-                    className={`sticky top-16 z-10 flex items-center justify-between gap-3 border-b border-border bg-muted/95 px-4 py-2 backdrop-blur-sm ${
+                    className={`sticky top-[var(--app-header-offset)] z-10 flex items-center justify-between gap-3 border-b border-border bg-muted/95 px-4 py-2 backdrop-blur-sm ${
                       groupIndex === 0 ? "rounded-t-lg md:rounded-none" : ""
                     }`}
                   >
@@ -841,6 +887,21 @@ export function TransactionsView({
                         ? tx.accountCurrency
                         : accounts.find((a) => a.id === editAccountId)?.currency ??
                           tx.accountCurrency;
+                      const editAccountOptions: ReadonlyArray<SelectOption> = accounts
+                        .filter((acc) => acc.currency === tx.accountCurrency)
+                        .map((acc) => ({
+                          value: acc.id,
+                          label: acc.name,
+                          meta: [ACCOUNT_TYPE_LABELS[acc.type], acc.currency],
+                          note: acc.isLiquid ? undefined : "Excluded",
+                        }));
+                      const editCategoryOptions: ReadonlyArray<SelectOption> = [
+                        { value: "", label: "Uncategorized" },
+                        ...editCategories.map((cat) => ({
+                          value: cat.id,
+                          label: cat.name,
+                        })),
+                      ];
                       const categoryLabel = isTransfer
                         ? "Paired transfer"
                         : isAdjustment
@@ -875,7 +936,7 @@ export function TransactionsView({
                       return (
                         <li
                           key={tx.id}
-                          data-exiting={exitingTxId === tx.id ? "true" : undefined}
+                          data-exiting={exitingTxIds.has(tx.id) ? "true" : undefined}
                           className="motion-row-exit"
                         >
                           {/* Mobile compact 2-line tappable ledger row */}
@@ -964,7 +1025,7 @@ export function TransactionsView({
                                 disabled={busy}
                                 aria-expanded={isEditing}
                                 aria-label={`Edit ${entryLabel}`}
-                                className="motion-crisp inline-flex min-h-9 items-center gap-1 rounded-md px-2 text-xs text-muted-foreground opacity-70 hover:bg-muted hover:text-foreground group-hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-ring"
+                                className="motion-crisp inline-flex min-h-11 items-center gap-1 rounded-md px-2 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring motion-safe:active:scale-[0.98]"
                               >
                                 <Pencil
                                   className="h-3.5 w-3.5"
@@ -984,63 +1045,61 @@ export function TransactionsView({
                                     Updating amount, date, or note updates both sides of this paired transfer.
                                   </p>
                                 )}
+                                {editError && (
+                                  <p
+                                    id={`edit-tx-error-${tx.id}`}
+                                    role="alert"
+                                    className="border-l-2 border-destructive pl-3 text-sm text-destructive"
+                                  >
+                                    {editError}
+                                  </p>
+                                )}
                                 <div className="grid gap-3 sm:grid-cols-2">
                                   {!isTransfer && (
                                     <>
                                       <div className="space-y-1">
-                                        <label
-                                          htmlFor={`edit-tx-type-${tx.id}`}
+                                        <span
+                                          id={`edit-tx-type-label-${tx.id}`}
                                           className="block text-xs font-medium text-foreground"
                                         >
                                           Type
-                                        </label>
-                                        <select
+                                        </span>
+                                        <Select
                                           id={`edit-tx-type-${tx.id}`}
+                                          labelId={`edit-tx-type-label-${tx.id}`}
+                                          sheetTitle="Entry type"
                                           value={editType}
-                                          onChange={(e) => {
-                                            setEditType(
-                                              e.target.value as NonTransferTransactionType,
-                                            );
+                                          options={EDIT_TYPE_OPTIONS}
+                                          onChange={(value) => {
+                                            setEditType(value as NonTransferTransactionType);
                                             setEditCategoryId("");
+                                            if (editAmountInvalid) {
+                                              setEditAmountInvalid(false);
+                                              setEditError(null);
+                                            }
                                           }}
-                                          className={SELECT_CLASS}
-                                        >
-                                          <option value="expense">Expense</option>
-                                          <option value="income">Income</option>
-                                          <option value="adjustment">Adjustment</option>
-                                        </select>
+                                        />
                                       </div>
                                       <div className="space-y-1">
-                                        <label
-                                          htmlFor={`edit-tx-account-${tx.id}`}
+                                        <span
+                                          id={`edit-tx-account-label-${tx.id}`}
                                           className="block text-xs font-medium text-foreground"
                                         >
                                           Account ({tx.accountCurrency})
-                                        </label>
-                                        <select
+                                        </span>
+                                        <Select
                                           id={`edit-tx-account-${tx.id}`}
+                                          labelId={`edit-tx-account-label-${tx.id}`}
+                                          sheetTitle={`Account (${tx.accountCurrency})`}
                                           value={editAccountId}
-                                          onChange={(e) =>
-                                            setEditAccountId(e.target.value)
-                                          }
-                                          className={SELECT_CLASS}
-                                        >
-                                          {accounts
-                                            .filter(
-                                              (acc) =>
-                                                acc.currency === tx.accountCurrency,
-                                            )
-                                            .map((acc) => (
-                                              <option key={acc.id} value={acc.id}>
-                                                {acc.name} ({acc.currency})
-                                              </option>
-                                            ))}
-                                        </select>
+                                          options={editAccountOptions}
+                                          onChange={setEditAccountId}
+                                        />
                                         {accounts.some(
                                           (acc) =>
                                             acc.currency !== tx.accountCurrency,
                                         ) && (
-                                          <p className="text-[11px] text-muted-foreground">
+                                          <p className="text-xs text-muted-foreground">
                                             Only {tx.accountCurrency} accounts can hold this entry.
                                           </p>
                                         )}
@@ -1062,11 +1121,21 @@ export function TransactionsView({
                                         editTargetCurrency,
                                         !isTransfer && editType === "adjustment",
                                       )}
+                                      aria-invalid={editAmountInvalid || undefined}
+                                      aria-describedby={
+                                        editAmountInvalid && editError
+                                          ? `edit-tx-error-${tx.id}`
+                                          : undefined
+                                      }
                                       className="tabular-mono"
                                       value={editAmount}
-                                      onChange={(e) =>
-                                        setEditAmount(e.target.value)
-                                      }
+                                      onChange={(e) => {
+                                        setEditAmount(e.target.value);
+                                        if (editAmountInvalid) {
+                                          setEditAmountInvalid(false);
+                                          setEditError(null);
+                                        }
+                                      }}
                                     />
                                   </div>
 
@@ -1092,27 +1161,20 @@ export function TransactionsView({
                                     (editType === "income" ||
                                       editType === "expense") && (
                                       <div className="space-y-1">
-                                        <label
-                                          htmlFor={`edit-tx-category-${tx.id}`}
+                                        <span
+                                          id={`edit-tx-category-label-${tx.id}`}
                                           className="block text-xs font-medium text-foreground"
                                         >
                                           Category
-                                        </label>
-                                        <select
+                                        </span>
+                                        <Select
                                           id={`edit-tx-category-${tx.id}`}
+                                          labelId={`edit-tx-category-label-${tx.id}`}
+                                          sheetTitle="Select category"
                                           value={editCategoryId}
-                                          onChange={(e) =>
-                                            setEditCategoryId(e.target.value)
-                                          }
-                                          className={SELECT_CLASS}
-                                        >
-                                          <option value="">Uncategorized</option>
-                                          {editCategories.map((cat) => (
-                                            <option key={cat.id} value={cat.id}>
-                                              {cat.name}
-                                            </option>
-                                          ))}
-                                        </select>
+                                          options={editCategoryOptions}
+                                          onChange={setEditCategoryId}
+                                        />
                                       </div>
                                     )}
 
@@ -1198,6 +1260,8 @@ export function TransactionsView({
                                         onClick={() => {
                                           setEditingTxId(null);
                                           setConfirmDeleteId(null);
+                                          setEditError(null);
+                                          setEditAmountInvalid(false);
                                         }}
                                       >
                                         Cancel
