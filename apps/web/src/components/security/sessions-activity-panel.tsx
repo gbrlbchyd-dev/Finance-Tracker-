@@ -51,7 +51,7 @@ export interface SessionsActivityPanelProps {
 export function SessionsActivityPanel({
   initialSessions,
   initialEvents,
-}: SessionsActivityPanelProps = {}) {
+}: SessionsActivityPanelProps) {
   const [sessions, setSessions] = useState<SessionInfo[]>(initialSessions ?? []);
   const [events, setEvents] = useState<SecurityEvent[]>(initialEvents ?? []);
   const [loading, setLoading] = useState(

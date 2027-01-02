@@ -768,7 +768,7 @@ describe("SSR component render smoke tests", () => {
         initialEvents: [
           {
             id: "33333333-3333-4333-8333-333333333333",
-            eventType: "password_reset_completed",
+            eventType: "password_reset_completed" as const,
             deviceLabel: "Safari on iPhone",
             ipHint: "198.51.100.0/24",
             createdAt: "2027-01-02T00:00:00.000Z",
