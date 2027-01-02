@@ -34,7 +34,10 @@ import { TwoFactorPanel } from "@/components/auth/two-factor-panel";
 import { PaymarginLogo } from "@/components/brand/brand-mark";
 import { BudgetsSection } from "@/components/budgets/budgets-section";
 import { DashboardView } from "@/components/dashboard/dashboard-view";
-import { LandingPage } from "@/components/landing/landing-page";
+import {
+  LandingMobileBar,
+  LandingPage,
+} from "@/components/landing/landing-page";
 import { AccountsView } from "@/components/ledger/accounts-view";
 import { QuickAddSheet } from "@/components/ledger/quick-add-sheet";
 import type { EntryMode } from "@/components/ledger/transaction-entry-form";
@@ -1447,10 +1450,13 @@ export function App() {
         </main>
 
         {isLanding ? (
-          <LandingFooter
-            onOpenSignIn={() => openAuth("login")}
-            onOpenCreateAccount={() => openAuth("register")}
-          />
+          <>
+            <LandingFooter
+              onOpenSignIn={() => openAuth("login")}
+              onOpenCreateAccount={() => openAuth("register")}
+            />
+            <LandingMobileBar onGetStarted={() => openAuth("register")} />
+          </>
         ) : (
           <AppFooter withBottomNavClearance={false} />
         )}

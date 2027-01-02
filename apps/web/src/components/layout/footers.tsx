@@ -5,24 +5,13 @@ import {
   TrustDialogs,
   type TrustDialogKind,
 } from "@/components/security/trust-dialogs";
-
-function scrollToSection(sectionId: string): void {
-  const target = document.getElementById(sectionId);
-  if (!target) return;
-  const reduceMotion =
-    typeof window !== "undefined" &&
-    window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-  target.scrollIntoView({
-    behavior: reduceMotion ? "auto" : "smooth",
-    block: "start",
-  });
-}
+import { scrollIntoViewCalm } from "@/lib/motion";
 
 const LINK_CLASS =
-  "inline-flex min-h-11 items-center py-2 text-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline";
+  "motion-crisp inline-flex min-h-11 items-center py-2 text-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline motion-safe:active:scale-[0.98]";
 
 const LEGAL_LINK_CLASS =
-  "inline-flex min-h-11 items-center text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline";
+  "motion-crisp inline-flex min-h-11 items-center text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline motion-safe:active:scale-[0.98]";
 
 export interface LandingFooterProps {
   onOpenSignIn: () => void;
@@ -31,9 +20,9 @@ export interface LandingFooterProps {
 
 /**
  * Three-tier editorial footer for the public landing page:
- * 1. Tagline + 3 link columns (PRODUCT, TRUST, ACCOUNT)
+ * 1. Tagline + 3 link columns (Product, Trust, Account)
  * 2. Full-width pure HTML/CSS architectural Paymargin wordmark
- * 3. Legal bar with Privacy and Data & Security triggers
+ * 3. Legal bar
  */
 export function LandingFooter({
   onOpenSignIn,
@@ -59,7 +48,7 @@ export function LandingFooter({
           className="grid grid-cols-2 gap-x-6 gap-y-8 md:col-span-7 md:grid-cols-3 md:gap-6"
         >
           <div>
-            <h2 className="text-[11px] font-medium tracking-wider text-muted-foreground uppercase">
+            <h2 className="text-xs font-medium text-muted-foreground">
               Product
             </h2>
             <ul className="mt-2 flex flex-col">
@@ -68,7 +57,10 @@ export function LandingFooter({
                   href="#demo-preview"
                   onClick={(event) => {
                     event.preventDefault();
-                    scrollToSection("demo-preview");
+                    scrollIntoViewCalm(
+                      document.getElementById("demo-preview"),
+                      "start",
+                    );
                   }}
                   className={LINK_CLASS}
                 >
@@ -80,7 +72,10 @@ export function LandingFooter({
                   href="#principles-heading"
                   onClick={(event) => {
                     event.preventDefault();
-                    scrollToSection("principles-heading");
+                    scrollIntoViewCalm(
+                      document.getElementById("principles-heading"),
+                      "start",
+                    );
                   }}
                   className={LINK_CLASS}
                 >
@@ -92,7 +87,10 @@ export function LandingFooter({
                   href="#setup-preview-heading"
                   onClick={(event) => {
                     event.preventDefault();
-                    scrollToSection("setup-preview-heading");
+                    scrollIntoViewCalm(
+                      document.getElementById("setup-preview-heading"),
+                      "start",
+                    );
                   }}
                   className={LINK_CLASS}
                 >
@@ -103,7 +101,7 @@ export function LandingFooter({
           </div>
 
           <div>
-            <h2 className="text-[11px] font-medium tracking-wider text-muted-foreground uppercase">
+            <h2 className="text-xs font-medium text-muted-foreground">
               Trust
             </h2>
             <ul className="mt-2 flex flex-col">
@@ -129,7 +127,7 @@ export function LandingFooter({
           </div>
 
           <div>
-            <h2 className="text-[11px] font-medium tracking-wider text-muted-foreground uppercase">
+            <h2 className="text-xs font-medium text-muted-foreground">
               Account
             </h2>
             <ul className="mt-2 flex flex-col">
@@ -168,28 +166,9 @@ export function LandingFooter({
       </div>
 
       {/* Tier 3: Bottom legal bar */}
-      <div className="mt-4 flex flex-col gap-3 border-t border-border pt-4 text-xs text-muted-foreground sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
-          <p className="text-foreground">© 2026 {BRAND.name}</p>
-          <p>Personal ledger with no bank logins required.</p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
-          <button
-            type="button"
-            onClick={() => setActiveDialog("privacy")}
-            className={LEGAL_LINK_CLASS}
-          >
-            Privacy
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveDialog("security")}
-            className={LEGAL_LINK_CLASS}
-          >
-            Data &amp; Security
-          </button>
-        </div>
+      <div className="mt-4 flex flex-col gap-2 border-t border-border pt-4 text-xs text-muted-foreground sm:flex-row sm:items-center sm:justify-between">
+        <p className="text-foreground">© 2027 {BRAND.name}</p>
+        <p>Personal Safe-to-Spend ledger.</p>
       </div>
 
       <TrustDialogs
@@ -227,7 +206,7 @@ export function AppFooter({
       }`}
     >
       <div className="flex flex-col gap-2 md:flex-row md:items-center md:justify-between">
-        <p>© 2026 {BRAND.name}</p>
+        <p>© 2027 {BRAND.name}</p>
         <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
           <button
             type="button"

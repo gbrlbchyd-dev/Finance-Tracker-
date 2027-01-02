@@ -176,19 +176,19 @@ const SPECIMEN_CURRENCIES: ReadonlyArray<SpecimenCurrency> = ["PHP", "USD", "JPY
 
 const PRINCIPLES = [
   {
-    index: "01",
+    id: "exact",
     title: "Exact down to the cent",
     body: "Balances, bills, and transfers never drift from rounding, whether you track PHP, USD, or JPY.",
   },
   {
-    index: "02",
+    id: "transfers",
     title: "Clean transfers and installment counts",
     body: "Moving money between your own wallets updates both balances without inflating income or spending. Paying an installment reduces what is left automatically.",
   },
   {
-    index: "03",
+    id: "portable",
     title: "Private and portable",
-    body: "Sign in with email or Google, enable optional authenticator-app 2FA, and download full JSON or CSV backups anytime. No ads or tracking scripts.",
+    body: "Sign in with email or Google, add authenticator-app 2FA anytime, and download full JSON or CSV backups whenever you need them.",
   },
 ] as const;
 
@@ -221,22 +221,47 @@ export interface LandingPageProps {
   onGetStarted: () => void;
 }
 
+function scrollToDemoPreview(event: MouseEvent<HTMLAnchorElement>): void {
+  const target = document.getElementById("demo-preview");
+  if (!target) {
+    return;
+  }
+  event.preventDefault();
+  scrollIntoViewCalm(target, "start");
+}
+
+export function LandingMobileBar({
+  onGetStarted,
+}: {
+  onGetStarted: () => void;
+}) {
+  return (
+    <div
+      role="region"
+      aria-label="Account actions"
+      className="safe-bottom-bar fixed inset-x-0 bottom-0 z-20 flex gap-2 border-t border-border bg-background/95 px-4 py-3 backdrop-blur-sm sm:hidden"
+    >
+      <Button type="button" className="flex-1" onClick={onGetStarted}>
+        Get started free
+      </Button>
+      <a
+        href="#demo-preview"
+        onClick={scrollToDemoPreview}
+        className="motion-crisp inline-flex min-h-11 flex-1 items-center justify-center gap-1.5 rounded-md border border-border-control bg-surface px-4 py-2 text-sm font-medium whitespace-nowrap text-foreground hover:bg-muted motion-safe:active:scale-[0.98]"
+      >
+        Try the demo
+        <ArrowDown className="h-4 w-4" strokeWidth={ICON_STROKE_WIDTH} aria-hidden="true" />
+      </a>
+    </div>
+  );
+}
+
 export function LandingPage({
   serverStatus,
   serverError,
   onRetryServer,
   onGetStarted,
 }: LandingPageProps) {
-  const scrollToDemoPreview = (
-    event: React.MouseEvent<HTMLAnchorElement>,
-  ): void => {
-    const target = document.getElementById("demo-preview");
-    if (!target) {
-      return;
-    }
-    event.preventDefault();
-    scrollIntoViewCalm(target, "start");
-  };
   const [currency, setCurrency] = useState<SpecimenCurrency>("PHP");
   const [horizonId, setHorizonId] = useState<"3d" | "7d" | "14d">("14d");
   const [selectedMonthIndex, setSelectedMonthIndex] = useState(5);
@@ -311,7 +336,7 @@ export function LandingPage({
               <a
                 href="#demo-preview"
                 onClick={scrollToDemoPreview}
-                className="motion-crisp inline-flex min-h-11 items-center gap-1.5 rounded-md px-3 text-sm font-medium text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+                className="motion-crisp inline-flex min-h-11 items-center gap-1.5 rounded-md px-3 text-sm font-medium text-muted-foreground underline-offset-4 hover:text-foreground hover:underline motion-safe:active:scale-[0.98]"
               >
                 Try the demo
                 <ArrowDown className="h-4 w-4" strokeWidth={ICON_STROKE_WIDTH} aria-hidden="true" />
@@ -366,7 +391,7 @@ export function LandingPage({
             <div>
               <dt className="text-muted-foreground">Account protection</dt>
               <dd className="mt-0.5 font-medium text-foreground">
-                Optional TOTP 2FA
+                Authenticator 2FA
               </dd>
             </div>
           </dl>
@@ -383,9 +408,8 @@ export function LandingPage({
             className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-4"
           >
             <div className="space-y-0.5">
-              <span className="tabular-mono flex items-baseline gap-x-2 text-xs font-medium tracking-wider text-muted-foreground uppercase">
-                <span>Example</span>
-                <span>{currency}</span>
+              <span className="block text-xs font-medium text-muted-foreground">
+                Example <span className="tabular-mono">({currency})</span>
               </span>
               <span className="tabular-mono block text-xs text-muted-foreground">
                 Next payday {activeHorizon?.note ?? "Jan 15"} ({paydayIso})
@@ -440,7 +464,7 @@ export function LandingPage({
                     <dd className="tabular-mono mt-0.5 font-medium text-foreground">
                       {formatMinor(result.liquidBalanceMinor, currency)}
                     </dd>
-                    <dd className="mt-0.5 text-[11px] text-muted-foreground">
+                    <dd className="mt-0.5 text-xs text-muted-foreground">
                       Includes opening balance
                     </dd>
                   </div>
@@ -479,11 +503,11 @@ export function LandingPage({
                   </div>
                 </div>
 
-                <div className="overflow-x-auto">
+                <div className="-mx-1 overflow-x-auto px-1">
                   <div
                     role="group"
-                    aria-label="Inspect monthly income and spending example"
-                    className="grid min-w-[280px] grid-cols-6 gap-2.5 border-b border-border pt-1.5 pb-2.5 sm:gap-3"
+                    aria-label={`6-month example in ${currency}`}
+                    className="grid min-w-[280px] grid-cols-6 gap-2.5 border-b border-border px-1 pt-1.5 pb-2.5 sm:gap-3"
                   >
                     {preset.cashflow.map((point, index) => {
                       const isSelected = index === selectedMonthIndex;
@@ -495,15 +519,18 @@ export function LandingPage({
                         8,
                         Math.round((point.expenseMinor / maxChartVal) * 100),
                       );
+                      const netMinor = point.incomeMinor - point.expenseMinor;
+                      const barAriaLabel = `${point.label}: income ${formatMinor(point.incomeMinor, currency)}, spending ${formatMinor(point.expenseMinor, currency)}, net ${formatMinor(netMinor, currency)}`;
+
                       return (
                         <button
                           key={point.month}
                           type="button"
+                          aria-label={barAriaLabel}
                           aria-pressed={isSelected}
                           onClick={() => setSelectedMonthIndex(index)}
-                          onMouseEnter={() => setSelectedMonthIndex(index)}
-                          className={`motion-crisp flex min-h-11 flex-col items-center justify-end gap-1.5 rounded-md px-1.5 pt-2.5 pb-1.5 ${
-                            isSelected ? "bg-muted/75 ring-1 ring-border/80" : "hover:bg-muted/40"
+                          className={`motion-crisp flex min-h-11 flex-col items-center justify-end gap-1.5 rounded-md px-1.5 pt-2.5 pb-1.5 motion-safe:active:scale-[0.98] ${
+                            isSelected ? "bg-muted/75" : "hover:bg-muted/40"
                           }`}
                         >
                           <span
@@ -528,6 +555,7 @@ export function LandingPage({
                             </span>
                           </span>
                           <span
+                            aria-hidden="true"
                             className={`tabular-mono text-xs ${
                               isSelected
                                 ? "font-semibold text-foreground"
@@ -603,7 +631,7 @@ export function LandingPage({
                           type="button"
                           aria-pressed={checked}
                           onClick={() => toggleBill(bill.id)}
-                          className="motion-crisp flex min-h-11 w-full items-center justify-between gap-3 px-2 py-2.5 text-left text-sm hover:bg-muted/50"
+                          className="motion-crisp flex min-h-11 w-full items-center justify-between gap-3 px-2 py-2.5 text-left text-sm hover:bg-muted/50 motion-safe:active:scale-[0.98]"
                         >
                           <span className="flex min-w-0 items-center gap-2.5">
                             <span
@@ -634,7 +662,7 @@ export function LandingPage({
                               </span>
                               <span className="flex flex-wrap gap-x-2 text-xs text-muted-foreground">
                                 <span>Due {bill.dueLabel}</span>
-                                <span>{!withinHorizon ? "after payday" : bill.detail}</span>
+                                <span>{!withinHorizon ? "Due after payday" : bill.detail}</span>
                               </span>
                             </span>
                           </span>
@@ -642,7 +670,9 @@ export function LandingPage({
                             className={
                               checked && withinHorizon
                                 ? "tabular-mono shrink-0 text-xs font-medium text-foreground"
-                                : "tabular-mono shrink-0 text-xs text-muted-foreground line-through"
+                                : checked
+                                  ? "tabular-mono shrink-0 text-xs text-muted-foreground"
+                                  : "tabular-mono shrink-0 text-xs text-muted-foreground line-through"
                             }
                           >
                             {formatMinor(bill.amountMinor, currency)}
@@ -666,26 +696,18 @@ export function LandingPage({
         >
           How the ledger stays accurate
         </h2>
-        <ol className="divide-y divide-border border-t border-b border-border">
+        <ul className="divide-y divide-border border-t border-b border-border">
           {PRINCIPLES.map((item) => (
-            <li
-              key={item.index}
-              className="grid grid-cols-1 gap-1.5 py-5 sm:grid-cols-[3rem_1fr] sm:gap-4"
-            >
-              <span className="tabular-mono text-xs font-medium text-muted-foreground sm:pt-1">
-                {item.index}
-              </span>
-              <div className="space-y-1">
-                <h3 className="text-base font-medium text-foreground">
-                  {item.title}
-                </h3>
-                <p className="max-w-[60ch] text-sm leading-relaxed text-muted-foreground">
-                  {item.body}
-                </p>
-              </div>
+            <li key={item.id} className="space-y-1 py-5">
+              <h3 className="text-base font-medium text-foreground">
+                {item.title}
+              </h3>
+              <p className="max-w-[60ch] text-sm leading-relaxed text-muted-foreground">
+                {item.body}
+              </p>
             </li>
           ))}
-        </ol>
+        </ul>
       </section>
 
       {/* Tier 3: 3-step onboarding preview */}
@@ -725,34 +747,15 @@ export function LandingPage({
               Start your payday ledger
             </h3>
             <p className="max-w-[52ch] text-sm text-muted-foreground">
-              Free to start. Optional TOTP 2FA, full JSON and CSV exports anytime, and no ads or tracking scripts.
+              Free to start. No ads or tracking scripts.
             </p>
           </div>
           <Button type="button" onClick={onGetStarted}>
-            Create your account
+            Get started free
             <ArrowRight className="h-4 w-4" strokeWidth={ICON_STROKE_WIDTH} aria-hidden="true" />
           </Button>
         </div>
       </section>
-
-      {/* Mobile sticky bottom action bar (Fitts's Law: >= 44px touch targets) */}
-      <div
-        role="region"
-        aria-label="Account actions"
-        className="safe-bottom-bar fixed inset-x-0 bottom-0 z-20 flex gap-2 border-t border-border bg-background/95 px-4 py-3 backdrop-blur-sm sm:hidden"
-      >
-        <Button type="button" className="flex-1" onClick={onGetStarted}>
-          Start free
-        </Button>
-        <a
-          href="#demo-preview"
-          onClick={scrollToDemoPreview}
-          className="motion-crisp inline-flex min-h-11 flex-1 items-center justify-center gap-1.5 rounded-md border border-border-control bg-surface px-4 py-2 text-sm font-medium whitespace-nowrap text-foreground hover:bg-muted"
-        >
-          Try the demo
-          <ArrowDown className="h-4 w-4" strokeWidth={ICON_STROKE_WIDTH} aria-hidden="true" />
-        </a>
-      </div>
     </div>
   );
 }

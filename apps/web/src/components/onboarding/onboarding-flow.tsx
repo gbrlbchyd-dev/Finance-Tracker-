@@ -7,7 +7,7 @@ import {
   type AccountType,
   type OnboardingCompleteResponse,
 } from "@finance-tracker/shared";
-import { useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { SegmentedControl } from "@/components/ui/segmented-control";
@@ -79,13 +79,74 @@ export function OnboardingFlow({
   const [remainingInstallments, setRemainingInstallments] = useState("");
 
   const [stepError, setStepError] = useState<string | null>(null);
+  const [errorField, setErrorField] = useState<
+    | "currency"
+    | "payday"
+    | "accountName"
+    | "balance"
+    | "billName"
+    | "billAmount"
+    | "billDate"
+    | "installments"
+    | null
+  >(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [isSlow, setIsSlow] = useState(false);
+  const didMountRef = useRef(false);
+
+  useEffect(() => {
+    if (!didMountRef.current) {
+      didMountRef.current = true;
+      return;
+    }
+    document.getElementById("onboarding-heading")?.focus();
+  }, [step]);
+
+  const clearStepError = (
+    field?:
+      | "currency"
+      | "payday"
+      | "accountName"
+      | "balance"
+      | "billName"
+      | "billAmount"
+      | "billDate"
+      | "installments",
+  ): void => {
+    if (!field || errorField === field) {
+      setStepError(null);
+      setErrorField(null);
+    }
+  };
+
+  const setFieldError = (
+    field:
+      | "currency"
+      | "payday"
+      | "accountName"
+      | "balance"
+      | "billName"
+      | "billAmount"
+      | "billDate"
+      | "installments",
+    message: string,
+    focusId?: string,
+  ): void => {
+    setErrorField(field);
+    setStepError(message);
+    if (focusId) {
+      document.getElementById(focusId)?.focus();
+    }
+  };
 
   const minorUnits = getCurrencyMinorUnits(defaultCurrency);
   const balancePlaceholder =
     minorUnits === 0 ? "0" : minorUnits === 3 ? "0.000" : "0.00";
+  const decimalHintText =
+    minorUnits === 0
+      ? "Whole units only (no decimals)."
+      : `Up to ${minorUnits} decimal place${minorUnits === 1 ? "" : "s"}.`;
 
   const parsedOpeningPreview =
     openingBalance.trim().length > 0
@@ -127,6 +188,7 @@ export function OnboardingFlow({
 
   const handleOpeningBalanceChange = (nextValue: string): void => {
     setOpeningBalance(nextValue);
+    clearStepError("balance");
     if (!liquidManuallySet) {
       const nextMinor =
         nextValue.trim().length > 0
@@ -140,22 +202,34 @@ export function OnboardingFlow({
     }
   };
 
-  const validateStep1 = (): boolean => {
+  const validateStep1 = (focusOnError = true): boolean => {
     if (!SUPPORTED_CURRENCIES.includes(defaultCurrency)) {
-      setStepError("Choose a valid 3-letter currency code.");
+      setFieldError(
+        "currency",
+        "Choose a valid 3-letter currency code.",
+        focusOnError ? "onboard-currency" : undefined,
+      );
       return false;
     }
     if (!isValidIsoCalendarDate(payCycleNextDate)) {
-      setStepError("Enter a valid next payday date (YYYY-MM-DD).");
+      setFieldError(
+        "payday",
+        "Enter a valid next payday date (YYYY-MM-DD).",
+        focusOnError ? "onboard-payday" : undefined,
+      );
       return false;
     }
-    setStepError(null);
+    clearStepError();
     return true;
   };
 
-  const validateStep2 = (): number | null => {
+  const validateStep2 = (focusOnError = true): number | null => {
     if (accountName.trim().length === 0) {
-      setStepError("Give your first wallet or account a short name.");
+      setFieldError(
+        "accountName",
+        "Give your first wallet or account a short name.",
+        focusOnError ? "onboard-account-name" : undefined,
+      );
       return null;
     }
     const rawBalance = openingBalance.trim();
@@ -164,12 +238,14 @@ export function OnboardingFlow({
       defaultCurrency,
     );
     if (minor === null) {
-      setStepError(
+      setFieldError(
+        "balance",
         `Enter a valid starting balance with up to ${minorUnits} decimal place${minorUnits === 1 ? "" : "s"}.`,
+        focusOnError ? "onboard-balance" : undefined,
       );
       return null;
     }
-    setStepError(null);
+    clearStepError();
     return minor;
   };
 
@@ -185,13 +261,13 @@ export function OnboardingFlow({
 
   const submitSetup = async (skipBill: boolean): Promise<void> => {
     setSubmitError(null);
-    setStepError(null);
+    clearStepError();
 
-    if (!validateStep1()) {
+    if (!validateStep1(step === 1)) {
       setStep(1);
       return;
     }
-    const openingBalanceMinor = validateStep2();
+    const openingBalanceMinor = validateStep2(step === 2);
     if (openingBalanceMinor === null) {
       setStep(2);
       return;
@@ -205,22 +281,34 @@ export function OnboardingFlow({
     } | null = null;
 
     const billFormUntouched =
-      trimmedBillName.length === 0 && trimmedBillAmount.length === 0;
+      trimmedBillName.length === 0 &&
+      trimmedBillAmount.length === 0 &&
+      remainingInstallments.trim().length === 0;
 
     if (!skipBill && !billFormUntouched) {
       if (trimmedBillName.length === 0) {
-        setStepError(
+        setFieldError(
+          "billName",
           "Enter a bill name, or choose Skip for now to finish setup.",
+          "onboard-bill-name",
         );
         return;
       }
       const billMinor = parseDecimalToMinor(trimmedBillAmount, defaultCurrency);
       if (billMinor === null || billMinor <= 0) {
-        setStepError("Enter an amount above 0, or choose Skip for now.");
+        setFieldError(
+          "billAmount",
+          "Enter an amount above 0, or choose Skip for now.",
+          "onboard-bill-amount",
+        );
         return;
       }
       if (!isValidIsoCalendarDate(billDueDate)) {
-        setStepError("Enter a valid due date (YYYY-MM-DD).");
+        setFieldError(
+          "billDate",
+          "Enter a valid due date (YYYY-MM-DD).",
+          "onboard-bill-date",
+        );
         return;
       }
 
@@ -228,12 +316,20 @@ export function OnboardingFlow({
       if (isFixedInstallment) {
         const trimmedInstallments = remainingInstallments.trim();
         if (!/^\d+$/.test(trimmedInstallments)) {
-          setStepError("Enter how many payments are left (whole number).");
+          setFieldError(
+            "installments",
+            "Enter how many payments are left (whole number).",
+            "onboard-bill-installments",
+          );
           return;
         }
         const parsedCount = Number(trimmedInstallments);
         if (parsedCount < 1 || parsedCount > 600) {
-          setStepError("Payments left must be between 1 and 600.");
+          setFieldError(
+            "installments",
+            "Payments left must be between 1 and 600.",
+            "onboard-bill-installments",
+          );
           return;
         }
         installments = parsedCount;
@@ -305,6 +401,7 @@ export function OnboardingFlow({
           aria-valuenow={step}
           aria-valuemin={1}
           aria-valuemax={3}
+          aria-valuetext={`Step ${step} of 3`}
           aria-label="Setup progress"
         >
           <div
@@ -336,7 +433,7 @@ export function OnboardingFlow({
       </div>
 
       {step < 3 ? (
-        <form onSubmit={handleNext} noValidate className="space-y-5">
+        <form key={step} onSubmit={handleNext} noValidate className="reveal-discrete space-y-5">
           {step === 1 && (
             <>
               <div className="space-y-1.5">
@@ -358,7 +455,10 @@ export function OnboardingFlow({
                   sheetTitle="Select base currency"
                   value={defaultCurrency}
                   options={CURRENCY_OPTIONS}
-                  onChange={setDefaultCurrency}
+                  onChange={(value) => {
+                    setDefaultCurrency(value);
+                    clearStepError("currency");
+                  }}
                 />
               </div>
 
@@ -381,8 +481,16 @@ export function OnboardingFlow({
                   required
                   enterKeyHint="next"
                   value={payCycleNextDate}
-                  onChange={(e) => setPayCycleNextDate(e.target.value)}
-                  aria-describedby="onboard-payday-hint"
+                  onChange={(e) => {
+                    setPayCycleNextDate(e.target.value);
+                    clearStepError("payday");
+                  }}
+                  aria-invalid={errorField === "payday" ? "true" : undefined}
+                  aria-describedby={
+                    errorField === "payday"
+                      ? "onboard-payday-hint onboarding-step-error"
+                      : "onboard-payday-hint"
+                  }
                   className="tabular-mono"
                 />
                 {readablePayday && (
@@ -416,8 +524,16 @@ export function OnboardingFlow({
                   maxLength={80}
                   enterKeyHint="next"
                   value={accountName}
-                  onChange={(e) => setAccountName(e.target.value)}
-                  aria-describedby="onboard-account-hint"
+                  onChange={(e) => {
+                    setAccountName(e.target.value);
+                    clearStepError("accountName");
+                  }}
+                  aria-invalid={errorField === "accountName" ? "true" : undefined}
+                  aria-describedby={
+                    errorField === "accountName"
+                      ? "onboard-account-hint onboarding-step-error"
+                      : "onboard-account-hint"
+                  }
                   placeholder="GCash"
                 />
               </div>
@@ -452,10 +568,7 @@ export function OnboardingFlow({
                   id="onboard-balance-hint"
                   className="text-xs text-muted-foreground"
                 >
-                  {minorUnits === 0
-                    ? "Whole units only (no decimals)."
-                    : `Up to ${minorUnits} decimal place${minorUnits === 1 ? "" : "s"}.`}{" "}
-                  Leave blank for {balancePlaceholder}. Negative values allowed for balances owed.
+                  {decimalHintText} Leave blank for {balancePlaceholder}. Negative values allowed for balances owed.
                 </p>
                 <Input
                   id="onboard-balance"
@@ -464,7 +577,12 @@ export function OnboardingFlow({
                   enterKeyHint="next"
                   value={openingBalance}
                   onChange={(e) => handleOpeningBalanceChange(e.target.value)}
-                  aria-describedby="onboard-balance-hint"
+                  aria-invalid={errorField === "balance" ? "true" : undefined}
+                  aria-describedby={
+                    errorField === "balance"
+                      ? "onboard-balance-hint onboarding-step-error"
+                      : "onboard-balance-hint"
+                  }
                   className="tabular-mono"
                   placeholder={balancePlaceholder}
                 />
@@ -504,6 +622,7 @@ export function OnboardingFlow({
 
           {stepError && (
             <p
+              id="onboarding-step-error"
               role="alert"
               className="border-l-2 border-destructive pl-3 text-sm text-destructive"
             >
@@ -517,7 +636,7 @@ export function OnboardingFlow({
                 type="button"
                 variant="outline"
                 onClick={() => {
-                  setStepError(null);
+                  clearStepError();
                   setStep(1);
                 }}
               >
@@ -530,7 +649,7 @@ export function OnboardingFlow({
           </div>
         </form>
       ) : (
-        <form onSubmit={handleStep3Submit} noValidate className="space-y-5">
+        <form key={3} onSubmit={handleStep3Submit} noValidate className="reveal-discrete space-y-5">
           <div className="space-y-1.5">
             <label
               htmlFor="onboard-bill-name"
@@ -550,8 +669,16 @@ export function OnboardingFlow({
               maxLength={80}
               enterKeyHint="next"
               value={billName}
-              onChange={(e) => setBillName(e.target.value)}
-              aria-describedby="onboard-bill-hint"
+              onChange={(e) => {
+                setBillName(e.target.value);
+                clearStepError("billName");
+              }}
+              aria-invalid={errorField === "billName" ? "true" : undefined}
+              aria-describedby={
+                errorField === "billName"
+                  ? "onboard-bill-hint onboarding-step-error"
+                  : "onboard-bill-hint"
+              }
               placeholder="Fiber internet"
             />
           </div>
@@ -563,13 +690,28 @@ export function OnboardingFlow({
             >
               Amount ({defaultCurrency})
             </label>
+            <p
+              id="onboard-bill-amount-hint"
+              className="text-xs text-muted-foreground"
+            >
+              {decimalHintText}
+            </p>
             <Input
               id="onboard-bill-amount"
               type="text"
               inputMode={getAmountInputMode(defaultCurrency, false)}
               enterKeyHint="next"
               value={billAmount}
-              onChange={(e) => setBillAmount(e.target.value)}
+              onChange={(e) => {
+                setBillAmount(e.target.value);
+                clearStepError("billAmount");
+              }}
+              aria-invalid={errorField === "billAmount" ? "true" : undefined}
+              aria-describedby={
+                errorField === "billAmount"
+                  ? "onboard-bill-amount-hint onboarding-step-error"
+                  : "onboard-bill-amount-hint"
+              }
               className="tabular-mono"
               placeholder={balancePlaceholder}
             />
@@ -587,12 +729,21 @@ export function OnboardingFlow({
               type="date"
               enterKeyHint={isFixedInstallment ? "next" : "done"}
               value={billDueDate}
-              onChange={(e) => setBillDueDate(e.target.value)}
+              onChange={(e) => {
+                setBillDueDate(e.target.value);
+                clearStepError("billDate");
+              }}
+              aria-invalid={errorField === "billDate" ? "true" : undefined}
+              aria-describedby={
+                errorField === "billDate" ? "onboarding-step-error" : undefined
+              }
               className="tabular-mono"
             />
             {readableBillDue && readablePayday && (
               <p className="text-xs text-muted-foreground">
-                <span className="tabular-mono">{readableBillDue}</span>
+                <span className="tabular-mono">
+                  Selected: {readableBillDue} ({billDueDate})
+                </span>
                 {". "}
                 {billDueBeforePayday
                   ? `Reserved from Safe-to-Spend (due before ${readablePayday}).`
@@ -616,6 +767,7 @@ export function OnboardingFlow({
                 if (next === "ongoing") {
                   setIsFixedInstallment(false);
                   setRemainingInstallments("");
+                  clearStepError("installments");
                 } else {
                   setIsFixedInstallment(true);
                 }
@@ -623,7 +775,7 @@ export function OnboardingFlow({
             />
 
             {isFixedInstallment && (
-              <div className="space-y-1.5 pt-1">
+              <div className="reveal-discrete space-y-1.5 pt-1">
                 <label
                   htmlFor="onboard-bill-installments"
                   className="block text-sm font-medium"
@@ -636,8 +788,15 @@ export function OnboardingFlow({
                   inputMode="numeric"
                   enterKeyHint="done"
                   value={remainingInstallments}
-                  onChange={(e) =>
-                    setRemainingInstallments(e.target.value.replace(/\D/g, ""))
+                  onChange={(e) => {
+                    setRemainingInstallments(e.target.value.replace(/\D/g, ""));
+                    clearStepError("installments");
+                  }}
+                  aria-invalid={errorField === "installments" ? "true" : undefined}
+                  aria-describedby={
+                    errorField === "installments"
+                      ? "onboarding-step-error"
+                      : undefined
                   }
                   className="tabular-mono"
                   placeholder="e.g. 12"
@@ -648,6 +807,7 @@ export function OnboardingFlow({
 
           {(stepError || submitError) && (
             <p
+              id="onboarding-step-error"
               role="alert"
               className="border-l-2 border-destructive pl-3 text-sm text-destructive"
             >
@@ -667,7 +827,7 @@ export function OnboardingFlow({
                 type="button"
                 variant="outline"
                 onClick={() => {
-                  setStepError(null);
+                  clearStepError();
                   setSubmitError(null);
                   setStep(2);
                 }}
@@ -697,12 +857,8 @@ export function OnboardingFlow({
         </form>
       )}
 
-      {step !== 2 && (
-        <p
-          className={`flex flex-wrap gap-x-4 gap-y-1 border-t border-border pt-4 text-xs text-muted-foreground ${
-            step === 3 ? "opacity-80" : ""
-          }`}
-        >
+      {step === 1 && (
+        <p className="flex flex-wrap gap-x-4 gap-y-1 border-t border-border pt-4 text-xs text-muted-foreground">
           <span>Encrypted in transit</span>
           <span>No bank credentials required</span>
         </p>
