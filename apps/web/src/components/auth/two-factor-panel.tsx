@@ -2,8 +2,8 @@ import type {
   AuthenticatedUser,
   TotpSetupResponse,
 } from "@finance-tracker/shared";
-import { Check, ChevronDown, Copy } from "lucide-react";
-import { useState, type FormEvent } from "react";
+import { Check, ChevronDown, Copy, Eye, EyeOff } from "lucide-react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { ICON_STROKE_WIDTH } from "@/components/ui/icons";
 import { Input } from "@/components/ui/input";
@@ -34,13 +34,25 @@ export function TwoFactorPanel({
   const [recoveryCodes, setRecoveryCodes] = useState<string[] | null>(null);
 
   const [disablePassword, setDisablePassword] = useState("");
+  const [showDisablePassword, setShowDisablePassword] = useState(false);
   const [disableCode, setDisableCode] = useState("");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [errorField, setErrorField] = useState<
+    "verify" | "disablePassword" | "disableCode" | null
+  >(null);
+  const verifyInputRef = useRef<HTMLInputElement | null>(null);
   const copyConfirm = useTransientConfirm<"secret" | "recovery">();
 
   const isOpen = open ?? internalOpen;
+
+  useEffect(() => {
+    if (setupData && isOpen) {
+      const frame = requestAnimationFrame(() => verifyInputRef.current?.focus());
+      return () => cancelAnimationFrame(frame);
+    }
+  }, [setupData, isOpen]);
 
   const handleCopy = async (kind: "secret" | "recovery", text: string): Promise<void> => {
     setError(null);
@@ -67,6 +79,7 @@ export function TwoFactorPanel({
   const handleStartSetup = async (): Promise<void> => {
     setBusy(true);
     setError(null);
+    setErrorField(null);
     setMessage(null);
     setRecoveryCodes(null);
     try {
@@ -85,11 +98,19 @@ export function TwoFactorPanel({
 
   const handleVerify = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault();
-    setBusy(true);
     setError(null);
+    setErrorField(null);
     setMessage(null);
+    const trimmed = verifyCode.trim();
+    if (!/^\d{6}$/.test(trimmed)) {
+      setError("Enter the 6-digit code from your authenticator app.");
+      setErrorField("verify");
+      requestAnimationFrame(() => verifyInputRef.current?.focus());
+      return;
+    }
+    setBusy(true);
     try {
-      const result = await verifyTwoFactorSetup({ code: verifyCode.trim() });
+      const result = await verifyTwoFactorSetup({ code: trimmed });
       setRecoveryCodes(result.recoveryCodes ?? null);
       setSetupData(null);
       setVerifyCode("");
@@ -108,17 +129,35 @@ export function TwoFactorPanel({
 
   const handleDisable = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault();
-    setBusy(true);
     setError(null);
+    setErrorField(null);
     setMessage(null);
+    if (user.hasPassword && !disablePassword) {
+      setError("Enter your current password to turn off two-factor authentication.");
+      setErrorField("disablePassword");
+      requestAnimationFrame(() =>
+        document.getElementById("disable-password")?.focus(),
+      );
+      return;
+    }
+    const trimmed = disableCode.trim();
+    if (!trimmed) {
+      setError("Enter a 6-digit authenticator code or an unused recovery code.");
+      setErrorField("disableCode");
+      requestAnimationFrame(() =>
+        document.getElementById("disable-mfa-code")?.focus(),
+      );
+      return;
+    }
+    setBusy(true);
     try {
-      const trimmed = disableCode.trim();
       const isTotp = /^\d{6}$/.test(trimmed);
       await disableTwoFactor({
         ...(user.hasPassword ? { password: disablePassword } : {}),
         ...(isTotp ? { totpCode: trimmed } : { recoveryCode: trimmed }),
       });
       setDisablePassword("");
+      setShowDisablePassword(false);
       setDisableCode("");
       setRecoveryCodes(null);
       onUserUpdated(false);
@@ -144,7 +183,7 @@ export function TwoFactorPanel({
         aria-expanded={isOpen}
         aria-controls="two-factor-panel-content"
         onClick={handleDisclosureToggle}
-        className="motion-crisp flex min-h-11 w-full cursor-pointer items-center justify-between gap-3 rounded-md py-2 text-left text-foreground hover:bg-muted/60 sm:px-2"
+        className="motion-crisp flex min-h-11 w-full cursor-pointer items-center justify-between gap-3 rounded-md py-2 text-left text-foreground hover:bg-muted/60 motion-safe:active:scale-[0.98] sm:px-2"
       >
         <span className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
           <span
@@ -156,8 +195,8 @@ export function TwoFactorPanel({
           <span
             className={
               user.totpEnabled
-                ? "tabular-mono inline-flex items-center rounded border border-primary/40 bg-primary-wash px-1.5 py-0.5 text-[11px] font-medium text-primary-text"
-                : "tabular-mono inline-flex items-center rounded border border-border bg-muted px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground"
+                ? "tabular-mono inline-flex items-center rounded border border-primary/40 bg-primary-wash px-1.5 py-0.5 text-xs font-medium text-primary-text"
+                : "tabular-mono inline-flex items-center rounded border border-border bg-muted px-1.5 py-0.5 text-xs font-medium text-muted-foreground"
             }
           >
             {user.totpEnabled ? "Enabled" : "Off"}
@@ -187,7 +226,7 @@ export function TwoFactorPanel({
           </p>
         )}
         {error && (
-          <p className="text-sm text-destructive" role="alert">
+          <p id="two-factor-error" className="text-sm text-destructive" role="alert">
             {error}
           </p>
         )}
@@ -225,7 +264,7 @@ export function TwoFactorPanel({
               Store these in a password manager. Each code works once if you lose
               access to your authenticator app.
             </p>
-            <ul className="tabular-mono grid grid-cols-2 gap-1.5 pt-1 text-sm">
+            <ul className="tabular-mono grid grid-cols-1 gap-1.5 pt-1 text-sm sm:grid-cols-2">
               {recoveryCodes.map((code) => (
                 <li key={code} className="rounded border border-border bg-surface px-2.5 py-1.5">
                   {code}
@@ -248,7 +287,7 @@ export function TwoFactorPanel({
         )}
 
         {!user.totpEnabled && setupData && (
-          <form onSubmit={handleVerify} className="space-y-4">
+          <form onSubmit={handleVerify} noValidate className="space-y-4">
             <div className="space-y-1.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="text-sm font-medium">1. Add this key to your app</p>
@@ -288,16 +327,27 @@ export function TwoFactorPanel({
                 2. Confirm with the 6-digit code
               </label>
               <Input
+                ref={verifyInputRef}
                 id="setup-totp-code"
                 type="text"
                 inputMode="numeric"
                 autoComplete="one-time-code"
+                autoCorrect="off"
+                spellCheck={false}
                 maxLength={6}
+                aria-invalid={errorField === "verify" || undefined}
+                aria-describedby={
+                  errorField === "verify" && error ? "two-factor-error" : undefined
+                }
                 required
                 value={verifyCode}
-                onChange={(e) =>
-                  setVerifyCode(e.target.value.replace(/\D/g, "").slice(0, 6))
-                }
+                onChange={(e) => {
+                  setVerifyCode(e.target.value.replace(/\D/g, "").slice(0, 6));
+                  if (errorField === "verify") {
+                    setErrorField(null);
+                    setError(null);
+                  }
+                }}
                 className="tabular-mono tracking-widest"
                 placeholder="000000"
               />
@@ -308,7 +358,11 @@ export function TwoFactorPanel({
               </Button>
               <Button
                 variant="ghost"
-                onClick={() => setSetupData(null)}
+                onClick={() => {
+                  setSetupData(null);
+                  setErrorField(null);
+                  setError(null);
+                }}
                 disabled={busy}
               >
                 Cancel
@@ -318,7 +372,7 @@ export function TwoFactorPanel({
         )}
 
         {user.totpEnabled && (
-          <form onSubmit={handleDisable} className="space-y-4">
+          <form onSubmit={handleDisable} noValidate className="space-y-4">
             <p className="text-sm text-muted-foreground">
               {user.hasPassword
                 ? "Enter your current password and either a 6-digit authenticator code or an unused recovery code to turn off two-factor authentication."
@@ -329,14 +383,43 @@ export function TwoFactorPanel({
                 <label htmlFor="disable-password" className="block text-sm font-medium">
                   Current password
                 </label>
-                <Input
-                  id="disable-password"
-                  type="password"
-                  autoComplete="current-password"
-                  required
-                  value={disablePassword}
-                  onChange={(e) => setDisablePassword(e.target.value)}
-                />
+                <div className="relative">
+                  <Input
+                    id="disable-password"
+                    type={showDisablePassword ? "text" : "password"}
+                    autoComplete="current-password"
+                    aria-invalid={errorField === "disablePassword" || undefined}
+                    aria-describedby={
+                      errorField === "disablePassword" && error
+                        ? "two-factor-error"
+                        : undefined
+                    }
+                    className="pr-11"
+                    required
+                    value={disablePassword}
+                    onChange={(e) => {
+                      setDisablePassword(e.target.value);
+                      if (errorField === "disablePassword") {
+                        setErrorField(null);
+                        setError(null);
+                      }
+                    }}
+                  />
+                  <button
+                    type="button"
+                    aria-label={showDisablePassword ? "Hide password" : "Show password"}
+                    aria-pressed={showDisablePassword}
+                    aria-controls="disable-password"
+                    onClick={() => setShowDisablePassword((prev) => !prev)}
+                    className="motion-crisp absolute top-1/2 right-0 inline-flex min-h-11 min-w-11 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground hover:text-foreground"
+                  >
+                    {showDisablePassword ? (
+                      <EyeOff className="h-4 w-4" strokeWidth={ICON_STROKE_WIDTH} aria-hidden="true" />
+                    ) : (
+                      <Eye className="h-4 w-4" strokeWidth={ICON_STROKE_WIDTH} aria-hidden="true" />
+                    )}
+                  </button>
+                </div>
               </div>
             )}
             <div className="space-y-1.5">
@@ -347,9 +430,22 @@ export function TwoFactorPanel({
                 id="disable-mfa-code"
                 type="text"
                 autoComplete="one-time-code"
+                autoCapitalize="characters"
+                autoCorrect="off"
+                spellCheck={false}
+                aria-invalid={errorField === "disableCode" || undefined}
+                aria-describedby={
+                  errorField === "disableCode" && error ? "two-factor-error" : undefined
+                }
                 required
                 value={disableCode}
-                onChange={(e) => setDisableCode(e.target.value)}
+                onChange={(e) => {
+                  setDisableCode(e.target.value);
+                  if (errorField === "disableCode") {
+                    setErrorField(null);
+                    setError(null);
+                  }
+                }}
                 className="tabular-mono"
               />
             </div>

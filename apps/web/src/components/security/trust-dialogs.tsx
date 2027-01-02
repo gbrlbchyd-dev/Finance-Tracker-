@@ -45,15 +45,15 @@ export function TrustDialogs({
               We store only your email address, currency and payday preferences,
               and the entries you log. If you choose optional Google Sign-In, we
               request only basic profile and email verification (
-              <code className="tabular-mono text-[11px] text-foreground">
+              <code className="tabular-mono text-xs text-foreground">
                 openid
               </code>
               ,{" "}
-              <code className="tabular-mono text-[11px] text-foreground">
+              <code className="tabular-mono text-xs text-foreground">
                 email
               </code>
               ,{" "}
-              <code className="tabular-mono text-[11px] text-foreground">
+              <code className="tabular-mono text-xs text-foreground">
                 profile
               </code>
               ). We do not sell data or run advertising trackers.
@@ -123,7 +123,7 @@ export function TrustDialogs({
             <h3 className="text-sm font-medium">Authentication</h3>
             <p className="text-xs leading-relaxed text-muted-foreground">
               Sign in with email and password (hashed with{" "}
-              <code className="tabular-mono text-[11px] text-foreground">
+              <code className="tabular-mono text-xs text-foreground">
                 argon2id
               </code>
               ) or optional{" "}

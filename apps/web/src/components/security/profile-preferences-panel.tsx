@@ -4,10 +4,11 @@ import {
   type AuthenticatedUser,
   type MeResponse,
 } from "@finance-tracker/shared";
-import { Check } from "lucide-react";
+import { Check, Eye, EyeOff } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { EditorialDialog } from "@/components/ui/dialog";
+import { ICON_STROKE_WIDTH } from "@/components/ui/icons";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import {
@@ -22,6 +23,22 @@ const CURRENCY_OPTIONS = SUPPORTED_CURRENCIES.map((code) => ({
   value: code,
   label: code,
 }));
+
+function formatPaydayPreview(isoDate: string): string | null {
+  const trimmed = isoDate.trim();
+  if (!trimmed || !isValidIsoCalendarDate(trimmed)) {
+    return null;
+  }
+  const [year, month, day] = trimmed.split("-").map(Number);
+  if (!year || !month || !day) {
+    return null;
+  }
+  return new Date(year, month - 1, day).toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  });
+}
 
 export interface ProfilePreferencesPanelProps {
   user: AuthenticatedUser;
@@ -45,29 +62,41 @@ export function ProfilePreferencesPanel({
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [paydayInvalid, setPaydayInvalid] = useState(false);
   const [confirmCurrencyOpen, setConfirmCurrencyOpen] = useState(false);
   const saveConfirm = useTransientConfirm<"prefs">();
 
   // Change password state
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
+  const [showCurrentPassword, setShowCurrentPassword] = useState(false);
+  const [showNewPassword, setShowNewPassword] = useState(false);
   const [passwordTotp, setPasswordTotp] = useState("");
   const [passwordBusy, setPasswordBusy] = useState(false);
   const [passwordStatus, setPasswordStatus] = useState<string | null>(null);
   const [passwordError, setPasswordError] = useState<string | null>(null);
+  const [passwordErrorField, setPasswordErrorField] = useState<
+    "current" | "new" | "totp" | null
+  >(null);
 
   // Delete account state
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [deletePassword, setDeletePassword] = useState("");
+  const [showDeletePassword, setShowDeletePassword] = useState(false);
   const [deleteConfirmEmail, setDeleteConfirmEmail] = useState("");
   const [deleteTotp, setDeleteTotp] = useState("");
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [deleteErrorField, setDeleteErrorField] = useState<
+    "password" | "email" | "totp" | null
+  >(null);
 
   useEffect(() => {
     setDefaultCurrency(user.defaultCurrency);
     setPayCycleNextDate(user.payCycleNextDate ?? "");
   }, [user.defaultCurrency, user.payCycleNextDate]);
+
+  const paydayPreview = formatPaydayPreview(payCycleNextDate);
 
   const persistPreferences = async (trimmedDate: string): Promise<void> => {
     setBusy(true);
@@ -97,10 +126,15 @@ export function ProfilePreferencesPanel({
     event.preventDefault();
     setStatus(null);
     setError(null);
+    setPaydayInvalid(false);
 
     const trimmedDate = payCycleNextDate.trim();
     if (trimmedDate && !isValidIsoCalendarDate(trimmedDate)) {
       setError("Enter a valid payday date (YYYY-MM-DD), or leave it blank.");
+      setPaydayInvalid(true);
+      requestAnimationFrame(() =>
+        document.getElementById("pref-payday-date")?.focus(),
+      );
       return;
     }
 
@@ -119,15 +153,36 @@ export function ProfilePreferencesPanel({
     event.preventDefault();
     setPasswordStatus(null);
     setPasswordError(null);
+    setPasswordErrorField(null);
 
+    if (!currentPassword) {
+      setPasswordError("Enter your current password.");
+      setPasswordErrorField("current");
+      requestAnimationFrame(() =>
+        document.getElementById("pref-current-password")?.focus(),
+      );
+      return;
+    }
     if (newPassword.length < 10) {
       setPasswordError("Use at least 10 characters for your new password.");
+      setPasswordErrorField("new");
+      requestAnimationFrame(() =>
+        document.getElementById("pref-new-password")?.focus(),
+      );
+      return;
+    }
+    const trimmedCode = passwordTotp.trim();
+    if (user.totpEnabled && !trimmedCode) {
+      setPasswordError("Enter your 6-digit authenticator code or recovery code.");
+      setPasswordErrorField("totp");
+      requestAnimationFrame(() =>
+        document.getElementById("pref-password-totp")?.focus(),
+      );
       return;
     }
 
     setPasswordBusy(true);
     try {
-      const trimmedCode = passwordTotp.trim();
       const isTotp = /^\d{6}$/.test(trimmedCode);
       await changePassword({
         currentPassword,
@@ -139,6 +194,8 @@ export function ProfilePreferencesPanel({
       setCurrentPassword("");
       setNewPassword("");
       setPasswordTotp("");
+      setShowCurrentPassword(false);
+      setShowNewPassword(false);
       setPasswordStatus("Password updated and other sessions signed out.");
     } catch (err) {
       setPasswordError(
@@ -156,9 +213,14 @@ export function ProfilePreferencesPanel({
   ): Promise<void> => {
     event.preventDefault();
     setDeleteError(null);
+    setDeleteErrorField(null);
 
     if (user.hasPassword && !deletePassword) {
       setDeleteError("Enter your password to confirm account deletion.");
+      setDeleteErrorField("password");
+      requestAnimationFrame(() =>
+        document.getElementById("delete-account-password")?.focus(),
+      );
       return;
     }
     if (
@@ -166,12 +228,24 @@ export function ProfilePreferencesPanel({
       deleteConfirmEmail.trim().toLowerCase() !== user.email.toLowerCase()
     ) {
       setDeleteError("Type your email address exactly to confirm deletion.");
+      setDeleteErrorField("email");
+      requestAnimationFrame(() =>
+        document.getElementById("delete-account-email")?.focus(),
+      );
+      return;
+    }
+    const trimmedCode = deleteTotp.trim();
+    if (user.totpEnabled && !trimmedCode) {
+      setDeleteError("Enter your 6-digit authenticator code or recovery code.");
+      setDeleteErrorField("totp");
+      requestAnimationFrame(() =>
+        document.getElementById("delete-account-totp")?.focus(),
+      );
       return;
     }
 
     setDeleteBusy(true);
     try {
-      const trimmedCode = deleteTotp.trim();
       const isTotp = /^\d{6}$/.test(trimmedCode);
       await deleteOwnAccount({
         password: user.hasPassword ? deletePassword : undefined,
@@ -216,6 +290,7 @@ export function ProfilePreferencesPanel({
 
         {error && (
           <p
+            id="pref-error"
             role="alert"
             className="border-l-2 border-destructive pl-3 text-sm text-destructive"
           >
@@ -234,6 +309,7 @@ export function ProfilePreferencesPanel({
 
         <form
           onSubmit={handleSubmit}
+          noValidate
           className="space-y-4 border-t border-b border-border py-4"
         >
           <div className="grid gap-4 sm:grid-cols-2">
@@ -247,10 +323,23 @@ export function ProfilePreferencesPanel({
               <Input
                 id="pref-payday-date"
                 type="date"
+                aria-invalid={paydayInvalid || undefined}
+                aria-describedby={paydayInvalid && error ? "pref-error" : undefined}
                 className="tabular-mono"
                 value={payCycleNextDate}
-                onChange={(e) => setPayCycleNextDate(e.target.value)}
+                onChange={(e) => {
+                  setPayCycleNextDate(e.target.value);
+                  if (paydayInvalid) {
+                    setPaydayInvalid(false);
+                    setError(null);
+                  }
+                }}
               />
+              {paydayPreview && (
+                <p className="text-xs text-muted-foreground">
+                  Next check-in: {paydayPreview}
+                </p>
+              )}
             </div>
 
             <div className="space-y-1.5">
@@ -312,6 +401,7 @@ export function ProfilePreferencesPanel({
 
           {passwordError && (
             <p
+              id="pref-password-error"
               role="alert"
               className="border-l-2 border-destructive pl-3 text-sm text-destructive"
             >
@@ -330,6 +420,7 @@ export function ProfilePreferencesPanel({
 
           <form
             onSubmit={handleChangePassword}
+            noValidate
             className="space-y-4 border-t border-b border-border py-4"
           >
             <div className="grid gap-4 sm:grid-cols-2">
@@ -340,14 +431,43 @@ export function ProfilePreferencesPanel({
                 >
                   Current password
                 </label>
-                <Input
-                  id="pref-current-password"
-                  type="password"
-                  autoComplete="current-password"
-                  value={currentPassword}
-                  onChange={(e) => setCurrentPassword(e.target.value)}
-                  required
-                />
+                <div className="relative">
+                  <Input
+                    id="pref-current-password"
+                    type={showCurrentPassword ? "text" : "password"}
+                    autoComplete="current-password"
+                    aria-invalid={passwordErrorField === "current" || undefined}
+                    aria-describedby={
+                      passwordErrorField === "current" && passwordError
+                        ? "pref-password-error"
+                        : undefined
+                    }
+                    className="pr-11"
+                    value={currentPassword}
+                    onChange={(e) => {
+                      setCurrentPassword(e.target.value);
+                      if (passwordErrorField === "current") {
+                        setPasswordErrorField(null);
+                        setPasswordError(null);
+                      }
+                    }}
+                    required
+                  />
+                  <button
+                    type="button"
+                    aria-label={showCurrentPassword ? "Hide current password" : "Show current password"}
+                    aria-pressed={showCurrentPassword}
+                    aria-controls="pref-current-password"
+                    onClick={() => setShowCurrentPassword((prev) => !prev)}
+                    className="motion-crisp absolute top-1/2 right-0 inline-flex min-h-11 min-w-11 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground hover:text-foreground"
+                  >
+                    {showCurrentPassword ? (
+                      <EyeOff className="h-4 w-4" strokeWidth={ICON_STROKE_WIDTH} aria-hidden="true" />
+                    ) : (
+                      <Eye className="h-4 w-4" strokeWidth={ICON_STROKE_WIDTH} aria-hidden="true" />
+                    )}
+                  </button>
+                </div>
               </div>
 
               <div className="space-y-1.5">
@@ -357,15 +477,44 @@ export function ProfilePreferencesPanel({
                 >
                   New password
                 </label>
-                <Input
-                  id="pref-new-password"
-                  type="password"
-                  autoComplete="new-password"
-                  minLength={10}
-                  value={newPassword}
-                  onChange={(e) => setNewPassword(e.target.value)}
-                  required
-                />
+                <div className="relative">
+                  <Input
+                    id="pref-new-password"
+                    type={showNewPassword ? "text" : "password"}
+                    autoComplete="new-password"
+                    minLength={10}
+                    aria-invalid={passwordErrorField === "new" || undefined}
+                    aria-describedby={
+                      passwordErrorField === "new" && passwordError
+                        ? "pref-password-error"
+                        : undefined
+                    }
+                    className="pr-11"
+                    value={newPassword}
+                    onChange={(e) => {
+                      setNewPassword(e.target.value);
+                      if (passwordErrorField === "new") {
+                        setPasswordErrorField(null);
+                        setPasswordError(null);
+                      }
+                    }}
+                    required
+                  />
+                  <button
+                    type="button"
+                    aria-label={showNewPassword ? "Hide new password" : "Show new password"}
+                    aria-pressed={showNewPassword}
+                    aria-controls="pref-new-password"
+                    onClick={() => setShowNewPassword((prev) => !prev)}
+                    className="motion-crisp absolute top-1/2 right-0 inline-flex min-h-11 min-w-11 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground hover:text-foreground"
+                  >
+                    {showNewPassword ? (
+                      <EyeOff className="h-4 w-4" strokeWidth={ICON_STROKE_WIDTH} aria-hidden="true" />
+                    ) : (
+                      <Eye className="h-4 w-4" strokeWidth={ICON_STROKE_WIDTH} aria-hidden="true" />
+                    )}
+                  </button>
+                </div>
               </div>
 
               {user.totpEnabled && (
@@ -380,9 +529,24 @@ export function ProfilePreferencesPanel({
                     id="pref-password-totp"
                     type="text"
                     autoComplete="one-time-code"
+                    autoCapitalize="characters"
+                    autoCorrect="off"
+                    spellCheck={false}
+                    aria-invalid={passwordErrorField === "totp" || undefined}
+                    aria-describedby={
+                      passwordErrorField === "totp" && passwordError
+                        ? "pref-password-error"
+                        : undefined
+                    }
                     className="tabular-mono"
                     value={passwordTotp}
-                    onChange={(e) => setPasswordTotp(e.target.value)}
+                    onChange={(e) => {
+                      setPasswordTotp(e.target.value);
+                      if (passwordErrorField === "totp") {
+                        setPasswordErrorField(null);
+                        setPasswordError(null);
+                      }
+                    }}
                     placeholder="123456"
                     required
                   />
@@ -421,7 +585,9 @@ export function ProfilePreferencesPanel({
               variant="outline"
               onClick={() => {
                 setDeleteError(null);
+                setDeleteErrorField(null);
                 setDeletePassword("");
+                setShowDeletePassword(false);
                 setDeleteConfirmEmail("");
                 setDeleteTotp("");
                 setDeleteDialogOpen(true);
@@ -444,9 +610,10 @@ export function ProfilePreferencesPanel({
         title="Delete your account?"
         description="This permanently deletes your accounts, transactions, bills, budgets, and sessions."
       >
-        <form onSubmit={handleDeleteAccount} className="space-y-4">
+        <form onSubmit={handleDeleteAccount} noValidate className="space-y-4">
           {deleteError && (
             <p
+              id="delete-account-error"
               role="alert"
               className="border-l-2 border-destructive pl-3 text-sm text-destructive"
             >
@@ -462,14 +629,43 @@ export function ProfilePreferencesPanel({
               >
                 Confirm password
               </label>
-              <Input
-                id="delete-account-password"
-                type="password"
-                autoComplete="current-password"
-                value={deletePassword}
-                onChange={(e) => setDeletePassword(e.target.value)}
-                required
-              />
+              <div className="relative">
+                <Input
+                  id="delete-account-password"
+                  type={showDeletePassword ? "text" : "password"}
+                  autoComplete="current-password"
+                  aria-invalid={deleteErrorField === "password" || undefined}
+                  aria-describedby={
+                    deleteErrorField === "password" && deleteError
+                      ? "delete-account-error"
+                      : undefined
+                  }
+                  className="pr-11"
+                  value={deletePassword}
+                  onChange={(e) => {
+                    setDeletePassword(e.target.value);
+                    if (deleteErrorField === "password") {
+                      setDeleteErrorField(null);
+                      setDeleteError(null);
+                    }
+                  }}
+                  required
+                />
+                <button
+                  type="button"
+                  aria-label={showDeletePassword ? "Hide password" : "Show password"}
+                  aria-pressed={showDeletePassword}
+                  aria-controls="delete-account-password"
+                  onClick={() => setShowDeletePassword((prev) => !prev)}
+                  className="motion-crisp absolute top-1/2 right-0 inline-flex min-h-11 min-w-11 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground hover:text-foreground"
+                >
+                  {showDeletePassword ? (
+                    <EyeOff className="h-4 w-4" strokeWidth={ICON_STROKE_WIDTH} aria-hidden="true" />
+                  ) : (
+                    <Eye className="h-4 w-4" strokeWidth={ICON_STROKE_WIDTH} aria-hidden="true" />
+                  )}
+                </button>
+              </div>
             </div>
           ) : (
             <div className="space-y-1.5">
@@ -482,8 +678,23 @@ export function ProfilePreferencesPanel({
               <Input
                 id="delete-account-email"
                 type="email"
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
+                aria-invalid={deleteErrorField === "email" || undefined}
+                aria-describedby={
+                  deleteErrorField === "email" && deleteError
+                    ? "delete-account-error"
+                    : undefined
+                }
                 value={deleteConfirmEmail}
-                onChange={(e) => setDeleteConfirmEmail(e.target.value)}
+                onChange={(e) => {
+                  setDeleteConfirmEmail(e.target.value);
+                  if (deleteErrorField === "email") {
+                    setDeleteErrorField(null);
+                    setDeleteError(null);
+                  }
+                }}
                 placeholder={user.email}
                 required
               />
@@ -502,9 +713,24 @@ export function ProfilePreferencesPanel({
                 id="delete-account-totp"
                 type="text"
                 autoComplete="one-time-code"
+                autoCapitalize="characters"
+                autoCorrect="off"
+                spellCheck={false}
+                aria-invalid={deleteErrorField === "totp" || undefined}
+                aria-describedby={
+                  deleteErrorField === "totp" && deleteError
+                    ? "delete-account-error"
+                    : undefined
+                }
                 className="tabular-mono"
                 value={deleteTotp}
-                onChange={(e) => setDeleteTotp(e.target.value)}
+                onChange={(e) => {
+                  setDeleteTotp(e.target.value);
+                  if (deleteErrorField === "totp") {
+                    setDeleteErrorField(null);
+                    setDeleteError(null);
+                  }
+                }}
                 placeholder="123456"
                 required
               />
