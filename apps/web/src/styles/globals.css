@@ -107,9 +107,10 @@
     --destructive-wash: color-mix(in oklab, var(--destructive) 10%, var(--surface));
   }
 
-  /* Canonical editorial motion curves (calm deceleration, faster exits, zero bounce) */
+  /* Canonical editorial motion curves (ease-out enters & exits, zero bounce) */
   --ease-out-calm: cubic-bezier(0.22, 1, 0.36, 1);
-  --ease-in-exit: cubic-bezier(0.4, 0, 1, 1);
+  --ease-in-out-strong: cubic-bezier(0.77, 0, 0.175, 1);
+  --ease-in-exit: var(--ease-out-calm);
   --ease-state: cubic-bezier(0.4, 0, 0.2, 1);
 
   /* Canonical editorial motion durations */
@@ -131,7 +132,7 @@
   --motion-duration-state: var(--duration-fast);
   --motion-duration-data: var(--duration-data);
   --motion-ease-out: var(--ease-out-calm);
-  --motion-ease-in: var(--ease-in-exit);
+  --motion-ease-in: var(--ease-out-calm);
   --motion-ease-in-out: var(--ease-state);
   --motion-duration: var(--motion-duration-state);
   --motion-ease: var(--motion-ease-in-out);
@@ -271,8 +272,7 @@
 .motion-pill-indicator {
   transition-property: transform;
   transition-duration: var(--duration-base);
-  transition-timing-function: var(--ease-out-calm);
-  will-change: transform;
+  transition-timing-function: var(--ease-in-out-strong);
 }
 
 .motion-icon-swap {
@@ -481,103 +481,6 @@
     }
   }
 
-  @keyframes ft-fade-out {
-    from {
-      opacity: 1;
-    }
-    to {
-      opacity: 0;
-    }
-  }
-
-  @keyframes ft-sheet-in {
-    from {
-      opacity: 0.96;
-      transform: translate3d(0, 100%, 0);
-    }
-    to {
-      opacity: 1;
-      transform: translate3d(0, 0, 0);
-    }
-  }
-
-  @keyframes ft-sheet-out {
-    from {
-      opacity: 1;
-      transform: translate3d(0, 0, 0);
-    }
-    to {
-      opacity: 0.92;
-      transform: translate3d(0, 100%, 0);
-    }
-  }
-
-  @keyframes ft-modal-in {
-    from {
-      opacity: 0;
-      transform: translate3d(0, 8px, 0) scale(0.98);
-    }
-    to {
-      opacity: 1;
-      transform: translate3d(0, 0, 0) scale(1);
-    }
-  }
-
-  @keyframes ft-modal-out {
-    from {
-      opacity: 1;
-      transform: translate3d(0, 0, 0) scale(1);
-    }
-    to {
-      opacity: 0;
-      transform: translate3d(0, 6px, 0) scale(0.98);
-    }
-  }
-
-  @keyframes ft-popover-in {
-    from {
-      opacity: 0;
-      transform: translate3d(0, -4px, 0) scale(0.98);
-    }
-    to {
-      opacity: 1;
-      transform: translate3d(0, 0, 0) scale(1);
-    }
-  }
-
-  @keyframes ft-popover-out {
-    from {
-      opacity: 1;
-      transform: translate3d(0, 0, 0) scale(1);
-    }
-    to {
-      opacity: 0;
-      transform: translate3d(0, -4px, 0) scale(0.98);
-    }
-  }
-
-  @keyframes ft-toast-in {
-    from {
-      opacity: 0;
-      transform: translate3d(0, 12px, 0);
-    }
-    to {
-      opacity: 1;
-      transform: translate3d(0, 0, 0);
-    }
-  }
-
-  @keyframes ft-toast-out {
-    from {
-      opacity: 1;
-      transform: translate3d(0, 0, 0);
-    }
-    to {
-      opacity: 0;
-      transform: translate3d(0, 10px, 0);
-    }
-  }
-
   @keyframes ft-row-exit {
     from {
       opacity: 1;
@@ -612,57 +515,127 @@
   }
 
   ::view-transition-old(main-stage) {
-    animation: ft-stage-out var(--duration-exit) var(--ease-in-exit) both;
+    animation: ft-stage-out var(--duration-exit) var(--ease-out-calm) both;
   }
 
   ::view-transition-new(main-stage) {
     animation: ft-stage-in var(--duration-base) var(--ease-out-calm) both;
   }
 
+  /* Retargetable CSS transitions (avoid keyframe restarts on rapid open/close) */
+  .motion-backdrop {
+    transition-property: opacity;
+    transition-duration: var(--duration-base);
+    transition-timing-function: var(--ease-out-calm);
+  }
+
   .motion-backdrop[data-state="open"] {
-    animation: ft-fade-in var(--duration-base) var(--ease-out-calm) both;
+    opacity: 1;
   }
 
   .motion-backdrop[data-state="closed"] {
-    animation: ft-fade-out var(--duration-exit) var(--ease-in-exit) both;
+    opacity: 0;
+    transition-duration: var(--duration-exit);
+  }
+
+  @starting-style {
+    .motion-backdrop[data-state="open"] {
+      opacity: 0;
+    }
+  }
+
+  .motion-sheet {
+    transition-property: opacity, transform;
+    transition-duration: var(--duration-sheet);
+    transition-timing-function: var(--ease-out-calm);
   }
 
   .motion-sheet[data-state="open"] {
-    animation: ft-sheet-in var(--duration-sheet) var(--ease-out-calm) both;
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
   }
 
   .motion-sheet[data-state="closed"] {
-    animation: ft-sheet-out var(--duration-exit) var(--ease-in-exit) both;
+    opacity: 0.92;
+    transform: translate3d(0, 100%, 0);
+    transition-duration: var(--duration-exit);
+  }
+
+  @starting-style {
+    .motion-sheet[data-state="open"] {
+      opacity: 0.96;
+      transform: translate3d(0, 100%, 0);
+    }
   }
 
   @media (min-width: 768px) {
-    .motion-sheet[data-state="open"] {
-      animation: ft-modal-in var(--duration-sheet) var(--ease-out-calm) both;
+    .motion-sheet[data-state="closed"] {
+      opacity: 0;
+      transform: translate3d(0, 6px, 0) scale(0.98);
     }
 
-    .motion-sheet[data-state="closed"] {
-      animation: ft-modal-out var(--duration-exit) var(--ease-in-exit) both;
+    @starting-style {
+      .motion-sheet[data-state="open"] {
+        opacity: 0;
+        transform: translate3d(0, 8px, 0) scale(0.98);
+      }
     }
+  }
+
+  .motion-popover {
+    transition-property: opacity, transform, visibility;
+    transition-duration: var(--duration-base);
+    transition-timing-function: var(--ease-out-calm);
   }
 
   .motion-popover[data-state="open"] {
-    animation: ft-popover-in var(--duration-base) var(--ease-out-calm) both;
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+    visibility: visible;
   }
 
   .motion-popover[data-state="closed"] {
-    animation: ft-popover-out var(--duration-exit) var(--ease-in-exit) both;
+    opacity: 0;
+    transform: translate3d(0, -4px, 0) scale(0.98);
+    visibility: hidden;
+    transition-duration: var(--duration-exit);
+  }
+
+  @starting-style {
+    .motion-popover[data-state="open"] {
+      opacity: 0;
+      transform: translate3d(0, -4px, 0) scale(0.98);
+    }
+  }
+
+  .motion-toast {
+    transition-property: opacity, transform, visibility;
+    transition-duration: var(--duration-toast-in);
+    transition-timing-function: var(--ease-out-calm);
   }
 
   .motion-toast[data-state="open"] {
-    animation: ft-toast-in var(--duration-toast-in) var(--ease-out-calm) both;
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+    visibility: visible;
   }
 
   .motion-toast[data-state="closed"] {
-    animation: ft-toast-out var(--duration-toast-out) var(--ease-in-exit) both;
+    opacity: 0;
+    transform: translate3d(0, 10px, 0);
+    visibility: hidden;
+    transition-duration: var(--duration-toast-out);
+  }
+
+  @starting-style {
+    .motion-toast[data-state="open"] {
+      opacity: 0;
+      transform: translate3d(0, 12px, 0);
+    }
   }
 
   .motion-row-exit[data-exiting="true"] {
-    animation: ft-row-exit var(--duration-toast-out) var(--ease-in-exit) both;
+    animation: ft-row-exit var(--duration-toast-out) var(--ease-out-calm) both;
     pointer-events: none;
   }
 
@@ -697,7 +670,7 @@
   }
 }
 
-/* Hairline indeterminate server wake-up sweep (slowed on reduced motion) */
+/* Hairline indeterminate server wake-up sweep (stopped on reduced motion) */
 @keyframes ft-wake-sweep {
   0% {
     translate: -100% 0;
@@ -728,7 +701,9 @@
 
 @media (prefers-reduced-motion: reduce) {
   .wake-rail::after {
-    animation-duration: 20s;
+    animation: none;
+    width: 100%;
+    opacity: 0.45;
   }
 }
 
@@ -931,7 +906,7 @@
     translate: 0 100%;
     transition-property: opacity, translate, display, overlay;
     transition-duration: var(--duration-exit);
-    transition-timing-function: var(--ease-in-exit);
+    transition-timing-function: var(--ease-out-calm);
     transition-behavior: allow-discrete;
   }
 
@@ -939,7 +914,7 @@
     opacity: 0;
     transition-property: opacity, display, overlay;
     transition-duration: var(--duration-exit);
-    transition-timing-function: var(--ease-in-exit);
+    transition-timing-function: var(--ease-out-calm);
     transition-behavior: allow-discrete;
   }
 

@@ -149,6 +149,64 @@ describe("SSR component render smoke tests", () => {
     expect(html).toContain("Payday date passed (2027-01-05)");
     expect(html).toContain("Advance payday");
     expect(html).toContain("Edit date");
+    expect(html).not.toContain("Update in Security.");
+
+    const emptyGaugeHtml = renderToStaticMarkup(
+      createElement(PaydayMarginGauge, {
+        marginPct: 0,
+        isNegative: false,
+        isEmpty: true,
+        subtitle: "Add a liquid balance to calculate margin",
+        ariaLabel: "Payday margin unavailable until a liquid balance is added",
+      }),
+    );
+    expect(emptyGaugeHtml).toContain("—");
+    expect(emptyGaugeHtml).not.toContain("text-destructive");
+
+    const adjustedHtml = renderToStaticMarkup(
+      createElement(DashboardView, {
+        summary: makeSummary({
+          cashflowHistory: [
+            {
+              month: "2027-01",
+              incomeMinor: 500_000,
+              expenseMinor: 100_000,
+              adjustmentMinor: -5_000,
+              netCashflowMinor: 395_000,
+            },
+          ],
+          excludedLiquidCurrencies: [{ currency: "USD", balanceMinor: 10_000 }],
+          accounts: [
+            {
+              id: "acc-usd",
+              name: "Dollar wallet",
+              type: "bank",
+              currency: "USD",
+              openingBalanceMinor: 10_000,
+              currentBalanceMinor: 10_000,
+              isLiquid: true,
+              createdAt: "2027-01-01T00:00:00.000Z",
+              updatedAt: "2027-01-01T00:00:00.000Z",
+            },
+          ],
+        }),
+        allBills: [],
+        budgetsData: null,
+        recentTransactions: [],
+        loading: false,
+        onRefresh: async () => undefined,
+        onGoToTransactions: () => undefined,
+        onViewAllTransactions: () => undefined,
+        onGoToAccounts: () => undefined,
+        onGoToBudgets: () => undefined,
+        onGoToSecurity: () => undefined,
+        onAdvancePayday: async () => undefined,
+        onInspectAccount: () => undefined,
+      }),
+    );
+    expect(adjustedHtml).toContain("Adjustments");
+    expect(adjustedHtml).toContain("USD");
+    expect(adjustedHtml).toContain("sm:grid-cols-4");
   });
 
   it("renders DataExportPanel with export and JSON backup restore controls", () => {

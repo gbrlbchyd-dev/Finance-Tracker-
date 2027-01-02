@@ -41,7 +41,7 @@ function formatPaydayLabel(
   }
   if (daysUntilPayday < 0) {
     const past = Math.abs(daysUntilPayday);
-    return `Payday ${payCycleNextDate} (${past}d ago). Update in Security.`;
+    return `Payday ${payCycleNextDate} (${past}d ago)`;
   }
   if (daysUntilPayday === 0) {
     return `Payday is today (${payCycleNextDate})`;
@@ -75,15 +75,10 @@ function InteractiveCashflowChart({
     return Math.max(max, inc, exp);
   }, 0);
 
-  const chartSummaryText =
+  const chartGroupLabel =
     maxVal === 0
       ? "No income or expenses recorded in the last 6 months."
-      : history
-          .map(
-            (p) =>
-              `${formatShortMonth(p.month)}: income ${formatMinor(p.incomeMinor, currency)}, expenses ${formatMinor(p.expenseMinor, currency)}`,
-          )
-          .join("; ");
+      : `6-month cashflow in ${currency}`;
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
     if (event.key === "Escape") {
@@ -126,12 +121,12 @@ function InteractiveCashflowChart({
         </p>
       ) : (
         <div className="space-y-4">
-          <div className="overflow-x-auto">
+          <div className="-mx-1 overflow-x-auto px-1">
             <div
               role="group"
-              aria-label={chartSummaryText}
+              aria-label={chartGroupLabel}
               onKeyDown={handleKeyDown}
-              className="grid min-w-[280px] grid-cols-6 items-end gap-2 border-b border-border pt-2 pb-2"
+              className="grid min-w-[280px] grid-cols-6 items-end gap-2 border-b border-border px-1 pt-2 pb-2"
             >
             {history.map((point, index) => {
               const showIncome = metric !== "expense";
@@ -145,15 +140,21 @@ function InteractiveCashflowChart({
                   ? Math.max(6, Math.round((point.expenseMinor / maxVal) * 100))
                   : 0;
               const isSelected = index === activeIndex;
+              const monthLabel = formatShortMonth(point.month);
+              const adjustmentPart =
+                point.adjustmentMinor !== 0
+                  ? `, adjustments ${formatMinor(point.adjustmentMinor, currency)}`
+                  : "";
+              const barAriaLabel = `${monthLabel}: income ${formatMinor(point.incomeMinor, currency)}, expenses ${formatMinor(point.expenseMinor, currency)}${adjustmentPart}, net ${formatMinor(point.netCashflowMinor, currency)}`;
 
               return (
                 <button
                   key={point.month}
                   type="button"
+                  aria-label={barAriaLabel}
                   aria-pressed={isSelected}
                   onClick={() => setSelectedIndex(index)}
-                  onMouseEnter={() => setSelectedIndex(index)}
-                  className={`motion-crisp flex min-h-11 flex-col items-center justify-end gap-2 rounded-md px-1 pt-2 pb-1 ${
+                  className={`motion-crisp flex min-h-11 flex-col items-center justify-end gap-2 rounded-md px-1 pt-2 pb-1 motion-safe:active:scale-[0.98] ${
                     isSelected ? "bg-muted/75" : "hover:bg-muted/40"
                   }`}
                 >
@@ -191,13 +192,14 @@ function InteractiveCashflowChart({
                     )}
                   </span>
                   <span
+                    aria-hidden="true"
                     className={`tabular-mono text-xs ${
                       isSelected
                         ? "font-semibold text-foreground"
                         : "text-muted-foreground"
                     }`}
                   >
-                    {formatShortMonth(point.month)}
+                    {monthLabel}
                   </span>
                 </button>
               );
@@ -209,7 +211,11 @@ function InteractiveCashflowChart({
             {activePoint && (
               <dl
                 aria-live="polite"
-                className="grid flex-1 grid-cols-1 gap-3 text-sm sm:grid-cols-3 sm:gap-4"
+                className={`grid flex-1 grid-cols-1 gap-3 text-sm sm:gap-4 ${
+                  activePoint.adjustmentMinor !== 0
+                    ? "sm:grid-cols-4"
+                    : "sm:grid-cols-3"
+                }`}
               >
                 <div>
                   <dt className="text-xs text-muted-foreground">
@@ -227,6 +233,15 @@ function InteractiveCashflowChart({
                     {formatMinor(activePoint.expenseMinor, currency)}
                   </dd>
                 </div>
+                {activePoint.adjustmentMinor !== 0 && (
+                  <div>
+                    <dt className="text-xs text-muted-foreground">Adjustments</dt>
+                    <dd className="tabular-mono mt-0.5 font-medium text-foreground">
+                      {activePoint.adjustmentMinor > 0 ? "+" : ""}
+                      {formatMinor(activePoint.adjustmentMinor, currency)}
+                    </dd>
+                  </div>
+                )}
                 <div>
                   <dt className="text-xs text-muted-foreground">Net</dt>
                   <dd
@@ -461,12 +476,21 @@ export function DashboardView({
           <PaydayMarginGauge
             marginPct={safeMarginPct}
             isNegative={isNegative}
+            isEmpty={safeToSpend.liquidBalanceMinor === 0 && !isNegative}
             subtitle={
-              safeToSpend.liquidBalanceMinor <= 0
-                ? "Add a liquid balance to calculate margin"
-                : "of liquid balance unreserved"
+              safeToSpend.liquidBalanceMinor < 0
+                ? "Liquid balance is negative. Margin unavailable."
+                : safeToSpend.liquidBalanceMinor === 0
+                  ? "Add a liquid balance to calculate margin"
+                  : "of liquid balance unreserved"
             }
-            ariaLabel={`Payday margin ${isNegative ? 0 : Math.max(0, Math.min(100, safeMarginPct))} percent of liquid balance unreserved`}
+            ariaLabel={
+              safeToSpend.liquidBalanceMinor < 0
+                ? "Payday margin unavailable because liquid balance is negative"
+                : safeToSpend.liquidBalanceMinor === 0 && !isNegative
+                  ? "Payday margin unavailable until a liquid balance is added"
+                  : `Payday margin ${isNegative ? 0 : Math.max(0, Math.min(100, safeMarginPct))} percent of liquid balance unreserved`
+            }
           />
         </div>
 
@@ -627,7 +651,7 @@ export function DashboardView({
                     <button
                       type="button"
                       onClick={() => onInspectAccount(acc.id)}
-                      className="motion-crisp flex min-h-11 w-full items-center justify-between gap-3 rounded-md px-1 py-2.5 text-left text-sm hover:bg-muted/50"
+                      className="motion-crisp flex min-h-11 w-full items-center justify-between gap-3 rounded-md px-1 py-2.5 text-left text-sm hover:bg-muted/50 motion-safe:active:scale-[0.98]"
                     >
                       <span className="flex min-w-0 items-center gap-2.5">
                         <AccountIcon
@@ -646,7 +670,14 @@ export function DashboardView({
                         </span>
                       </span>
                       <span className="tabular-mono shrink-0 font-medium text-foreground">
-                        {formatMinor(acc.currentBalanceMinor, acc.currency)}
+                        {formatMinor(
+                          acc.currentBalanceMinor,
+                          acc.currency,
+                          summary.excludedLiquidCurrencies.length > 0 ||
+                            acc.currency !== currency
+                            ? { showCode: true }
+                            : undefined,
+                        )}
                       </span>
                     </button>
                   </li>
