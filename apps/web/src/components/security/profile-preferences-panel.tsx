@@ -4,12 +4,13 @@ import {
   type AuthenticatedUser,
   type MeResponse,
 } from "@finance-tracker/shared";
-import { Check, Eye, EyeOff } from "lucide-react";
+import { Check } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { EditorialDialog } from "@/components/ui/dialog";
-import { ICON_STROKE_WIDTH } from "@/components/ui/icons";
+import { InlineNotice } from "@/components/ui/inline-notice";
 import { Input } from "@/components/ui/input";
+import { PasswordInput } from "@/components/ui/password-input";
 import { Select } from "@/components/ui/select";
 import {
   ApiClientError,
@@ -289,23 +290,12 @@ export function ProfilePreferencesPanel({
         </div>
 
         {error && (
-          <p
-            id="pref-error"
-            role="alert"
-            className="border-l-2 border-destructive pl-3 text-sm text-destructive"
-          >
+          <InlineNotice id="pref-error" tone="error">
             {error}
-          </p>
+          </InlineNotice>
         )}
 
-        {status && (
-          <p
-            role="status"
-            className="border-l-2 border-primary pl-3 text-sm text-foreground"
-          >
-            {status}
-          </p>
-        )}
+        {status && <InlineNotice tone="info">{status}</InlineNotice>}
 
         <form
           onSubmit={handleSubmit}
@@ -400,22 +390,13 @@ export function ProfilePreferencesPanel({
           </div>
 
           {passwordError && (
-            <p
-              id="pref-password-error"
-              role="alert"
-              className="border-l-2 border-destructive pl-3 text-sm text-destructive"
-            >
+            <InlineNotice id="pref-password-error" tone="error">
               {passwordError}
-            </p>
+            </InlineNotice>
           )}
 
           {passwordStatus && (
-            <p
-              role="status"
-              className="border-l-2 border-primary pl-3 text-sm text-foreground"
-            >
-              {passwordStatus}
-            </p>
+            <InlineNotice tone="info">{passwordStatus}</InlineNotice>
           )}
 
           <form
@@ -431,43 +412,29 @@ export function ProfilePreferencesPanel({
                 >
                   Current password
                 </label>
-                <div className="relative">
-                  <Input
-                    id="pref-current-password"
-                    type={showCurrentPassword ? "text" : "password"}
-                    autoComplete="current-password"
-                    aria-invalid={passwordErrorField === "current" || undefined}
-                    aria-describedby={
-                      passwordErrorField === "current" && passwordError
-                        ? "pref-password-error"
-                        : undefined
+                <PasswordInput
+                  id="pref-current-password"
+                  autoComplete="current-password"
+                  showLabel="Show current password"
+                  hideLabel="Hide current password"
+                  visible={showCurrentPassword}
+                  onVisibleChange={setShowCurrentPassword}
+                  aria-invalid={passwordErrorField === "current" || undefined}
+                  aria-describedby={
+                    passwordErrorField === "current" && passwordError
+                      ? "pref-password-error"
+                      : undefined
+                  }
+                  value={currentPassword}
+                  onChange={(e) => {
+                    setCurrentPassword(e.target.value);
+                    if (passwordErrorField === "current") {
+                      setPasswordErrorField(null);
+                      setPasswordError(null);
                     }
-                    className="pr-11"
-                    value={currentPassword}
-                    onChange={(e) => {
-                      setCurrentPassword(e.target.value);
-                      if (passwordErrorField === "current") {
-                        setPasswordErrorField(null);
-                        setPasswordError(null);
-                      }
-                    }}
-                    required
-                  />
-                  <button
-                    type="button"
-                    aria-label={showCurrentPassword ? "Hide current password" : "Show current password"}
-                    aria-pressed={showCurrentPassword}
-                    aria-controls="pref-current-password"
-                    onClick={() => setShowCurrentPassword((prev) => !prev)}
-                    className="motion-crisp absolute top-1/2 right-0 inline-flex min-h-11 min-w-11 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground hover:text-foreground"
-                  >
-                    {showCurrentPassword ? (
-                      <EyeOff className="h-4 w-4" strokeWidth={ICON_STROKE_WIDTH} aria-hidden="true" />
-                    ) : (
-                      <Eye className="h-4 w-4" strokeWidth={ICON_STROKE_WIDTH} aria-hidden="true" />
-                    )}
-                  </button>
-                </div>
+                  }}
+                  required
+                />
               </div>
 
               <div className="space-y-1.5">
@@ -477,44 +444,30 @@ export function ProfilePreferencesPanel({
                 >
                   New password
                 </label>
-                <div className="relative">
-                  <Input
-                    id="pref-new-password"
-                    type={showNewPassword ? "text" : "password"}
-                    autoComplete="new-password"
-                    minLength={10}
-                    aria-invalid={passwordErrorField === "new" || undefined}
-                    aria-describedby={
-                      passwordErrorField === "new" && passwordError
-                        ? "pref-password-error"
-                        : undefined
+                <PasswordInput
+                  id="pref-new-password"
+                  autoComplete="new-password"
+                  showLabel="Show new password"
+                  hideLabel="Hide new password"
+                  visible={showNewPassword}
+                  onVisibleChange={setShowNewPassword}
+                  minLength={10}
+                  aria-invalid={passwordErrorField === "new" || undefined}
+                  aria-describedby={
+                    passwordErrorField === "new" && passwordError
+                      ? "pref-password-error"
+                      : undefined
+                  }
+                  value={newPassword}
+                  onChange={(e) => {
+                    setNewPassword(e.target.value);
+                    if (passwordErrorField === "new") {
+                      setPasswordErrorField(null);
+                      setPasswordError(null);
                     }
-                    className="pr-11"
-                    value={newPassword}
-                    onChange={(e) => {
-                      setNewPassword(e.target.value);
-                      if (passwordErrorField === "new") {
-                        setPasswordErrorField(null);
-                        setPasswordError(null);
-                      }
-                    }}
-                    required
-                  />
-                  <button
-                    type="button"
-                    aria-label={showNewPassword ? "Hide new password" : "Show new password"}
-                    aria-pressed={showNewPassword}
-                    aria-controls="pref-new-password"
-                    onClick={() => setShowNewPassword((prev) => !prev)}
-                    className="motion-crisp absolute top-1/2 right-0 inline-flex min-h-11 min-w-11 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground hover:text-foreground"
-                  >
-                    {showNewPassword ? (
-                      <EyeOff className="h-4 w-4" strokeWidth={ICON_STROKE_WIDTH} aria-hidden="true" />
-                    ) : (
-                      <Eye className="h-4 w-4" strokeWidth={ICON_STROKE_WIDTH} aria-hidden="true" />
-                    )}
-                  </button>
-                </div>
+                  }}
+                  required
+                />
               </div>
 
               {user.totpEnabled && (
@@ -538,7 +491,7 @@ export function ProfilePreferencesPanel({
                         ? "pref-password-error"
                         : undefined
                     }
-                    className="tabular-mono"
+                    className="tabular-mono tracking-wider"
                     value={passwordTotp}
                     onChange={(e) => {
                       setPasswordTotp(e.target.value);
@@ -612,13 +565,9 @@ export function ProfilePreferencesPanel({
       >
         <form onSubmit={handleDeleteAccount} noValidate className="space-y-4">
           {deleteError && (
-            <p
-              id="delete-account-error"
-              role="alert"
-              className="border-l-2 border-destructive pl-3 text-sm text-destructive"
-            >
+            <InlineNotice id="delete-account-error" tone="error">
               {deleteError}
-            </p>
+            </InlineNotice>
           )}
 
           {user.hasPassword ? (
@@ -629,43 +578,27 @@ export function ProfilePreferencesPanel({
               >
                 Confirm password
               </label>
-              <div className="relative">
-                <Input
-                  id="delete-account-password"
-                  type={showDeletePassword ? "text" : "password"}
-                  autoComplete="current-password"
-                  aria-invalid={deleteErrorField === "password" || undefined}
-                  aria-describedby={
-                    deleteErrorField === "password" && deleteError
-                      ? "delete-account-error"
-                      : undefined
+              <PasswordInput
+                id="delete-account-password"
+                autoComplete="current-password"
+                visible={showDeletePassword}
+                onVisibleChange={setShowDeletePassword}
+                aria-invalid={deleteErrorField === "password" || undefined}
+                aria-describedby={
+                  deleteErrorField === "password" && deleteError
+                    ? "delete-account-error"
+                    : undefined
+                }
+                value={deletePassword}
+                onChange={(e) => {
+                  setDeletePassword(e.target.value);
+                  if (deleteErrorField === "password") {
+                    setDeleteErrorField(null);
+                    setDeleteError(null);
                   }
-                  className="pr-11"
-                  value={deletePassword}
-                  onChange={(e) => {
-                    setDeletePassword(e.target.value);
-                    if (deleteErrorField === "password") {
-                      setDeleteErrorField(null);
-                      setDeleteError(null);
-                    }
-                  }}
-                  required
-                />
-                <button
-                  type="button"
-                  aria-label={showDeletePassword ? "Hide password" : "Show password"}
-                  aria-pressed={showDeletePassword}
-                  aria-controls="delete-account-password"
-                  onClick={() => setShowDeletePassword((prev) => !prev)}
-                  className="motion-crisp absolute top-1/2 right-0 inline-flex min-h-11 min-w-11 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground hover:text-foreground"
-                >
-                  {showDeletePassword ? (
-                    <EyeOff className="h-4 w-4" strokeWidth={ICON_STROKE_WIDTH} aria-hidden="true" />
-                  ) : (
-                    <Eye className="h-4 w-4" strokeWidth={ICON_STROKE_WIDTH} aria-hidden="true" />
-                  )}
-                </button>
-              </div>
+                }}
+                required
+              />
             </div>
           ) : (
             <div className="space-y-1.5">
@@ -722,7 +655,7 @@ export function ProfilePreferencesPanel({
                     ? "delete-account-error"
                     : undefined
                 }
-                className="tabular-mono"
+                className="tabular-mono tracking-wider"
                 value={deleteTotp}
                 onChange={(e) => {
                   setDeleteTotp(e.target.value);

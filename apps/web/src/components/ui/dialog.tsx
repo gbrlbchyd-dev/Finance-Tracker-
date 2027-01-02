@@ -96,7 +96,7 @@ export function EditorialDialog({
               type="button"
               onClick={onClose}
               aria-label={`Close ${title}`}
-              className="motion-crisp inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
+              className="motion-crisp inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground motion-safe:active:scale-[0.98]"
             >
               <X
                 className="h-4 w-4"

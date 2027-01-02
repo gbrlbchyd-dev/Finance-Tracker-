@@ -1,4 +1,5 @@
 import { formatMinor } from "@finance-tracker/shared";
+import { HATCHED_TONE_CLASSES, type LimitTone } from "@/lib/ledger-constants";
 
 export interface PaydayMarginGaugeProps {
   marginPct: number;
@@ -172,17 +173,11 @@ export interface HatchedLimitBarProps {
   spentMinor: number;
   limitMinor: number;
   utilizationPct: number;
-  tone: "calm" | "warn" | "over";
+  tone: LimitTone;
   ariaLabel: string;
   leftLabel: string;
   rightLabel: string;
 }
-
-const HATCHED_TONE_CLASSES: Record<"calm" | "warn" | "over", string> = {
-  calm: "bar-hatched-primary",
-  warn: "bar-hatched-warning",
-  over: "bar-hatched-destructive",
-};
 
 /**
  * Diagonal hatched spending-limit progress bar paired with tabular endpoint

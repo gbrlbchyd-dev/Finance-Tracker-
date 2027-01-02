@@ -1,8 +1,10 @@
-import { ArrowLeft, Eye, EyeOff } from "lucide-react";
+import { ArrowLeft } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { ICON_STROKE_WIDTH } from "@/components/ui/icons";
+import { InlineNotice } from "@/components/ui/inline-notice";
 import { Input } from "@/components/ui/input";
+import { PasswordInput } from "@/components/ui/password-input";
 import {
   ApiClientError,
   completeGoogleMfa,
@@ -68,7 +70,6 @@ export function AuthScreen({
   const [mode, setMode] = useState<AuthMode>(initialMode);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [showPassword, setShowPassword] = useState(false);
 
   const [mfaRequired, setMfaRequired] = useState(false);
   const [googleMfaMode, setGoogleMfaMode] = useState(initialGoogleMfa);
@@ -284,10 +285,7 @@ export function AuthScreen({
       )}
 
       {serverStatus === "error" && !submitting && (
-        <div
-          role="status"
-          className="reveal-discrete space-y-2 border-l-2 border-warning pl-3 text-sm text-foreground"
-        >
+        <InlineNotice tone="warning" reveal className="space-y-2">
           <p className="font-medium">Connection check paused</p>
           <p className="text-xs text-muted-foreground">
             {serverError ??
@@ -303,7 +301,7 @@ export function AuthScreen({
               Try again
             </Button>
           )}
-        </div>
+        </InlineNotice>
       )}
 
       {!inMfaStep && (
@@ -401,58 +399,32 @@ export function AuthScreen({
                   Use at least 10 characters. Password managers are supported.
                 </p>
               )}
-              <div className="relative flex items-center">
-                <Input
-                  id="auth-password"
-                  name="password"
-                  type={showPassword ? "text" : "password"}
-                  required
-                  minLength={mode === "register" ? 10 : 1}
-                  autoComplete={
-                    mode === "login" ? "current-password" : "new-password"
+              <PasswordInput
+                id="auth-password"
+                name="password"
+                required
+                minLength={mode === "register" ? 10 : 1}
+                autoComplete={
+                  mode === "login" ? "current-password" : "new-password"
+                }
+                enterKeyHint="done"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                onBlur={() => {
+                  if (password.length > 0) {
+                    setTouchedPassword(true);
                   }
-                  enterKeyHint="done"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  onBlur={() => {
-                    if (password.length > 0) {
-                      setTouchedPassword(true);
-                    }
-                  }}
-                  aria-invalid={passwordError ? "true" : undefined}
-                  aria-describedby={
-                    [
-                      mode === "register" ? "auth-password-hint" : null,
-                      passwordError ? "auth-password-error" : null,
-                    ]
-                      .filter(Boolean)
-                      .join(" ") || undefined
-                  }
-                  className="pr-12"
-                />
-                <button
-                  type="button"
-                  aria-label={showPassword ? "Hide password" : "Show password"}
-                  aria-controls="auth-password"
-                  aria-pressed={showPassword}
-                  onClick={() => setShowPassword((prev) => !prev)}
-                  className="motion-crisp absolute right-0 inline-flex min-h-11 min-w-11 items-center justify-center rounded-md text-muted-foreground hover:text-foreground motion-safe:active:scale-[0.98]"
-                >
-                  {showPassword ? (
-                    <EyeOff
-                      className="h-4 w-4"
-                      strokeWidth={ICON_STROKE_WIDTH}
-                      aria-hidden="true"
-                    />
-                  ) : (
-                    <Eye
-                      className="h-4 w-4"
-                      strokeWidth={ICON_STROKE_WIDTH}
-                      aria-hidden="true"
-                    />
-                  )}
-                </button>
-              </div>
+                }}
+                aria-invalid={passwordError ? "true" : undefined}
+                aria-describedby={
+                  [
+                    mode === "register" ? "auth-password-hint" : null,
+                    passwordError ? "auth-password-error" : null,
+                  ]
+                    .filter(Boolean)
+                    .join(" ") || undefined
+                }
+              />
               {passwordError && (
                 <p id="auth-password-error" className="text-sm text-destructive">
                   {passwordError}
@@ -564,10 +536,11 @@ export function AuthScreen({
         )}
 
         {errorMessage && (
-          <div
+          <InlineNotice
             id="auth-form-error"
-            role="alert"
-            className="reveal-discrete space-y-1 border-l-2 border-destructive pl-3 text-sm text-destructive"
+            tone="error"
+            reveal
+            className="space-y-1"
           >
             <p>{errorMessage}</p>
             {errorRequestId && (
@@ -575,7 +548,7 @@ export function AuthScreen({
                 Ref: {errorRequestId}
               </p>
             )}
-          </div>
+          </InlineNotice>
         )}
 
         {submitting && isSlow && (

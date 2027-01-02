@@ -2,11 +2,13 @@ import type {
   AuthenticatedUser,
   TotpSetupResponse,
 } from "@finance-tracker/shared";
-import { Check, ChevronDown, Copy, Eye, EyeOff } from "lucide-react";
+import { Check, ChevronDown, Copy } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { ICON_STROKE_WIDTH } from "@/components/ui/icons";
+import { InlineNotice } from "@/components/ui/inline-notice";
 import { Input } from "@/components/ui/input";
+import { PasswordInput } from "@/components/ui/password-input";
 import {
   ApiClientError,
   disableTwoFactor,
@@ -226,9 +228,9 @@ export function TwoFactorPanel({
           </p>
         )}
         {error && (
-          <p id="two-factor-error" className="text-sm text-destructive" role="alert">
+          <InlineNotice id="two-factor-error" tone="error">
             {error}
-          </p>
+          </InlineNotice>
         )}
 
         {recoveryCodes && (
@@ -383,43 +385,27 @@ export function TwoFactorPanel({
                 <label htmlFor="disable-password" className="block text-sm font-medium">
                   Current password
                 </label>
-                <div className="relative">
-                  <Input
-                    id="disable-password"
-                    type={showDisablePassword ? "text" : "password"}
-                    autoComplete="current-password"
-                    aria-invalid={errorField === "disablePassword" || undefined}
-                    aria-describedby={
-                      errorField === "disablePassword" && error
-                        ? "two-factor-error"
-                        : undefined
+                <PasswordInput
+                  id="disable-password"
+                  autoComplete="current-password"
+                  visible={showDisablePassword}
+                  onVisibleChange={setShowDisablePassword}
+                  aria-invalid={errorField === "disablePassword" || undefined}
+                  aria-describedby={
+                    errorField === "disablePassword" && error
+                      ? "two-factor-error"
+                      : undefined
+                  }
+                  required
+                  value={disablePassword}
+                  onChange={(e) => {
+                    setDisablePassword(e.target.value);
+                    if (errorField === "disablePassword") {
+                      setErrorField(null);
+                      setError(null);
                     }
-                    className="pr-11"
-                    required
-                    value={disablePassword}
-                    onChange={(e) => {
-                      setDisablePassword(e.target.value);
-                      if (errorField === "disablePassword") {
-                        setErrorField(null);
-                        setError(null);
-                      }
-                    }}
-                  />
-                  <button
-                    type="button"
-                    aria-label={showDisablePassword ? "Hide password" : "Show password"}
-                    aria-pressed={showDisablePassword}
-                    aria-controls="disable-password"
-                    onClick={() => setShowDisablePassword((prev) => !prev)}
-                    className="motion-crisp absolute top-1/2 right-0 inline-flex min-h-11 min-w-11 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground hover:text-foreground"
-                  >
-                    {showDisablePassword ? (
-                      <EyeOff className="h-4 w-4" strokeWidth={ICON_STROKE_WIDTH} aria-hidden="true" />
-                    ) : (
-                      <Eye className="h-4 w-4" strokeWidth={ICON_STROKE_WIDTH} aria-hidden="true" />
-                    )}
-                  </button>
-                </div>
+                  }}
+                />
               </div>
             )}
             <div className="space-y-1.5">
@@ -446,7 +432,7 @@ export function TwoFactorPanel({
                     setError(null);
                   }
                 }}
-                className="tabular-mono"
+                className="tabular-mono tracking-wider"
               />
             </div>
             <Button variant="outline" type="submit" disabled={busy}>

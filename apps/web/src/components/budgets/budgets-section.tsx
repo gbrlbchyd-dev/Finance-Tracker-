@@ -17,6 +17,7 @@ import {
   type ShareSegmentTone,
 } from "@/components/ui/data-viz";
 import { ICON_STROKE_WIDTH } from "@/components/ui/icons";
+import { InlineNotice } from "@/components/ui/inline-notice";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { BudgetsSkeleton } from "@/components/ui/skeleton";
@@ -28,17 +29,12 @@ import {
   updateBudget,
 } from "@/lib/api";
 import { getMonthSelectOptions } from "@/lib/date";
+import {
+  HATCHED_TONE_CLASSES,
+  STARTER_CATEGORIES,
+  type LimitTone,
+} from "@/lib/ledger-constants";
 import { MOTION_ROW_EXIT_MS } from "@/lib/motion";
-
-const STARTER_CATEGORIES: ReadonlyArray<{
-  name: string;
-  kind: "expense" | "income";
-}> = [
-  { name: "Food & Groceries", kind: "expense" },
-  { name: "Bills & Utilities", kind: "expense" },
-  { name: "Transport", kind: "expense" },
-  { name: "Salary", kind: "income" },
-];
 
 const SHARE_TONES: ReadonlyArray<ShareSegmentTone> = [
   "primary",
@@ -47,12 +43,6 @@ const SHARE_TONES: ReadonlyArray<ShareSegmentTone> = [
   "primary-soft",
   "muted",
 ];
-
-const HATCHED_TONE_CLASSES: Record<"calm" | "warn" | "over", string> = {
-  calm: "bar-hatched-primary",
-  warn: "bar-hatched-warning",
-  over: "bar-hatched-destructive",
-};
 
 export interface BudgetsSectionProps {
   month: string;
@@ -148,7 +138,7 @@ export function BudgetsSection({
   const totalLimit = budgetsData?.totalLimitMinor ?? 0;
   const overallUtilPct =
     totalLimit > 0 ? Math.round((totalSpent / totalLimit) * 100) : 0;
-  const overallTone: "calm" | "warn" | "over" =
+  const overallTone: LimitTone =
     totalSpent > totalLimit ? "over" : overallUtilPct >= 80 ? "warn" : "calm";
   const overallRemaining = totalLimit - totalSpent;
 
@@ -540,23 +530,12 @@ export function BudgetsSection({
       )}
 
       {error && (
-        <p
-          id="budgets-error"
-          role="alert"
-          className="border-l-2 border-destructive pl-3 text-sm text-destructive"
-        >
+        <InlineNotice id="budgets-error" tone="error">
           {error}
-        </p>
+        </InlineNotice>
       )}
 
-      {notice && (
-        <p
-          role="status"
-          className="border-l-2 border-primary pl-3 text-sm text-foreground"
-        >
-          {notice}
-        </p>
-      )}
+      {notice && <InlineNotice tone="info">{notice}</InlineNotice>}
 
       {showAddForm && (
         <form
@@ -667,7 +646,7 @@ export function BudgetsSection({
           {budgets.map((budget) => {
             const isOver = budget.remainingMinor < 0;
             const isNear = !isOver && budget.utilizationPct >= 80;
-            const tone: "calm" | "warn" | "over" = isOver
+            const tone: LimitTone = isOver
               ? "over"
               : isNear
                 ? "warn"
@@ -798,13 +777,13 @@ export function BudgetsSection({
                 ) : (
                   <div className="reveal-discrete space-y-3 border-l-2 border-primary bg-background p-3">
                     {editError && (
-                      <p
+                      <InlineNotice
                         id={`edit-budget-error-${budget.id}`}
-                        role="alert"
-                        className="border-l-2 border-destructive pl-3 text-xs text-destructive"
+                        tone="error"
+                        size="compact"
                       >
                         {editError}
-                      </p>
+                      </InlineNotice>
                     )}
                     <div className="space-y-1">
                       <label

@@ -9,6 +9,7 @@ import {
 } from "@finance-tracker/shared";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
+import { InlineNotice } from "@/components/ui/inline-notice";
 import { Input } from "@/components/ui/input";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Select } from "@/components/ui/select";
@@ -610,24 +611,20 @@ export function OnboardingFlow({
                 </label>
 
                 {(accountType === "credit" || isNegativeBalance) && (
-                  <p className="border-l-2 border-warning pl-3 text-xs text-muted-foreground">
+                  <InlineNotice tone="warning" size="compact" className="text-muted-foreground">
                     {isLiquid
                       ? "This balance reduces your Safe-to-Spend amount. Uncheck above if you track it separately."
                       : "Excluded from Safe-to-Spend so balances owed or credit cards do not distort daily cash."}
-                  </p>
+                  </InlineNotice>
                 )}
               </div>
             </>
           )}
 
           {stepError && (
-            <p
-              id="onboarding-step-error"
-              role="alert"
-              className="border-l-2 border-destructive pl-3 text-sm text-destructive"
-            >
+            <InlineNotice id="onboarding-step-error" tone="error">
               {stepError}
-            </p>
+            </InlineNotice>
           )}
 
           <div className="flex flex-wrap gap-2 pt-2">
@@ -806,13 +803,9 @@ export function OnboardingFlow({
           </div>
 
           {(stepError || submitError) && (
-            <p
-              id="onboarding-step-error"
-              role="alert"
-              className="border-l-2 border-destructive pl-3 text-sm text-destructive"
-            >
+            <InlineNotice id="onboarding-step-error" tone="error">
               {stepError ?? submitError}
-            </p>
+            </InlineNotice>
           )}
 
           {submitting && isSlow && (
