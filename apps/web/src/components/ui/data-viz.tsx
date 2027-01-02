@@ -3,6 +3,7 @@ import { formatMinor } from "@finance-tracker/shared";
 export interface PaydayMarginGaugeProps {
   marginPct: number;
   isNegative: boolean;
+  isEmpty?: boolean;
   subtitle: string;
   ariaLabel: string;
 }
@@ -16,23 +17,30 @@ const GAUGE_ARC_LENGTH = Math.PI * 66; // Semicircle radius 66
 export function PaydayMarginGauge({
   marginPct,
   isNegative,
+  isEmpty = false,
   subtitle,
   ariaLabel,
 }: PaydayMarginGaugeProps) {
-  const clampedPct = isNegative ? 0 : Math.min(100, Math.max(0, Math.round(marginPct)));
+  const clampedPct =
+    isEmpty || isNegative
+      ? 0
+      : Math.min(100, Math.max(0, Math.round(marginPct)));
   const dashOffset = GAUGE_ARC_LENGTH * (1 - clampedPct / 100);
-  const strokeColor =
-    isNegative || clampedPct <= 0
+  const strokeColor = isEmpty
+    ? "var(--muted-foreground)"
+    : isNegative || clampedPct <= 0
       ? "var(--destructive)"
       : clampedPct < 25
         ? "var(--warning)"
         : "var(--primary)";
-  const valueTextClass =
-    isNegative || clampedPct <= 0
+  const valueTextClass = isEmpty
+    ? "text-muted-foreground"
+    : isNegative || clampedPct <= 0
       ? "text-destructive"
       : clampedPct < 25
         ? "text-warning"
         : "text-foreground";
+  const displayValue = isEmpty ? "—" : isNegative ? "0%" : `${clampedPct}%`;
 
   return (
     <div className="flex flex-col items-center">
@@ -50,23 +58,25 @@ export function PaydayMarginGauge({
             strokeLinecap="round"
             className="margin-gauge-track"
           />
-          <path
-            d="M 24 88 A 66 66 0 0 1 156 88"
-            fill="none"
-            stroke={strokeColor}
-            strokeWidth="12"
-            strokeLinecap="round"
-            strokeDasharray={GAUGE_ARC_LENGTH}
-            strokeDashoffset={dashOffset}
-            className="margin-gauge-fill"
-          />
+          {!isEmpty && (
+            <path
+              d="M 24 88 A 66 66 0 0 1 156 88"
+              fill="none"
+              stroke={strokeColor}
+              strokeWidth="12"
+              strokeLinecap="round"
+              strokeDasharray={GAUGE_ARC_LENGTH}
+              strokeDashoffset={dashOffset}
+              className="margin-gauge-fill"
+            />
+          )}
         </svg>
         <div className="pointer-events-none absolute inset-x-0 bottom-1 flex flex-col items-center text-center">
           <span
             aria-hidden="true"
             className={`tabular-mono text-2xl font-semibold tracking-tight ${valueTextClass}`}
           >
-            {isNegative ? "0%" : `${clampedPct}%`}
+            {displayValue}
           </span>
         </div>
       </div>

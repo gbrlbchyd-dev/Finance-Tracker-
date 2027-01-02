@@ -263,6 +263,7 @@ export function Select({
       }
       case "Escape": {
         event.preventDefault();
+        event.stopPropagation();
         closeMenu(true);
         break;
       }
@@ -279,6 +280,7 @@ export function Select({
       }
     } else if (event.key === "Escape" && open) {
       event.preventDefault();
+      event.stopPropagation();
       closeMenu(true);
     }
   };
@@ -456,6 +458,7 @@ export function Select({
           onKeyDown={(e) => {
             if (e.key === "Escape") {
               e.preventDefault();
+              e.stopPropagation();
               closeMenu(true);
             }
           }}

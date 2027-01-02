@@ -14,15 +14,24 @@ import {
 import {
   AlertTriangle,
   Check,
+  MoreHorizontal,
   Pause,
   Pencil,
   Play,
   Plus,
   Trash2,
 } from "lucide-react";
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type FormEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from "react";
 import { Button } from "@/components/ui/button";
 import { EditorialDialog } from "@/components/ui/dialog";
+import { ICON_STROKE_WIDTH } from "@/components/ui/icons";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { BillsSkeleton } from "@/components/ui/skeleton";
@@ -35,12 +44,135 @@ import {
   updateRecurringBill,
 } from "@/lib/api";
 import { getLocalDateIso } from "@/lib/date";
-import { MOTION_ROW_EXIT_MS, useExitTimer } from "@/lib/motion";
-
-const SELECT_CLASS =
-  "motion-crisp min-h-11 w-full rounded-md border border-border-control bg-surface px-3 py-2 text-base text-foreground";
+import {
+  MOTION_EXIT_MS,
+  MOTION_ROW_EXIT_MS,
+  getEffectiveMotionDelay,
+  useAnimatedPresence,
+} from "@/lib/motion";
 
 const getTodayIso = getLocalDateIso;
+
+function BillOverflowMenu({
+  billName,
+  open,
+  disabled,
+  onToggle,
+  onClose,
+  onEdit,
+  onPause,
+  onRequestDelete,
+}: {
+  billName: string;
+  open: boolean;
+  disabled: boolean;
+  onToggle: () => void;
+  onClose: () => void;
+  onEdit: () => void;
+  onPause: () => void;
+  onRequestDelete: () => void;
+}) {
+  const menuId = useId();
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const { mounted, dataState } = useAnimatedPresence(open, MOTION_EXIT_MS);
+
+  useEffect(() => {
+    if (!open) return;
+    const handlePointerDown = (event: PointerEvent): void => {
+      const target = event.target as Node | null;
+      if (target && containerRef.current && !containerRef.current.contains(target)) {
+        onClose();
+      }
+    };
+    document.addEventListener("pointerdown", handlePointerDown);
+    return () => document.removeEventListener("pointerdown", handlePointerDown);
+  }, [open, onClose]);
+
+  const handleKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>): void => {
+    if (event.key === "Escape" && open) {
+      event.preventDefault();
+      event.stopPropagation();
+      onClose();
+      triggerRef.current?.focus();
+    }
+  };
+
+  return (
+    <div ref={containerRef} className="relative" onKeyDown={handleKeyDown}>
+      <button
+        ref={triggerRef}
+        type="button"
+        disabled={disabled}
+        aria-label={`More actions for ${billName}`}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-controls={mounted ? menuId : undefined}
+        onClick={onToggle}
+        className="motion-crisp inline-flex min-h-11 min-w-11 cursor-pointer items-center justify-center gap-1.5 rounded-md px-2.5 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground motion-safe:active:scale-[0.98] disabled:pointer-events-none disabled:opacity-50"
+      >
+        <MoreHorizontal
+          className="h-4 w-4"
+          strokeWidth={ICON_STROKE_WIDTH}
+          aria-hidden="true"
+        />
+        <span>More</span>
+      </button>
+
+      {mounted && (
+        <div
+          id={menuId}
+          role="menu"
+          aria-label={`Actions for ${billName}`}
+          data-state={dataState}
+          className={`motion-popover absolute top-[calc(100%+0.25rem)] right-0 z-30 w-44 max-w-[calc(100vw-2rem)] origin-top-right overflow-hidden rounded-md border border-border bg-surface p-1 shadow-sm ${
+            dataState === "closed" ? "pointer-events-none" : ""
+          }`}
+        >
+          <button
+            type="button"
+            role="menuitem"
+            disabled={disabled}
+            onClick={() => {
+              onClose();
+              onEdit();
+            }}
+            className="motion-crisp inline-flex min-h-11 w-full items-center gap-2 rounded-md px-3 text-left text-xs font-medium text-foreground hover:bg-muted motion-safe:active:scale-[0.98]"
+          >
+            <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+            Edit bill
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            disabled={disabled}
+            onClick={() => {
+              onClose();
+              onPause();
+            }}
+            className="motion-crisp inline-flex min-h-11 w-full items-center gap-2 rounded-md px-3 text-left text-xs font-medium text-foreground hover:bg-muted motion-safe:active:scale-[0.98]"
+          >
+            <Pause className="h-3.5 w-3.5" aria-hidden="true" />
+            Pause bill
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            disabled={disabled}
+            onClick={() => {
+              onClose();
+              onRequestDelete();
+            }}
+            className="motion-crisp inline-flex min-h-11 w-full items-center gap-2 rounded-md px-3 text-left text-xs font-medium text-destructive hover:bg-muted motion-safe:active:scale-[0.98]"
+          >
+            <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+            Delete bill
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
 
 function formatDueCountdown(daysUntilDue: number): {
   label: string;
@@ -104,8 +236,20 @@ export function RecurringBillsSection({
   const [sessionPaidToday, setSessionPaidToday] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
-  const [exitingBillId, setExitingBillId] = useState<string | null>(null);
-  const deleteTimer = useExitTimer();
+  const [openMenuBillId, setOpenMenuBillId] = useState<string | null>(null);
+  const [exitingBillIds, setExitingBillIds] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+  const exitTimersRef = useRef<Map<string, number>>(new Map());
+  useEffect(() => {
+    const timers = exitTimersRef.current;
+    return () => {
+      for (const timerId of timers.values()) {
+        window.clearTimeout(timerId);
+      }
+      timers.clear();
+    };
+  }, []);
   const hadSkeletonRef = useRef(loading && upcomingBills.length === 0);
   const [revealAfterSkeleton, setRevealAfterSkeleton] = useState(false);
 
@@ -403,15 +547,43 @@ export function RecurringBillsSection({
     setNotice(null);
     try {
       await deleteRecurringBill(billId);
-      setConfirmDeleteId(null);
-      setExitingBillId(billId);
-      deleteTimer.schedule(MOTION_ROW_EXIT_MS, () => {
-        setExitingBillId((prev) => (prev === billId ? null : prev));
+      setConfirmDeleteId((prev) => (prev === billId ? null : prev));
+      setOpenMenuBillId((prev) => (prev === billId ? null : prev));
+      setExitingBillIds((prev) => {
+        const next = new Set(prev);
+        next.add(billId);
+        return next;
+      });
+      const existingTimer = exitTimersRef.current.get(billId);
+      if (existingTimer !== undefined) {
+        window.clearTimeout(existingTimer);
+        exitTimersRef.current.delete(billId);
+      }
+      const finishDelete = (): void => {
+        exitTimersRef.current.delete(billId);
+        setExitingBillIds((prev) => {
+          if (!prev.has(billId)) return prev;
+          const next = new Set(prev);
+          next.delete(billId);
+          return next;
+        });
         setNotice(`Removed "${billName}".`);
         void onRefresh();
-      });
+      };
+      const delayMs = getEffectiveMotionDelay(MOTION_ROW_EXIT_MS);
+      if (delayMs <= 0 || typeof window === "undefined") {
+        finishDelete();
+      } else {
+        const timerId = window.setTimeout(finishDelete, delayMs);
+        exitTimersRef.current.set(billId, timerId);
+      }
     } catch (err) {
-      setExitingBillId(null);
+      setExitingBillIds((prev) => {
+        if (!prev.has(billId)) return prev;
+        const next = new Set(prev);
+        next.delete(billId);
+        return next;
+      });
       setError(
         err instanceof ApiClientError
           ? err.message
@@ -623,7 +795,7 @@ export function RecurringBillsSection({
             return (
               <li
                 key={bill.id}
-                data-exiting={exitingBillId === bill.id ? "true" : undefined}
+                data-exiting={exitingBillIds.has(bill.id) ? "true" : undefined}
                 className="motion-row-exit space-y-3 py-4"
               >
                 <div className="flex flex-wrap items-start justify-between gap-3">
@@ -707,40 +879,24 @@ export function RecurringBillsSection({
                           </Button>
                         </>
                       ) : (
-                        <details className="relative">
-                          <summary className="motion-crisp inline-flex min-h-11 cursor-pointer list-none items-center rounded-md px-3 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground">
-                            More
-                          </summary>
-                          <div className="mt-1 flex flex-wrap gap-1 border-t border-border pt-2 sm:absolute sm:right-0 sm:z-10 sm:w-40 sm:flex-col sm:rounded-md sm:border sm:bg-surface sm:p-1">
-                            <button
-                              type="button"
-                              disabled={busy}
-                              onClick={() => openEditForm(bill)}
-                              className="motion-crisp inline-flex min-h-11 w-full items-center gap-2 rounded-md px-3 text-left text-xs font-medium text-foreground hover:bg-muted"
-                            >
-                              <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
-                              Edit bill
-                            </button>
-                            <button
-                              type="button"
-                              disabled={busy}
-                              onClick={() => handleTogglePause(bill)}
-                              className="motion-crisp inline-flex min-h-11 w-full items-center gap-2 rounded-md px-3 text-left text-xs font-medium text-foreground hover:bg-muted"
-                            >
-                              <Pause className="h-3.5 w-3.5" aria-hidden="true" />
-                              Pause bill
-                            </button>
-                            <button
-                              type="button"
-                              disabled={busy}
-                              onClick={() => setConfirmDeleteId(bill.id)}
-                              className="motion-crisp inline-flex min-h-11 w-full items-center gap-2 rounded-md px-3 text-left text-xs font-medium text-destructive hover:bg-muted"
-                            >
-                              <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                              Delete bill
-                            </button>
-                          </div>
-                        </details>
+                        <BillOverflowMenu
+                          billName={bill.name}
+                          open={openMenuBillId === bill.id}
+                          disabled={busy}
+                          onToggle={() =>
+                            setOpenMenuBillId((prev) =>
+                              prev === bill.id ? null : bill.id,
+                            )
+                          }
+                          onClose={() =>
+                            setOpenMenuBillId((prev) =>
+                              prev === bill.id ? null : prev,
+                            )
+                          }
+                          onEdit={() => openEditForm(bill)}
+                          onPause={() => void handleTogglePause(bill)}
+                          onRequestDelete={() => setConfirmDeleteId(bill.id)}
+                        />
                       )}
                     </div>
                   </div>
@@ -990,30 +1146,33 @@ export function RecurringBillsSection({
                 </div>
 
                 <div className="space-y-1">
-                  <label
-                    htmlFor={`pay-account-${bill.id}`}
+                  <span
+                    id={`pay-account-label-${bill.id}`}
                     className="block text-xs font-medium text-foreground"
                   >
                     Paid from account ({bill.currency})
-                  </label>
-                  <select
+                  </span>
+                  <Select
                     id={`pay-account-${bill.id}`}
+                    labelId={`pay-account-label-${bill.id}`}
+                    sheetTitle="Select payment account"
                     value={payAccountId}
                     disabled={!recordTx || billAccounts.length === 0}
-                    onChange={(e) => setPayAccountId(e.target.value)}
-                    className={SELECT_CLASS}
-                  >
-                    {billAccounts.length === 0 ? (
-                      <option value="">No {bill.currency} accounts yet</option>
-                    ) : (
-                      billAccounts.map((acc) => (
-                        <option key={acc.id} value={acc.id}>
-                          {acc.name} (
-                          {formatMinor(acc.currentBalanceMinor, acc.currency)})
-                        </option>
-                      ))
-                    )}
-                  </select>
+                    placeholder={
+                      billAccounts.length === 0
+                        ? `No ${bill.currency} accounts yet`
+                        : "Select an account"
+                    }
+                    options={billAccounts.map((acc) => ({
+                      value: acc.id,
+                      label: acc.name,
+                      meta: [
+                        acc.currency,
+                        formatMinor(acc.currentBalanceMinor, acc.currency),
+                      ],
+                    }))}
+                    onChange={setPayAccountId}
+                  />
                 </div>
               </div>
 
@@ -1039,25 +1198,26 @@ export function RecurringBillsSection({
 
               {recordTx && expenseCategories.length > 0 && (
                 <div className="space-y-1">
-                  <label
-                    htmlFor={`pay-category-${bill.id}`}
+                  <span
+                    id={`pay-category-label-${bill.id}`}
                     className="block text-xs font-medium text-foreground"
                   >
                     Category (optional, counts toward Budgets)
-                  </label>
-                  <select
+                  </span>
+                  <Select
                     id={`pay-category-${bill.id}`}
+                    labelId={`pay-category-label-${bill.id}`}
+                    sheetTitle="Select category"
                     value={payCategoryId}
-                    onChange={(e) => setPayCategoryId(e.target.value)}
-                    className={SELECT_CLASS}
-                  >
-                    <option value="">Uncategorized</option>
-                    {expenseCategories.map((cat) => (
-                      <option key={cat.id} value={cat.id}>
-                        {cat.name}
-                      </option>
-                    ))}
-                  </select>
+                    options={[
+                      { value: "", label: "Uncategorized" },
+                      ...expenseCategories.map((cat) => ({
+                        value: cat.id,
+                        label: cat.name,
+                      })),
+                    ]}
+                    onChange={setPayCategoryId}
+                  />
                 </div>
               )}
 
@@ -1103,48 +1263,81 @@ export function RecurringBillsSection({
 
       {inactiveBills.length > 0 && (
         <details className="pt-1">
-          <summary className="motion-crisp inline-flex min-h-11 cursor-pointer items-center text-xs font-medium text-muted-foreground hover:text-foreground">
+          <summary className="motion-crisp inline-flex min-h-11 cursor-pointer items-center rounded-md px-1 text-xs font-medium text-muted-foreground hover:text-foreground motion-safe:active:scale-[0.98]">
             Paused &amp; completed bills ({inactiveBills.length})
           </summary>
           <ul className="mt-2 divide-y divide-border border-t border-b border-border">
-            {inactiveBills.map((bill) => (
-              <li
-                key={bill.id}
-                className="flex flex-wrap items-center justify-between gap-3 py-3 text-sm"
-              >
-                <div className="space-y-0.5">
-                  <p className="font-medium text-muted-foreground">{bill.name}</p>
-                  <p className="tabular-mono flex flex-wrap gap-x-2.5 text-xs text-muted-foreground">
-                    <span>{bill.status === "completed" ? "Completed" : "Paused"}</span>
-                    <span>{formatMinor(bill.amountMinor, bill.currency)}</span>
-                  </p>
-                </div>
-                <div className="flex items-center gap-1">
-                  {bill.status === "paused" && (
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      disabled={busy}
-                      onClick={() => handleTogglePause(bill)}
-                    >
-                      <Play className="h-3.5 w-3.5" aria-hidden="true" />
-                      Resume
-                    </Button>
-                  )}
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    disabled={busy}
-                    aria-label={`Delete ${bill.name}`}
-                    onClick={() => handleDelete(bill.id, bill.name)}
-                  >
-                    <Trash2 className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
-                  </Button>
-                </div>
-              </li>
-            ))}
+            {inactiveBills.map((bill) => {
+              const isConfirmingDelete = confirmDeleteId === bill.id;
+              return (
+                <li
+                  key={bill.id}
+                  data-exiting={exitingBillIds.has(bill.id) ? "true" : undefined}
+                  className="motion-row-exit flex flex-wrap items-center justify-between gap-3 py-3 text-sm"
+                >
+                  <div className="space-y-0.5">
+                    <p className="font-medium text-muted-foreground">{bill.name}</p>
+                    <p className="tabular-mono flex flex-wrap gap-x-2.5 text-xs text-muted-foreground">
+                      <span>{bill.status === "completed" ? "Completed" : "Paused"}</span>
+                      <span>{formatMinor(bill.amountMinor, bill.currency)}</span>
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1">
+                    {isConfirmingDelete ? (
+                      <>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          className="border-destructive text-destructive"
+                          disabled={busy}
+                          onClick={() => handleDelete(bill.id, bill.name)}
+                        >
+                          Confirm delete
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          disabled={busy}
+                          onClick={() => setConfirmDeleteId(null)}
+                        >
+                          Cancel
+                        </Button>
+                      </>
+                    ) : (
+                      <>
+                        {bill.status === "paused" && (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            disabled={busy}
+                            onClick={() => handleTogglePause(bill)}
+                          >
+                            <Play className="h-3.5 w-3.5" aria-hidden="true" />
+                            Resume
+                          </Button>
+                        )}
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          disabled={busy}
+                          aria-label={`Delete ${bill.name}`}
+                          onClick={() => {
+                            setOpenMenuBillId(null);
+                            setConfirmDeleteId(bill.id);
+                          }}
+                        >
+                          <Trash2 className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
+                        </Button>
+                      </>
+                    )}
+                  </div>
+                </li>
+              );
+            })}
           </ul>
         </details>
       )}
