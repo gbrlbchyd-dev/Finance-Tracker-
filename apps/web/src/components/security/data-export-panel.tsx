@@ -7,6 +7,7 @@ import {
 import { Check, Download, Upload } from "lucide-react";
 import { useRef, useState, type ChangeEvent } from "react";
 import { Button } from "@/components/ui/button";
+import { ICON_STROKE_WIDTH } from "@/components/ui/icons";
 import { Select } from "@/components/ui/select";
 import { ApiClientError, downloadExportFile, importBackup } from "@/lib/api";
 import { useTransientConfirm } from "@/lib/motion";
@@ -184,7 +185,7 @@ export function DataExportPanel({ onRestored }: DataExportPanelProps = {}) {
                 className="motion-icon-layer"
                 data-active={downloadConfirm.activeKey === "json" ? "false" : "true"}
               >
-                <Download className="h-4 w-4" />
+                <Download className="h-4 w-4" strokeWidth={ICON_STROKE_WIDTH} />
               </span>
               <span
                 className="motion-icon-layer text-primary-text"
@@ -230,7 +231,7 @@ export function DataExportPanel({ onRestored }: DataExportPanelProps = {}) {
                 className="motion-icon-layer"
                 data-active={downloadConfirm.activeKey === "csv" ? "false" : "true"}
               >
-                <Download className="h-4 w-4" />
+                <Download className="h-4 w-4" strokeWidth={ICON_STROKE_WIDTH} />
               </span>
               <span
                 className="motion-icon-layer text-primary-text"
@@ -271,17 +272,17 @@ export function DataExportPanel({ onRestored }: DataExportPanelProps = {}) {
               disabled={busyFormat !== null}
               onClick={() => fileInputRef.current?.click()}
             >
-              <Upload className="h-4 w-4" aria-hidden="true" />
+              <Upload className="h-4 w-4" strokeWidth={ICON_STROKE_WIDTH} aria-hidden="true" />
               {busyFormat === "import" ? "Checking…" : "Choose backup"}
             </Button>
           </div>
 
           {preview && (
-            <div className="space-y-3 border-l-2 border-primary bg-background px-4 py-3 text-xs">
+            <div className="reveal-discrete space-y-3 border-l-2 border-primary bg-background px-4 py-3 text-xs">
               <p className="font-medium text-foreground">
                 Ready to import (existing matching records will be skipped)
               </p>
-              <dl className="grid grid-cols-2 gap-2 sm:grid-cols-5">
+              <dl className="grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-5">
                 <div>
                   <dt className="text-muted-foreground">Accounts</dt>
                   <dd className="tabular-mono font-medium text-foreground">

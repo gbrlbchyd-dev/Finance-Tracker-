@@ -1,6 +1,7 @@
 import { Moon, Sun } from "lucide-react";
 import { useEffect, useState } from "react";
 import { ICON_STROKE_WIDTH } from "@/components/ui/icons";
+import { SegmentedControl } from "@/components/ui/segmented-control";
 import { resolveEffectiveTheme, type ThemePreference } from "@/lib/theme";
 
 const THEME_OPTIONS: ReadonlyArray<{ value: ThemePreference; label: string }> = [
@@ -105,27 +106,14 @@ export function ThemePreferenceSelector({
         </p>
       </div>
 
-      <fieldset className="inline-flex rounded-md border border-border-control bg-surface p-0.5">
-        <legend className="sr-only">Color theme</legend>
-        {THEME_OPTIONS.map((option) => {
-          const active = theme === option.value;
-          return (
-            <button
-              key={option.value}
-              type="button"
-              aria-pressed={active}
-              onClick={() => onChange(option.value)}
-              className={
-                active
-                  ? "motion-crisp min-h-11 rounded-[5px] bg-primary px-4 text-sm font-medium text-primary-foreground"
-                  : "motion-crisp min-h-11 rounded-[5px] px-4 text-sm font-medium text-muted-foreground hover:text-foreground"
-              }
-            >
-              {option.label}
-            </button>
-          );
-        })}
-      </fieldset>
+      <div className="max-w-xs">
+        <SegmentedControl
+          ariaLabel="Color theme"
+          value={theme}
+          options={THEME_OPTIONS}
+          onChange={onChange}
+        />
+      </div>
     </section>
   );
 }

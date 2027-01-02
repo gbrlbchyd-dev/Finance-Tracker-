@@ -1,16 +1,26 @@
-import type { Account, DashboardSummaryResponse, Transaction } from "@finance-tracker/shared";
+import type {
+  Account,
+  AuthenticatedUser,
+  BudgetsListResponse,
+  DashboardSummaryResponse,
+  Transaction,
+} from "@finance-tracker/shared";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { AuthScreen } from "../auth/auth-screen";
+import { TwoFactorPanel } from "../auth/two-factor-panel";
+import { BudgetsSection } from "../budgets/budgets-section";
 import { DashboardView } from "../dashboard/dashboard-view";
 import { LandingMobileBar, LandingPage } from "../landing/landing-page";
 import { LandingFooter } from "../layout/footers";
+import { AccountsView } from "../ledger/accounts-view";
 import { QuickAddSheet } from "../ledger/quick-add-sheet";
 import { TransactionEntryForm } from "../ledger/transaction-entry-form";
 import { TransactionsView } from "../ledger/transactions-view";
 import { OnboardingFlow } from "../onboarding/onboarding-flow";
 import { DataExportPanel } from "../security/data-export-panel";
+import { ProfilePreferencesPanel } from "../security/profile-preferences-panel";
 import { TrustDialogs } from "../security/trust-dialogs";
 import { AccountMenu } from "../ui/account-menu";
 import {
@@ -22,7 +32,7 @@ import { EditorialDialog } from "../ui/dialog";
 import { SegmentedControl } from "../ui/segmented-control";
 import { Select } from "../ui/select";
 import { DashboardSkeleton, TransactionsSkeleton } from "../ui/skeleton";
-import { ThemeToggleButton } from "../ui/theme-toggle";
+import { ThemePreferenceSelector, ThemeToggleButton } from "../ui/theme-toggle";
 
 function makeSummary(overrides: Partial<DashboardSummaryResponse> = {}): DashboardSummaryResponse {
   return {
@@ -463,5 +473,169 @@ describe("SSR component render smoke tests", () => {
     );
     expect(menuHtml).toContain('aria-label="Account and settings menu"');
     expect(menuHtml).not.toContain("text-[11px]");
+  });
+
+  it("renders PR 2 AccountsView, BudgetsSection, ThemePreferenceSelector, ProfilePreferencesPanel, TwoFactorPanel, and TrustDialogs", () => {
+    const accounts: Account[] = [
+      {
+        id: "11111111-1111-4111-8111-111111111111",
+        name: "GCash",
+        type: "e_wallet",
+        currency: "PHP",
+        openingBalanceMinor: 100_000,
+        currentBalanceMinor: 100_000,
+        isLiquid: true,
+        createdAt: "2027-01-01T00:00:00.000Z",
+        updatedAt: "2027-01-01T00:00:00.000Z",
+      },
+      {
+        id: "22222222-2222-4222-8222-222222222222",
+        name: "Dollar card",
+        type: "credit",
+        currency: "USD",
+        openingBalanceMinor: -5_000,
+        currentBalanceMinor: -5_000,
+        isLiquid: false,
+        createdAt: "2027-01-01T00:00:00.000Z",
+        updatedAt: "2027-01-01T00:00:00.000Z",
+      },
+    ];
+
+    const accountsHtml = renderToStaticMarkup(
+      createElement(AccountsView, {
+        defaultCurrency: "PHP",
+        accounts,
+        categories: [
+          {
+            id: "44444444-4444-4444-8444-444444444444",
+            name: "Groceries",
+            kind: "expense",
+          },
+        ],
+        loading: false,
+        onRefresh: async () => undefined,
+      }),
+    );
+    expect(accountsHtml).toContain("E-wallet");
+    expect(accountsHtml).toContain("Credit card");
+    expect(accountsHtml).toContain("Liquidity split (PHP)");
+    expect(accountsHtml).not.toContain("uppercase");
+    expect(accountsHtml).toContain("PHP");
+    expect(accountsHtml).toContain("USD");
+    expect(accountsHtml).toContain("Edit");
+
+    const emptyBudgetsHtml = renderToStaticMarkup(
+      createElement(BudgetsSection, {
+        month: "2027-01",
+        defaultCurrency: "PHP",
+        categories: [
+          {
+            id: "44444444-4444-4444-8444-444444444444",
+            name: "Groceries",
+            kind: "expense",
+          },
+        ],
+        budgetsData: null,
+        loading: false,
+        onRefresh: async () => undefined,
+        onGoToAccounts: () => undefined,
+      }),
+    );
+    expect(emptyBudgetsHtml).not.toContain("calm");
+
+    const budgetsData: BudgetsListResponse = {
+      month: "2027-01",
+      currency: "PHP",
+      totalLimitMinor: 100_000,
+      totalSpentMinor: 50_000,
+      budgets: [
+        {
+          id: "55555555-5555-4555-8555-555555555555",
+          categoryId: "44444444-4444-4444-8444-444444444444",
+          categoryName: "Groceries",
+          currency: "PHP",
+          month: "2027-01",
+          limitMinor: 100_000,
+          rollover: true,
+          spentMinor: 50_000,
+          carryoverMinor: 0,
+          effectiveLimitMinor: 100_000,
+          remainingMinor: 50_000,
+          utilizationPct: 50,
+        },
+      ],
+    };
+    const budgetsHtml = renderToStaticMarkup(
+      createElement(BudgetsSection, {
+        month: "2027-01",
+        defaultCurrency: "PHP",
+        categories: [],
+        budgetsData,
+        loading: false,
+        onRefresh: async () => undefined,
+        onGoToAccounts: () => undefined,
+      }),
+    );
+    expect(budgetsHtml).toContain('role="progressbar"');
+    expect(budgetsHtml).toContain("bar-hatched-primary");
+    expect(budgetsHtml).not.toContain("<progress");
+    expect(budgetsHtml).not.toContain("text-[11px]");
+
+    const themePrefHtml = renderToStaticMarkup(
+      createElement(ThemePreferenceSelector, {
+        theme: "light",
+        onChange: () => undefined,
+      }),
+    );
+    expect(themePrefHtml).toContain("motion-pill-indicator");
+    expect(themePrefHtml).toContain("Color theme");
+
+    const user: AuthenticatedUser = {
+      id: "66666666-6666-4666-8666-666666666666",
+      email: "demo@example.com",
+      defaultCurrency: "PHP",
+      payCycleNextDate: "2027-01-15",
+      totpEnabled: false,
+      hasPassword: true,
+      onboardingCompletedAt: "2027-01-01T00:00:00.000Z",
+      createdAt: "2027-01-01T00:00:00.000Z",
+    };
+
+    const prefsHtml = renderToStaticMarkup(
+      createElement(ProfilePreferencesPanel, {
+        user,
+        accountsCount: 2,
+        billsCount: 0,
+        onSessionUpdated: () => undefined,
+      }),
+    );
+    expect(prefsHtml).toContain("Next check-in: Jan 15, 2027");
+    expect(prefsHtml).toContain("Show current password");
+    expect(prefsHtml).toContain("Show new password");
+
+    const tfaHtml = renderToStaticMarkup(
+      createElement(TwoFactorPanel, {
+        user,
+        open: true,
+        onUserUpdated: () => undefined,
+      }),
+    );
+    expect(tfaHtml).toContain("Set up");
+    expect(tfaHtml).not.toContain("text-[11px]");
+
+    const privacyHtml = renderToStaticMarkup(
+      createElement(TrustDialogs, {
+        activeDialog: "privacy",
+        onClose: () => undefined,
+      }),
+    );
+    const securityHtml = renderToStaticMarkup(
+      createElement(TrustDialogs, {
+        activeDialog: "security",
+        onClose: () => undefined,
+      }),
+    );
+    expect(privacyHtml).not.toContain("text-[11px]");
+    expect(securityHtml).not.toContain("text-[11px]");
   });
 });

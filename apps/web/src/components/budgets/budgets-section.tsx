@@ -28,7 +28,7 @@ import {
   updateBudget,
 } from "@/lib/api";
 import { getMonthSelectOptions } from "@/lib/date";
-import { MOTION_ROW_EXIT_MS, useExitTimer } from "@/lib/motion";
+import { MOTION_ROW_EXIT_MS } from "@/lib/motion";
 
 const STARTER_CATEGORIES: ReadonlyArray<{
   name: string;
@@ -47,6 +47,12 @@ const SHARE_TONES: ReadonlyArray<ShareSegmentTone> = [
   "primary-soft",
   "muted",
 ];
+
+const HATCHED_TONE_CLASSES: Record<"calm" | "warn" | "over", string> = {
+  calm: "bar-hatched-primary",
+  warn: "bar-hatched-warning",
+  over: "bar-hatched-destructive",
+};
 
 export interface BudgetsSectionProps {
   month: string;
@@ -72,22 +78,35 @@ export function BudgetsSection({
   const [showAddForm, setShowAddForm] = useState(false);
   const [categoryId, setCategoryId] = useState("");
   const [limitInput, setLimitInput] = useState("");
+  const [limitInvalid, setLimitInvalid] = useState(false);
   const [rollover, setRollover] = useState(false);
 
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editLimit, setEditLimit] = useState("");
   const [editRollover, setEditRollover] = useState(false);
+  const [editError, setEditError] = useState<string | null>(null);
+  const [editLimitInvalid, setEditLimitInvalid] = useState(false);
 
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
-  const [exitingId, setExitingId] = useState<string | null>(null);
+  const [exitingIds, setExitingIds] = useState<Set<string>>(() => new Set());
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const deleteTimer = useExitTimer();
+  const exitTimersRef = useRef<Map<string, number>>(new Map());
   const currency = budgetsData?.currency ?? defaultCurrency;
   const budgets = budgetsData?.budgets ?? [];
   const hadSkeletonRef = useRef(loading && budgets.length === 0);
   const [revealAfterSkeleton, setRevealAfterSkeleton] = useState(false);
+
+  useEffect(() => {
+    const timers = exitTimersRef.current;
+    return () => {
+      for (const timerId of timers.values()) {
+        window.clearTimeout(timerId);
+      }
+      timers.clear();
+    };
+  }, []);
 
   useEffect(() => {
     if (loading && budgets.length === 0) {
@@ -97,6 +116,7 @@ export function BudgetsSection({
       setRevealAfterSkeleton(true);
     }
   }, [loading, budgets.length]);
+
   const primaryBudgets = budgets.filter((b) => b.currency === currency);
   const foreignBudgetsByCurrency = new Map<
     string,
@@ -173,6 +193,8 @@ export function BudgetsSection({
 
   const startEdit = (budget: Budget): void => {
     setError(null);
+    setEditError(null);
+    setEditLimitInvalid(false);
     setNotice(null);
     setConfirmDeleteId(null);
     setEditingId(budget.id);
@@ -185,6 +207,7 @@ export function BudgetsSection({
   ): Promise<void> => {
     event.preventDefault();
     setError(null);
+    setLimitInvalid(false);
     setNotice(null);
 
     const targetCategoryId = categoryId || availableCategories[0]?.id || "";
@@ -193,11 +216,15 @@ export function BudgetsSection({
       return;
     }
     const minor = parseToMinor(limitInput, currency);
-    if (minor === null || minor < 0) {
+    if (minor === null || minor <= 0) {
       const decimals = getCurrencyMinorUnits(currency);
       setError(
-        `Enter a valid limit with up to ${decimals} decimal place${decimals === 1 ? "" : "s"}.`,
+        minor === null
+          ? `Enter a valid limit with up to ${decimals} decimal place${decimals === 1 ? "" : "s"}.`
+          : "Enter a monthly limit greater than zero.",
       );
+      setLimitInvalid(true);
+      requestAnimationFrame(() => document.getElementById("budget-limit")?.focus());
       return;
     }
 
@@ -212,6 +239,7 @@ export function BudgetsSection({
       });
       setCategoryId("");
       setLimitInput("");
+      setLimitInvalid(false);
       setRollover(false);
       setShowAddForm(false);
       setNotice(`Added ${month} budget for "${res.budget.categoryName}".`);
@@ -227,13 +255,21 @@ export function BudgetsSection({
 
   const handleSaveEdit = async (budget: Budget): Promise<void> => {
     setError(null);
+    setEditError(null);
+    setEditLimitInvalid(false);
     setNotice(null);
 
     const minor = parseToMinor(editLimit, budget.currency);
-    if (minor === null || minor < 0) {
+    if (minor === null || minor <= 0) {
       const decimals = getCurrencyMinorUnits(budget.currency);
-      setError(
-        `Enter a valid limit with up to ${decimals} decimal place${decimals === 1 ? "" : "s"}.`,
+      setEditError(
+        minor === null
+          ? `Enter a valid limit with up to ${decimals} decimal place${decimals === 1 ? "" : "s"}.`
+          : "Enter a monthly limit greater than zero.",
+      );
+      setEditLimitInvalid(true);
+      requestAnimationFrame(() =>
+        document.getElementById(`edit-budget-${budget.id}`)?.focus(),
       );
       return;
     }
@@ -245,10 +281,12 @@ export function BudgetsSection({
         rollover: editRollover,
       });
       setEditingId(null);
+      setEditError(null);
+      setEditLimitInvalid(false);
       setNotice(`Updated "${budget.categoryName}" budget.`);
       await onRefresh();
     } catch (err) {
-      setError(
+      setEditError(
         err instanceof ApiClientError
           ? err.message
           : "Could not update budget.",
@@ -265,14 +303,34 @@ export function BudgetsSection({
     try {
       await deleteBudget(budget.id);
       setConfirmDeleteId(null);
-      setExitingId(budget.id);
-      deleteTimer.schedule(MOTION_ROW_EXIT_MS, () => {
-        setExitingId((prev) => (prev === budget.id ? null : prev));
+      setEditingId((prev) => (prev === budget.id ? null : prev));
+      setExitingIds((prev) => {
+        const next = new Set(prev);
+        next.add(budget.id);
+        return next;
+      });
+      const existingTimer = exitTimersRef.current.get(budget.id);
+      if (existingTimer !== undefined) {
+        window.clearTimeout(existingTimer);
+      }
+      const timerId = window.setTimeout(() => {
+        exitTimersRef.current.delete(budget.id);
+        setExitingIds((prev) => {
+          const next = new Set(prev);
+          next.delete(budget.id);
+          return next;
+        });
         setNotice(`Removed "${budget.categoryName}" budget.`);
         void onRefresh();
-      });
+      }, MOTION_ROW_EXIT_MS);
+      exitTimersRef.current.set(budget.id, timerId);
     } catch (err) {
-      setExitingId(null);
+      setExitingIds((prev) => {
+        if (!prev.has(budget.id)) return prev;
+        const next = new Set(prev);
+        next.delete(budget.id);
+        return next;
+      });
       setError(
         err instanceof ApiClientError
           ? err.message
@@ -326,7 +384,7 @@ export function BudgetsSection({
             <span>{month}</span>
             <span>
               {budgetsData && primaryBudgets.length > 0
-                ? `${formatMinor(budgetsData.totalSpentMinor, currency)} of ${formatMinor(budgetsData.totalLimitMinor, currency)} spent`
+                ? `${formatMinor(budgetsData.totalSpentMinor, currency, hasForeignBudgets ? { showCode: true } : undefined)} of ${formatMinor(budgetsData.totalLimitMinor, currency, hasForeignBudgets ? { showCode: true } : undefined)} spent`
                 : `Limits in ${currency}`}
             </span>
           </p>
@@ -359,6 +417,7 @@ export function BudgetsSection({
               size="sm"
               onClick={() => {
                 setError(null);
+                setLimitInvalid(false);
                 if (!categoryId) {
                   setCategoryId(availableCategories[0]?.id ?? "");
                 }
@@ -409,11 +468,11 @@ export function BudgetsSection({
               utilizationPct={overallUtilPct}
               tone={overallTone}
               ariaLabel={`Combined monthly budget utilization ${overallUtilPct} percent`}
-              leftLabel={`${formatMinor(totalSpent, currency)} spent`}
+              leftLabel={`${formatMinor(totalSpent, currency, hasForeignBudgets ? { showCode: true } : undefined)} spent`}
               rightLabel={
                 overallRemaining < 0
-                  ? `${formatMinor(Math.abs(overallRemaining), currency)} over ${formatMinor(totalLimit, currency)}`
-                  : `${formatMinor(overallRemaining, currency)} left of ${formatMinor(totalLimit, currency)}`
+                  ? `${formatMinor(Math.abs(overallRemaining), currency, hasForeignBudgets ? { showCode: true } : undefined)} over ${formatMinor(totalLimit, currency, hasForeignBudgets ? { showCode: true } : undefined)}`
+                  : `${formatMinor(overallRemaining, currency, hasForeignBudgets ? { showCode: true } : undefined)} left of ${formatMinor(totalLimit, currency, hasForeignBudgets ? { showCode: true } : undefined)}`
               }
             />
           </div>
@@ -425,8 +484,8 @@ export function BudgetsSection({
               </h2>
               <p className="text-xs text-muted-foreground">
                 {totalSpent > 0
-                  ? `Share of ${formatMinor(totalSpent, currency)} spent across ${primaryBudgets.length} ${primaryBudgets.length === 1 ? "category" : "categories"}`
-                  : `Share of ${formatMinor(totalLimit, currency)} budgeted (no spend logged yet)`}
+                  ? `Share of ${formatMinor(totalSpent, currency, hasForeignBudgets ? { showCode: true } : undefined)} spent across ${primaryBudgets.length} ${primaryBudgets.length === 1 ? "category" : "categories"}`
+                  : `Share of ${formatMinor(totalLimit, currency, hasForeignBudgets ? { showCode: true } : undefined)} budgeted (no spend logged yet)`}
                 {hasForeignBudgets ? ` (${currency} budgets only)` : ""}
               </p>
             </div>
@@ -482,6 +541,7 @@ export function BudgetsSection({
 
       {error && (
         <p
+          id="budgets-error"
           role="alert"
           className="border-l-2 border-destructive pl-3 text-sm text-destructive"
         >
@@ -501,7 +561,8 @@ export function BudgetsSection({
       {showAddForm && (
         <form
           onSubmit={handleCreate}
-          className="space-y-4 rounded-lg border border-border bg-surface p-5"
+          noValidate
+          className="reveal-discrete space-y-4 rounded-lg border border-border bg-surface p-5"
         >
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="space-y-1.5">
@@ -535,12 +596,20 @@ export function BudgetsSection({
                 id="budget-limit"
                 type="text"
                 inputMode={getAmountInputMode(currency, false)}
+                aria-invalid={limitInvalid || undefined}
+                aria-describedby={limitInvalid && error ? "budgets-error" : undefined}
                 placeholder={
                   getCurrencyMinorUnits(currency) === 0 ? "15000" : "5000.00"
                 }
                 className="tabular-mono"
                 value={limitInput}
-                onChange={(e) => setLimitInput(e.target.value)}
+                onChange={(e) => {
+                  setLimitInput(e.target.value);
+                  if (limitInvalid) {
+                    setLimitInvalid(false);
+                    setError(null);
+                  }
+                }}
                 required
               />
             </div>
@@ -561,7 +630,11 @@ export function BudgetsSection({
               type="button"
               variant="outline"
               disabled={busy}
-              onClick={() => setShowAddForm(false)}
+              onClick={() => {
+                setShowAddForm(false);
+                setLimitInvalid(false);
+                setError(null);
+              }}
             >
               Cancel
             </Button>
@@ -581,8 +654,8 @@ export function BudgetsSection({
           </p>
           <p className="text-xs text-muted-foreground">
             {expenseCategories.length === 0
-              ? "Add starter categories above (or create a custom category in Accounts), then set a calm monthly spending target."
-              : "Set a monthly limit on any expense category to see calm progress indicators here."}
+              ? "Add starter categories above (or create a custom category in Accounts), then set a monthly spending target."
+              : "Set a monthly limit on any expense category to track progress here."}
           </p>
         </div>
       ) : (
@@ -594,16 +667,21 @@ export function BudgetsSection({
           {budgets.map((budget) => {
             const isOver = budget.remainingMinor < 0;
             const isNear = !isOver && budget.utilizationPct >= 80;
-            const tone = isOver ? "over" : isNear ? "warn" : "calm";
-            const maxVal = Math.max(1, budget.effectiveLimitMinor);
-            const progressVal = Math.min(maxVal, budget.spentMinor);
+            const tone: "calm" | "warn" | "over" = isOver
+              ? "over"
+              : isNear
+                ? "warn"
+                : "calm";
+            const clampedPct = Math.min(100, Math.max(0, Math.round(budget.utilizationPct)));
             const isEditing = editingId === budget.id;
             const isConfirmingDelete = confirmDeleteId === budget.id;
+            const showBudgetCode = hasForeignBudgets || budget.currency !== currency;
+            const moneyOpts = showBudgetCode ? { showCode: true } : undefined;
 
             return (
               <li
                 key={budget.id}
-                data-exiting={exitingId === budget.id ? "true" : undefined}
+                data-exiting={exitingIds.has(budget.id) ? "true" : undefined}
                 className="motion-row-exit space-y-2.5 py-4"
               >
                 <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -616,16 +694,16 @@ export function BudgetsSection({
                         </span>
                       )}
                       {budget.rollover && (
-                        <span className="rounded bg-muted px-1.5 py-0.5 text-[11px] font-normal text-muted-foreground">
+                        <span className="rounded bg-muted px-1.5 py-0.5 text-xs font-normal text-muted-foreground">
                           Rollover
                         </span>
                       )}
                     </p>
                     <p className="tabular-mono text-xs text-muted-foreground">
-                      {formatMinor(budget.spentMinor, budget.currency)} of{" "}
-                      {formatMinor(budget.effectiveLimitMinor, budget.currency)}
+                      {formatMinor(budget.spentMinor, budget.currency, moneyOpts)} of{" "}
+                      {formatMinor(budget.effectiveLimitMinor, budget.currency, moneyOpts)}
                       {budget.carryoverMinor > 0
-                        ? ` (+${formatMinor(budget.carryoverMinor, budget.currency)} carried over)`
+                        ? ` (+${formatMinor(budget.carryoverMinor, budget.currency, moneyOpts)} carried over)`
                         : ""}
                     </p>
                   </div>
@@ -641,8 +719,8 @@ export function BudgetsSection({
                   >
                     <span>
                       {isOver
-                        ? `${formatMinor(Math.abs(budget.remainingMinor), budget.currency)} over`
-                        : `${formatMinor(budget.remainingMinor, budget.currency)} left`}
+                        ? `${formatMinor(Math.abs(budget.remainingMinor), budget.currency, moneyOpts)} over`
+                        : `${formatMinor(budget.remainingMinor, budget.currency, moneyOpts)} left`}
                     </span>
                     <span className="text-xs text-muted-foreground">
                       {budget.utilizationPct}%
@@ -650,13 +728,19 @@ export function BudgetsSection({
                   </p>
                 </div>
 
-                <progress
-                  className="budget-progress"
-                  data-tone={tone}
-                  value={progressVal}
-                  max={maxVal}
+                <div
+                  role="progressbar"
+                  aria-valuenow={Math.max(0, Math.round(budget.utilizationPct))}
+                  aria-valuemin={0}
+                  aria-valuemax={100}
                   aria-label={`${budget.categoryName} budget utilization ${budget.utilizationPct} percent`}
-                />
+                  className="h-2 w-full overflow-hidden rounded-full bg-muted"
+                >
+                  <div
+                    className={`motion-data h-full w-full rounded-full ${HATCHED_TONE_CLASSES[tone]}`}
+                    style={{ transform: `translateX(${clampedPct - 100}%)` }}
+                  />
+                </div>
 
                 {!isEditing ? (
                   <div className="flex flex-wrap items-center justify-end gap-1">
@@ -668,7 +752,7 @@ export function BudgetsSection({
                           className="border-destructive text-destructive"
                           size="sm"
                           disabled={busy}
-                          onClick={() => handleDelete(budget)}
+                          onClick={() => void handleDelete(budget)}
                         >
                           Confirm delete
                         </Button>
@@ -712,7 +796,16 @@ export function BudgetsSection({
                     )}
                   </div>
                 ) : (
-                  <div className="space-y-3 border-l-2 border-primary bg-background p-3">
+                  <div className="reveal-discrete space-y-3 border-l-2 border-primary bg-background p-3">
+                    {editError && (
+                      <p
+                        id={`edit-budget-error-${budget.id}`}
+                        role="alert"
+                        className="border-l-2 border-destructive pl-3 text-xs text-destructive"
+                      >
+                        {editError}
+                      </p>
+                    )}
                     <div className="space-y-1">
                       <label
                         htmlFor={`edit-budget-${budget.id}`}
@@ -724,9 +817,21 @@ export function BudgetsSection({
                         id={`edit-budget-${budget.id}`}
                         type="text"
                         inputMode={getAmountInputMode(budget.currency, false)}
+                        aria-invalid={editLimitInvalid || undefined}
+                        aria-describedby={
+                          editLimitInvalid && editError
+                            ? `edit-budget-error-${budget.id}`
+                            : undefined
+                        }
                         className="tabular-mono"
                         value={editLimit}
-                        onChange={(e) => setEditLimit(e.target.value)}
+                        onChange={(e) => {
+                          setEditLimit(e.target.value);
+                          if (editLimitInvalid) {
+                            setEditLimitInvalid(false);
+                            setEditError(null);
+                          }
+                        }}
                       />
                     </div>
                     <label className="flex min-h-11 cursor-pointer items-center gap-2.5 text-xs text-foreground">
@@ -744,7 +849,11 @@ export function BudgetsSection({
                         variant="outline"
                         size="sm"
                         disabled={busy}
-                        onClick={() => setEditingId(null)}
+                        onClick={() => {
+                          setEditingId(null);
+                          setEditError(null);
+                          setEditLimitInvalid(false);
+                        }}
                       >
                         Cancel
                       </Button>
@@ -752,7 +861,7 @@ export function BudgetsSection({
                         type="button"
                         size="sm"
                         disabled={busy}
-                        onClick={() => handleSaveEdit(budget)}
+                        onClick={() => void handleSaveEdit(budget)}
                       >
                         {busy ? "Saving…" : "Save changes"}
                       </Button>
