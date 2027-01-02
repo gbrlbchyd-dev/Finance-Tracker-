@@ -43,6 +43,9 @@ services:
       #   sync: false
       - key: COOKIE_SECURE
         value: "true"
+      # Keep "false" unless your custom domain is proxied directly by your own Cloudflare zone.
+      - key: TRUST_PROXY_CF
+        value: "false"
       - key: TOTP_ENCRYPTION_KEY
         generateValue: true
       - key: FRONTEND_ORIGIN
@@ -53,4 +56,9 @@ services:
       # - key: GOOGLE_CLIENT_SECRET
       #   sync: false
       # - key: GOOGLE_REDIRECT_URI   # Defaults to ${FRONTEND_ORIGIN}/api/auth/google/callback
+      #   sync: false
+      # Optional Resend transactional email for Forgot Password (leave unset to keep it hidden):
+      # - key: RESEND_API_KEY
+      #   sync: false
+      # - key: EMAIL_FROM            # Verified sender, e.g. "Paymargin <no-reply@yourdomain.com>"
       #   sync: false

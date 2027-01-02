@@ -2,7 +2,7 @@ import type { MiddlewareHandler } from "hono";
 
 const API_CSP = "default-src 'none'; frame-ancestors 'none'";
 const WEB_CSP_BASE =
-  "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
+  "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
 
 const PUBLIC_SHARE_ASSET_PATHS = new Set([
   "/og-image.png",
@@ -27,6 +27,10 @@ export const securityHeadersMiddleware: MiddlewareHandler = async (c, next) => {
     "Cross-Origin-Resource-Policy",
     isPublicShareAsset ? "cross-origin" : "same-site",
   );
+  if (isApiPath) {
+    c.header("Cache-Control", "no-store");
+    c.header("Pragma", "no-cache");
+  }
   c.header(
     "Content-Security-Policy",
     isApiPath

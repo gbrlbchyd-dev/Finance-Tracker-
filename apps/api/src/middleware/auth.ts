@@ -8,6 +8,8 @@ import type { AppVariables } from "./request-logger.js";
 export interface AuthVariables extends AppVariables {
   authUser: UserRecord;
   sessionIdHash: string;
+  sessionPublicId?: string;
+  sessionAuthTime?: string;
 }
 
 export function createSessionAuthMiddleware(options: {
@@ -38,7 +40,8 @@ export function createSessionAuthMiddleware(options: {
       });
     }
 
-    if (Date.parse(session.expiresAt) <= now()) {
+    const currentNowMs = now();
+    if (Date.parse(session.expiresAt) <= currentNowMs) {
       await options.authRepo.deleteSession(idHash);
       clearSessionCookie(c, { secure: options.cookieSecure });
       throw new AppError({
@@ -50,6 +53,16 @@ export function createSessionAuthMiddleware(options: {
 
     c.set("authUser", session.user);
     c.set("sessionIdHash", idHash);
+    if (session.sessionPublicId) {
+      c.set("sessionPublicId", session.sessionPublicId);
+    }
+    if (session.authTime) {
+      c.set("sessionAuthTime", session.authTime);
+    }
+    void options.authRepo
+      .touchSession?.(idHash, new Date(currentNowMs))
+      .catch(() => undefined);
+
     await next();
   };
 }

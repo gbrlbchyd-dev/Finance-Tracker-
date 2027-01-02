@@ -6,6 +6,7 @@ import type { GoogleOAuthOptions } from "./lib/google-oauth.js";
 import type { IdempotencyStore } from "./lib/idempotency.js";
 import type { LedgerRepository } from "./lib/ledger-types.js";
 import type { Logger } from "./lib/logger.js";
+import type { PasswordResetMailer } from "./lib/mailer.js";
 import type { OnboardingRepository } from "./lib/onboarding-types.js";
 import type { Slice5Repository } from "./lib/slice5-types.js";
 import { hasBuiltWebApp, registerStaticWebRoutes } from "./lib/static-web.js";
@@ -17,6 +18,7 @@ import {
   createErrorHandler,
   createNotFoundHandler,
 } from "./middleware/error-handler.js";
+import type { RateLimitStore } from "./middleware/rate-limit.js";
 import {
   createRequestLoggerMiddleware,
   type AppVariables,
@@ -41,6 +43,9 @@ export interface AuthAppConfig {
   dashboardRepo?: DashboardRepository;
   slice5Repo?: Slice5Repository;
   idempotencyStore?: IdempotencyStore;
+  rateLimitStore?: RateLimitStore;
+  mailer?: PasswordResetMailer;
+  trustCfHeader?: boolean;
   frontendOrigin: string;
   additionalAllowedOrigins?: readonly string[];
   cookieSecure: boolean;
@@ -52,6 +57,8 @@ export interface AuthAppConfig {
     register?: number;
     login?: number;
     twoFactor?: number;
+    forgotPassword?: number;
+    resetPassword?: number;
     export?: number;
   };
 }
@@ -120,6 +127,9 @@ export function createApp(deps: AppDependencies): Hono<{
         totpEncryptionKey: deps.auth.totpEncryptionKey,
         frontendOrigin: deps.auth.frontendOrigin,
         googleOAuth: deps.auth.googleOAuth,
+        mailer: deps.auth.mailer,
+        rateLimitStore: deps.auth.rateLimitStore,
+        trustCfHeader: deps.auth.trustCfHeader,
         now: deps.auth.now,
         rateLimitMax: deps.auth.rateLimitMax,
       }),
@@ -130,6 +140,9 @@ export function createApp(deps: AppDependencies): Hono<{
         authRepo: deps.auth.authRepo,
         cookieSecure: deps.auth.cookieSecure,
         totpEncryptionKey: deps.auth.totpEncryptionKey,
+        sessionTtlHours: deps.auth.sessionTtlHours,
+        rateLimitStore: deps.auth.rateLimitStore,
+        trustCfHeader: deps.auth.trustCfHeader,
         logger: deps.logger,
         now: deps.auth.now,
       }),
@@ -213,6 +226,8 @@ export function createApp(deps: AppDependencies): Hono<{
           authRepo: deps.auth.authRepo,
           slice5Repo: deps.auth.slice5Repo,
           cookieSecure: deps.auth.cookieSecure,
+          logger: deps.logger,
+          trustCfHeader: deps.auth.trustCfHeader,
           rateLimitMax: deps.auth.rateLimitMax?.export,
           now: deps.auth.now,
         }),

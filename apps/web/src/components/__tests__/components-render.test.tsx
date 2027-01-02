@@ -21,6 +21,7 @@ import { TransactionsView } from "../ledger/transactions-view";
 import { OnboardingFlow } from "../onboarding/onboarding-flow";
 import { DataExportPanel } from "../security/data-export-panel";
 import { ProfilePreferencesPanel } from "../security/profile-preferences-panel";
+import { SessionsActivityPanel } from "../security/sessions-activity-panel";
 import { TrustDialogs } from "../security/trust-dialogs";
 import { AccountMenu } from "../ui/account-menu";
 import {
@@ -699,6 +700,141 @@ describe("SSR component render smoke tests", () => {
     expect(HATCHED_TONE_CLASSES.calm).toBe("bar-hatched-primary");
     expect(HATCHED_TONE_CLASSES.warn).toBe("bar-hatched-warning");
     expect(HATCHED_TONE_CLASSES.over).toBe("bar-hatched-destructive");
+  });
+
+  it("renders password recovery, sessions/activity, aligned trust copy, and delete backup prompt", () => {
+    const loginHtml = renderToStaticMarkup(
+      createElement(AuthScreen, {
+        initialMode: "login",
+        passwordResetEnabled: true,
+        onAuthenticated: () => undefined,
+      }),
+    );
+    expect(loginHtml).toContain("Forgot password?");
+
+    const forgotHtml = renderToStaticMarkup(
+      createElement(AuthScreen, {
+        initialMode: "forgot-password",
+        passwordResetEnabled: true,
+        initialError: "Too many attempts. Please wait a moment and try again.",
+        onAuthenticated: () => undefined,
+      }),
+    );
+    expect(forgotHtml).toContain("Reset your password");
+    expect(forgotHtml).toContain("Send reset link");
+    expect(forgotHtml).toContain("Too many attempts. Please wait a moment and try again.");
+
+    const resetHtml = renderToStaticMarkup(
+      createElement(AuthScreen, {
+        initialMode: "reset-password",
+        initialResetToken: "t".repeat(43),
+        onAuthenticated: () => undefined,
+      }),
+    );
+    expect(resetHtml).toContain("Set a new password");
+    expect(resetHtml).toContain("Confirm new password");
+
+    const missingResetHtml = renderToStaticMarkup(
+      createElement(AuthScreen, {
+        initialMode: "reset-password",
+        initialResetToken: null,
+        onAuthenticated: () => undefined,
+      }),
+    );
+    expect(missingResetHtml).toContain("Request a new reset link");
+
+    const sessionsHtml = renderToStaticMarkup(
+      createElement(SessionsActivityPanel, {
+        initialSessions: [
+          {
+            id: "11111111-1111-4111-8111-111111111111",
+            deviceLabel: "Chrome on macOS",
+            ipHint: "203.0.113.0/24",
+            createdAt: "2027-01-01T00:00:00.000Z",
+            lastSeenAt: "2027-01-02T00:00:00.000Z",
+            expiresAt: "2027-01-08T00:00:00.000Z",
+            isCurrent: true,
+          },
+          {
+            id: "22222222-2222-4222-8222-222222222222",
+            deviceLabel: "Safari on iPhone",
+            ipHint: "198.51.100.0/24",
+            createdAt: "2027-01-01T00:00:00.000Z",
+            lastSeenAt: "2027-01-01T12:00:00.000Z",
+            expiresAt: "2027-01-08T00:00:00.000Z",
+            isCurrent: false,
+          },
+        ],
+        initialEvents: [
+          {
+            id: "33333333-3333-4333-8333-333333333333",
+            eventType: "password_reset_completed",
+            deviceLabel: "Safari on iPhone",
+            ipHint: "198.51.100.0/24",
+            createdAt: "2027-01-02T00:00:00.000Z",
+          },
+        ],
+      }),
+    );
+    expect(sessionsHtml).toContain("Sign out other devices");
+    expect(sessionsHtml).toContain("This device");
+    expect(sessionsHtml).toContain("Chrome on macOS");
+    expect(sessionsHtml).toContain("Password reset completed");
+
+    const privacyHtml = renderToStaticMarkup(
+      createElement(TrustDialogs, {
+        activeDialog: "privacy",
+        onClose: () => undefined,
+      }),
+    );
+    expect(privacyHtml).toContain("Google Fonts");
+    expect(privacyHtml).toContain("Resend");
+    expect(privacyHtml).toContain("openid");
+    expect(privacyHtml).toContain("email");
+    expect(privacyHtml).not.toContain(">profile<");
+
+    const securityHtml = renderToStaticMarkup(
+      createElement(TrustDialogs, {
+        activeDialog: "security",
+        onClose: () => undefined,
+      }),
+    );
+    expect(securityHtml).toContain("Cache-Control: no-store");
+    expect(securityHtml).toContain("Resend");
+
+    const oauthUser: AuthenticatedUser = {
+      id: "77777777-7777-4777-8777-777777777777",
+      email: "oauth@example.com",
+      defaultCurrency: "PHP",
+      payCycleNextDate: "2027-01-15",
+      totpEnabled: true,
+      hasPassword: false,
+      unusedRecoveryCodesCount: 2,
+      recentAuthAt: "2020-01-01T00:00:00.000Z",
+      onboardingCompletedAt: "2027-01-01T00:00:00.000Z",
+      createdAt: "2027-01-01T00:00:00.000Z",
+    };
+    const deleteHtml = renderToStaticMarkup(
+      createElement(ProfilePreferencesPanel, {
+        user: oauthUser,
+        initialDeleteDialogOpen: true,
+        reauthReady: false,
+        onSessionUpdated: () => undefined,
+        onAccountDeleted: () => undefined,
+      }),
+    );
+    expect(deleteHtml).toContain("Download JSON backup");
+    expect(deleteHtml).toContain("Re-verify with Google");
+
+    const tfaLowHtml = renderToStaticMarkup(
+      createElement(TwoFactorPanel, {
+        user: oauthUser,
+        open: true,
+        onUserUpdated: () => undefined,
+      }),
+    );
+    expect(tfaLowHtml).toContain("Regenerate codes");
+    expect(tfaLowHtml).toContain("2 recovery codes left");
   });
 });
 

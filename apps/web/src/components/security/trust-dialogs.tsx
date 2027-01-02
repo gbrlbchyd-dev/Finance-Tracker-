@@ -40,39 +40,46 @@ export function TrustDialogs({
           </div>
 
           <div className="space-y-1 border-t border-border pt-3">
-            <h3 className="text-sm font-medium">Minimal account information</h3>
+            <h3 className="text-sm font-medium">Minimal data and sub-processors</h3>
             <p className="text-xs leading-relaxed text-muted-foreground">
-              We store only your email address, currency and payday preferences,
-              and the entries you log. If you choose optional Google Sign-In, we
-              request only basic profile and email verification (
+              We store your email address, currency and payday preferences,
+              masked network prefixes for session security (no full IP storage
+              in session logs), and the entries you log. Optional Google Sign-In
+              requests only{" "}
               <code className="tabular-mono text-xs text-foreground">
                 openid
-              </code>
-              ,{" "}
+              </code>{" "}
+              and{" "}
               <code className="tabular-mono text-xs text-foreground">
                 email
               </code>
-              ,{" "}
-              <code className="tabular-mono text-xs text-foreground">
-                profile
-              </code>
-              ). We do not sell data or run advertising trackers.
+              . Infrastructure providers: <strong className="font-medium text-foreground">Render</strong>{" "}
+              (app/API hosting and operational logs without emails or notes),{" "}
+              <strong className="font-medium text-foreground">Supabase PostgreSQL</strong>{" "}
+              (database storage), <strong className="font-medium text-foreground">Google Fonts</strong>{" "}
+              (IBM Plex typeface delivery), optional{" "}
+              <strong className="font-medium text-foreground">Google OAuth 2.0</strong>, and{" "}
+              <strong className="font-medium text-foreground">Resend</strong>{" "}
+              (password-recovery emails only, when enabled). We do not sell data
+              or run advertising trackers.
             </p>
           </div>
 
           <div className="space-y-1 border-t border-border pt-3">
-            <h3 className="text-sm font-medium">Your control and deletion</h3>
+            <h3 className="text-sm font-medium">Your control and erasure</h3>
             <p className="text-xs leading-relaxed text-muted-foreground">
-              Export a complete JSON backup or spreadsheet CSV anytime from{" "}
+              Export a full JSON backup or spreadsheet CSV anytime from{" "}
               <strong className="font-medium text-foreground">
                 Security &amp; preferences
               </strong>
-              . Delete individual accounts, transactions, bills, budgets, or
-              your entire account profile directly inside{" "}
-              <strong className="font-medium text-foreground">
-                Security &amp; preferences
-              </strong>{" "}
-              (export a JSON backup first if you want a local copy).
+              . Deleting your account immediately cascades and removes your
+              profile, accounts, transactions, bills, budgets, sessions, OAuth
+              links, two-factor secrets, recovery codes, password-reset tokens,
+              and security activity events from the live database. If database
+              point-in-time or daily backups are enabled on the hosting plan,
+              deleted records age out automatically on Supabase&apos;s backup
+              rotation schedule. Operational request logs retain only anonymous
+              request IDs and route timing.
             </p>
           </div>
 
@@ -101,11 +108,11 @@ export function TrustDialogs({
         open={activeDialog === "security"}
         onClose={onClose}
         title="Data & Security"
-        description="Hosting, encryption, and sign-in protection."
+        description="Hosting, encryption, recovery, and sign-in protection."
       >
         <div className="space-y-4 text-sm leading-relaxed text-foreground">
           <div className="space-y-1">
-            <h3 className="text-sm font-medium">Hosting and storage</h3>
+            <h3 className="text-sm font-medium">Hosting and encryption</h3>
             <p className="text-xs leading-relaxed text-muted-foreground">
               The application and API run on{" "}
               <strong className="font-medium text-foreground">Render</strong>,
@@ -113,14 +120,18 @@ export function TrustDialogs({
               <strong className="font-medium text-foreground">
                 Supabase PostgreSQL
               </strong>
-              . Traffic between your browser, Render, and Supabase is encrypted
-              in transit with HTTPS/TLS. Every query is scoped strictly to your
-              signed-in account.
+              . Connections use HTTPS/TLS, API responses send{" "}
+              <code className="tabular-mono text-xs text-foreground">
+                Cache-Control: no-store
+              </code>
+              , and every database query is scoped strictly to your signed-in
+              account with Row Level Security locking out direct public API
+              access.
             </p>
           </div>
 
           <div className="space-y-1 border-t border-border pt-3">
-            <h3 className="text-sm font-medium">Authentication</h3>
+            <h3 className="text-sm font-medium">Authentication, recovery, and sessions</h3>
             <p className="text-xs leading-relaxed text-muted-foreground">
               Sign in with email and password (hashed with{" "}
               <code className="tabular-mono text-xs text-foreground">
@@ -130,18 +141,25 @@ export function TrustDialogs({
               <strong className="font-medium text-foreground">
                 Google OAuth 2.0
               </strong>{" "}
-              for basic profile and email verification. Sessions use HTTP-only
-              cookies, and optional two-factor authentication (TOTP with
-              single-use recovery codes) is available in Security.
+              (<code className="tabular-mono text-xs text-foreground">openid</code>,{" "}
+              <code className="tabular-mono text-xs text-foreground">email</code>).
+              Sessions use hashed HTTP-only cookies and can be reviewed or
+              revoked individually under Active sessions. When Resend email
+              delivery is enabled, password resets use single-use, hashed links
+              valid for 30 minutes, revoke all active sessions, and keep
+              two-factor authentication active. Google-only accounts recover
+              access directly through Google.
             </p>
           </div>
 
           <div className="space-y-1 border-t border-border pt-3">
-            <h3 className="text-sm font-medium">Backups and portability</h3>
+            <h3 className="text-sm font-medium">Two-factor protection and backups</h3>
             <p className="text-xs leading-relaxed text-muted-foreground">
-              Download portable JSON or CSV exports anytime for an offline copy.
-              Exports exclude password hashes, session tokens, and two-factor
-              secrets.
+              Optional TOTP two-factor authentication encrypts secrets at rest
+              with AES-256-GCM, prevents code replay, and provides 8 single-use
+              hashed recovery codes you can regenerate inside Security. Portable
+              JSON and CSV exports never include password hashes, session
+              tokens, reset tokens, or two-factor secrets.
             </p>
           </div>
 

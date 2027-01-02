@@ -134,7 +134,7 @@ jobs:
       - name: Build shared and API packages
         run: pnpm --filter @finance-tracker/shared build && pnpm --filter @finance-tracker/api build
 
-      - name: Apply SQL migrations (0001..0005)
+      - name: Apply SQL migrations (0001..0007)
         run: pnpm db:migrate
 
       - name: Run PostgreSQL integration tests
