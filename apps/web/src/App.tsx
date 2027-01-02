@@ -213,14 +213,17 @@ export function App() {
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() =>
     getStoredSidebarCollapsed(),
   );
-  const [openTxFormTrigger, setOpenTxFormTrigger] = useState(0);
   const [quickAddOpen, setQuickAddOpen] = useState(false);
   const [toast, setToast] = useState<{
     id: number;
     text: string;
     undoTx?: Transaction;
   } | null>(null);
+  const [toastPaused, setToastPaused] = useState(false);
   const lastToastRef = useRef<{ text: string; undoTx?: Transaction }>({ text: "" });
+  const lastToastIdRef = useRef<number | null>(null);
+  const toastRemainingMsRef = useRef(0);
+  const toastStartedAtRef = useRef(0);
   const toastSeqRef = useRef(0);
   const toastPresence = useAnimatedPresence(Boolean(toast), MOTION_TOAST_EXIT_MS);
   if (toast) {
@@ -643,16 +646,65 @@ export function App() {
   };
 
   const openAddTransaction = (): void => {
-    setOpenTxFormTrigger((prev) => prev + 1);
-    switchTab("transactions");
+    setQuickAddOpen(true);
   };
 
   useEffect(() => {
-    if (!toast) return;
-    const durationMs = toast.undoTx ? 6_000 : 3_200;
-    const timer = window.setTimeout(() => setToast(null), durationMs);
-    return () => window.clearTimeout(timer);
+    if (!toast) {
+      lastToastIdRef.current = null;
+      setToastPaused(false);
+      return;
+    }
+    if (lastToastIdRef.current !== toast.id) {
+      lastToastIdRef.current = toast.id;
+      toastRemainingMsRef.current = toast.undoTx ? 6_000 : 3_200;
+      setToastPaused(false);
+    }
   }, [toast]);
+
+  useEffect(() => {
+    if (!toast || toastPaused) return;
+    if (typeof document !== "undefined" && document.visibilityState === "hidden") {
+      return;
+    }
+    const toastId = toast.id;
+    let timer: number | undefined;
+
+    const startTimer = (): void => {
+      if (timer !== undefined) window.clearTimeout(timer);
+      const delay = Math.max(0, toastRemainingMsRef.current);
+      toastStartedAtRef.current = Date.now();
+      timer = window.setTimeout(() => {
+        setToast((prev) => (prev?.id === toastId ? null : prev));
+      }, delay);
+    };
+
+    const pauseTimer = (): void => {
+      if (timer !== undefined) {
+        window.clearTimeout(timer);
+        timer = undefined;
+        toastRemainingMsRef.current = Math.max(
+          0,
+          toastRemainingMsRef.current - (Date.now() - toastStartedAtRef.current),
+        );
+      }
+    };
+
+    const handleVisibilityChange = (): void => {
+      if (document.visibilityState === "hidden") {
+        pauseTimer();
+      } else {
+        startTimer();
+      }
+    };
+
+    startTimer();
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    return () => {
+      pauseTimer();
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+    };
+  }, [toast, toastPaused]);
 
   const handleQuickAddSaved = async (savedMode: EntryMode): Promise<void> => {
     setQuickAddOpen(false);
@@ -860,7 +912,7 @@ export function App() {
               type="button"
               onClick={() => switchTab("overview")}
               title={BRAND.name}
-              className="motion-crisp inline-flex min-h-11 items-center rounded-md text-foreground hover:opacity-85"
+              className="motion-crisp inline-flex min-h-11 items-center rounded-md text-foreground hover:opacity-85 motion-safe:active:scale-[0.98]"
             >
               <PaymarginLogo variant={sidebarCollapsed ? "compact" : "full"} />
               <span className="sr-only">{BRAND.name} — Overview</span>
@@ -877,7 +929,7 @@ export function App() {
                   aria-current={active ? "page" : undefined}
                   title={sidebarCollapsed ? label : undefined}
                   onClick={() => switchTab(id)}
-                  className={`motion-crisp flex min-h-11 w-full items-center gap-3 rounded-md text-sm ${
+                  className={`motion-crisp flex min-h-11 w-full items-center gap-3 rounded-md text-sm motion-safe:active:scale-[0.98] ${
                     sidebarCollapsed ? "justify-center px-2" : "border-l-2 px-3"
                   } ${
                     active
@@ -908,7 +960,7 @@ export function App() {
               aria-expanded={!sidebarCollapsed}
               onClick={handleToggleSidebar}
               title={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
-              className={`motion-crisp flex min-h-11 w-full items-center gap-2.5 rounded-md text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground ${
+              className={`motion-crisp flex min-h-11 w-full items-center gap-2.5 rounded-md text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground motion-safe:active:scale-[0.98] ${
                 sidebarCollapsed ? "justify-center px-2" : "px-3"
               }`}
             >
@@ -1022,7 +1074,7 @@ export function App() {
                     type="button"
                     aria-label="Dismiss two-factor recommendation"
                     onClick={() => handleDismissBanner(user.id)}
-                    className="motion-crisp inline-flex min-h-11 min-w-11 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
+                    className="motion-crisp inline-flex min-h-11 min-w-11 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground motion-safe:active:scale-[0.98]"
                   >
                     <X className="h-4 w-4" strokeWidth={ICON_STROKE_WIDTH} aria-hidden="true" />
                   </button>
@@ -1075,7 +1127,6 @@ export function App() {
                   hasMore={transactionsHasMore}
                   loading={ledgerLoading}
                   loadingMore={loadingMoreTransactions}
-                  openFormTrigger={openTxFormTrigger}
                   onMonthChange={setMonth}
                   onFilterAccountChange={setFilterAccountId}
                   onFilterTypeChange={setFilterType}
@@ -1127,10 +1178,12 @@ export function App() {
                     >
                       Security & preferences
                     </h1>
-                    <p className="tabular-mono flex flex-wrap gap-x-4 gap-y-0.5 text-xs text-muted-foreground">
+                    <p className="flex flex-wrap gap-x-4 gap-y-0.5 text-xs text-muted-foreground">
                       <span>{user.email}</span>
-                      <span>{user.defaultCurrency}</span>
-                      <span>Next payday {user.payCycleNextDate ?? "not set"}</span>
+                      <span className="tabular-mono">{user.defaultCurrency}</span>
+                      <span className="tabular-mono">
+                        Next payday {user.payCycleNextDate ?? "not set"}
+                      </span>
                     </p>
                   </div>
                   <ProfilePreferencesPanel
@@ -1288,6 +1341,14 @@ export function App() {
           >
             <div
               data-state={toastPresence.dataState}
+              onMouseEnter={() => setToastPaused(true)}
+              onMouseLeave={() => setToastPaused(false)}
+              onFocus={() => setToastPaused(true)}
+              onBlur={(event) => {
+                if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+                  setToastPaused(false);
+                }
+              }}
               className="motion-toast pointer-events-auto flex items-center gap-3 rounded-lg border border-border bg-foreground px-4 py-1.5 text-sm font-medium text-background shadow-md"
             >
               <span className="py-1">{lastToastRef.current.text}</span>
@@ -1300,7 +1361,7 @@ export function App() {
                       void handleUndoDelete(target);
                     }
                   }}
-                  className="motion-crisp inline-flex min-h-11 items-center rounded px-2 text-sm font-semibold underline underline-offset-4 hover:opacity-85"
+                  className="motion-crisp inline-flex min-h-11 items-center rounded px-2 text-sm font-semibold underline underline-offset-4 hover:opacity-85 motion-safe:active:scale-[0.98]"
                 >
                   Undo
                 </button>

@@ -6,6 +6,29 @@ function getColorSchemeMeta(): HTMLMetaElement | null {
   return document.querySelector('meta[name="color-scheme"]');
 }
 
+function syncThemeMeta(preference: ThemePreference): void {
+  const meta = getColorSchemeMeta();
+  if (meta) {
+    meta.setAttribute("content", preference === "system" ? "light dark" : preference);
+  }
+  const lightTheme = document.querySelector<HTMLMetaElement>(
+    'meta[name="theme-color"][data-theme-color="light"]',
+  );
+  const darkTheme = document.querySelector<HTMLMetaElement>(
+    'meta[name="theme-color"][data-theme-color="dark"]',
+  );
+  if (preference === "light") {
+    lightTheme?.setAttribute("media", "all");
+    darkTheme?.setAttribute("media", "not all");
+  } else if (preference === "dark") {
+    lightTheme?.setAttribute("media", "not all");
+    darkTheme?.setAttribute("media", "all");
+  } else {
+    lightTheme?.setAttribute("media", "(prefers-color-scheme: light)");
+    darkTheme?.setAttribute("media", "(prefers-color-scheme: dark)");
+  }
+}
+
 export function getStoredTheme(): ThemePreference {
   try {
     const value = window.localStorage.getItem(STORAGE_KEY);
@@ -19,10 +42,7 @@ export function getStoredTheme(): ThemePreference {
 }
 
 export function applyThemePreference(preference: ThemePreference): void {
-  const meta = getColorSchemeMeta();
-  if (meta) {
-    meta.setAttribute("content", preference === "system" ? "light dark" : preference);
-  }
+  syncThemeMeta(preference);
 
   try {
     if (preference === "system") {
@@ -43,10 +63,7 @@ export function subscribeToThemeStorage(
       return;
     }
     const next = getStoredTheme();
-    const meta = getColorSchemeMeta();
-    if (meta) {
-      meta.setAttribute("content", next === "system" ? "light dark" : next);
-    }
+    syncThemeMeta(next);
     onChange(next);
   };
 

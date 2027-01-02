@@ -10,6 +10,7 @@ import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { SegmentedControl } from "@/components/ui/segmented-control";
+import { Select, type SelectOption } from "@/components/ui/select";
 import {
   ApiClientError,
   createTransaction,
@@ -19,9 +20,16 @@ import {
 import { getLocalDateIso } from "@/lib/date";
 
 export type EntryMode = NonTransferTransactionType | "transfer";
+type ErrorField = "amount" | "account" | "toAccount" | null;
 
-const SELECT_CLASS =
-  "motion-crisp min-h-11 w-full rounded-md border border-border-control bg-surface px-3 py-2 text-base text-foreground";
+const ACCOUNT_TYPE_LABELS: Record<Account["type"], string> = {
+  e_wallet: "E-wallet",
+  bank: "Bank",
+  cash: "Cash",
+  savings: "Savings",
+  credit: "Credit card",
+  other: "Other",
+};
 
 const INLINE_MODE_OPTIONS: ReadonlyArray<{ value: EntryMode; label: string }> = [
   { value: "expense", label: "Expense" },
@@ -66,6 +74,7 @@ export function TransactionEntryForm({
 }: TransactionEntryFormProps) {
   const isQuickAdd = variant === "quick-add";
   const formId = useId();
+  const errorId = `${formId}-error`;
   const amountInputRef = useRef<HTMLInputElement>(null);
   const pendingAttemptRef = useRef<{ fingerprint: string; key: string } | null>(null);
 
@@ -82,6 +91,7 @@ export function TransactionEntryForm({
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [errorField, setErrorField] = useState<ErrorField>(null);
 
   useEffect(() => {
     if (accounts.length === 0) {
@@ -109,6 +119,17 @@ export function TransactionEntryForm({
     }
   }, [autoFocusAmountDesktop]);
 
+  const focusField = (field: ErrorField): void => {
+    setErrorField(field);
+    if (field === "amount") {
+      requestAnimationFrame(() => amountInputRef.current?.focus());
+    } else if (field === "account") {
+      requestAnimationFrame(() => document.getElementById(`${formId}-account`)?.focus());
+    } else if (field === "toAccount") {
+      requestAnimationFrame(() => document.getElementById(`${formId}-to-account`)?.focus());
+    }
+  };
+
   const selectedAccount =
     accounts.find((a) => a.id === (accountId || accounts[0]?.id)) ?? accounts[0];
   const entryCurrency = selectedAccount?.currency ?? defaultCurrency;
@@ -128,15 +149,43 @@ export function TransactionEntryForm({
   const availableCategories = categories.filter((c) =>
     mode === "income" || mode === "expense" ? c.kind === mode : false,
   );
+  const accountOptions: ReadonlyArray<SelectOption> = accounts.map((acc) => ({
+    value: acc.id,
+    label: acc.name,
+    meta: [ACCOUNT_TYPE_LABELS[acc.type], acc.currency],
+    note: acc.isLiquid ? undefined : "Excluded",
+  }));
+  const transferTargetOptions: ReadonlyArray<SelectOption> =
+    sameCurrencyTargets.length === 0
+      ? [{ value: "", label: `No other ${entryCurrency} account`, disabled: true }]
+      : sameCurrencyTargets.map((acc) => ({
+          value: acc.id,
+          label: acc.name,
+          meta: [ACCOUNT_TYPE_LABELS[acc.type], acc.currency],
+          note: acc.isLiquid ? undefined : "Excluded",
+        }));
+  const categoryOptions: ReadonlyArray<SelectOption> = [
+    { value: "", label: "Uncategorized" },
+    ...availableCategories.map((cat) => ({
+      value: cat.id,
+      label: cat.name,
+    })),
+  ];
   const modeOptions = isQuickAdd ? QUICK_ADD_MODE_OPTIONS : INLINE_MODE_OPTIONS;
+
+  const clearError = (): void => {
+    setError(null);
+    setErrorField(null);
+  };
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault();
-    setError(null);
+    clearError();
 
     const effectiveFromId = accountId || accounts[0]?.id || "";
     if (!effectiveFromId) {
       setError("Add an account before logging transactions.");
+      focusField("account");
       return;
     }
 
@@ -145,6 +194,7 @@ export function TransactionEntryForm({
       setError(
         `Enter a valid amount with up to ${minorUnits} decimal place${minorUnits === 1 ? "" : "s"}.`,
       );
+      focusField("amount");
       return;
     }
 
@@ -156,11 +206,13 @@ export function TransactionEntryForm({
           setError(
             `Add a second ${entryCurrency} account to record a same-currency transfer.`,
           );
+          focusField("toAccount");
           setBusy(false);
           return;
         }
         if (minor <= 0) {
           setError("Enter a transfer amount greater than zero.");
+          focusField("amount");
           setBusy(false);
           return;
         }
@@ -185,6 +237,7 @@ export function TransactionEntryForm({
               ? "Enter a non-zero signed adjustment amount."
               : "Enter an amount greater than zero.",
           );
+          focusField("amount");
           setBusy(false);
           return;
         }
@@ -219,6 +272,7 @@ export function TransactionEntryForm({
           ? err.message
           : "Could not save entry. Please try again.",
       );
+      setErrorField(null);
     } finally {
       setBusy(false);
     }
@@ -235,8 +289,13 @@ export function TransactionEntryForm({
         type="text"
         inputMode={getAmountInputMode(entryCurrency, mode === "adjustment")}
         required
+        aria-invalid={errorField === "amount" || undefined}
+        aria-describedby={errorField === "amount" && error ? errorId : undefined}
         value={amount}
-        onChange={(e) => setAmount(e.target.value)}
+        onChange={(e) => {
+          setAmount(e.target.value);
+          if (errorField === "amount") clearError();
+        }}
         placeholder={mode === "adjustment" ? adjustmentPlaceholder : amountPlaceholder}
         className={isQuickAdd ? "tabular-mono text-lg font-medium" : "tabular-mono"}
       />
@@ -245,51 +304,46 @@ export function TransactionEntryForm({
 
   const accountField = (
     <div className="space-y-1.5">
-      <label htmlFor={`${formId}-account`} className="block text-sm font-medium">
+      <span id={`${formId}-account-label`} className="block text-sm font-medium">
         {mode === "transfer" ? "From account" : "Account"}
-      </label>
-      <select
+      </span>
+      <Select
         id={`${formId}-account`}
+        labelId={`${formId}-account-label`}
+        sheetTitle={mode === "transfer" ? "Select source account" : "Select account"}
         value={accountId || accounts[0]?.id || ""}
-        onChange={(e) => setAccountId(e.target.value)}
-        className={SELECT_CLASS}
-      >
-        {accounts.map((acc) => (
-          <option key={acc.id} value={acc.id}>
-            {acc.name} ({acc.currency})
-          </option>
-        ))}
-      </select>
+        options={accountOptions}
+        onChange={(nextId) => {
+          setAccountId(nextId);
+          if (errorField === "account" || errorField === "toAccount") clearError();
+        }}
+      />
     </div>
   );
 
   const toOrCategoryField =
     mode === "transfer" ? (
       <div className="space-y-1.5">
-        <label htmlFor={`${formId}-to-account`} className="block text-sm font-medium">
+        <span id={`${formId}-to-account-label`} className="block text-sm font-medium">
           To account ({entryCurrency})
-        </label>
-        <select
+        </span>
+        <Select
           id={`${formId}-to-account`}
+          labelId={`${formId}-to-account-label`}
+          sheetTitle={`Select destination account (${entryCurrency})`}
           value={effectiveTransferToId}
+          placeholder={`No other ${entryCurrency} account`}
           disabled={sameCurrencyTargets.length === 0}
-          onChange={(e) => setToAccountId(e.target.value)}
-          className={SELECT_CLASS}
-        >
-          {sameCurrencyTargets.length === 0 ? (
-            <option value="">No other {entryCurrency} account</option>
-          ) : (
-            sameCurrencyTargets.map((acc) => (
-              <option key={acc.id} value={acc.id}>
-                {acc.name} ({acc.currency})
-              </option>
-            ))
-          )}
-        </select>
+          options={transferTargetOptions}
+          onChange={(nextId) => {
+            setToAccountId(nextId);
+            if (errorField === "toAccount") clearError();
+          }}
+        />
         {accounts.some((acc) => acc.currency !== entryCurrency) && (
           <p className="text-xs text-muted-foreground">
             {sameCurrencyTargets.length === 0
-              ? `Transfers must share the same currency. Log separate entries for cross-currency moves.`
+              ? "Transfers must share the same currency. Log separate entries for cross-currency moves."
               : `Showing ${entryCurrency} accounts only.`}
           </p>
         )}
@@ -297,22 +351,17 @@ export function TransactionEntryForm({
     ) : (
       (mode === "income" || mode === "expense") && (
         <div className="space-y-1.5">
-          <label htmlFor={`${formId}-category`} className="block text-sm font-medium">
+          <span id={`${formId}-category-label`} className="block text-sm font-medium">
             Category (optional)
-          </label>
-          <select
+          </span>
+          <Select
             id={`${formId}-category`}
+            labelId={`${formId}-category-label`}
+            sheetTitle="Select category"
             value={categoryId}
-            onChange={(e) => setCategoryId(e.target.value)}
-            className={SELECT_CLASS}
-          >
-            <option value="">Uncategorized</option>
-            {availableCategories.map((cat) => (
-              <option key={cat.id} value={cat.id}>
-                {cat.name}
-              </option>
-            ))}
-          </select>
+            options={categoryOptions}
+            onChange={setCategoryId}
+          />
         </div>
       )
     );
@@ -352,7 +401,11 @@ export function TransactionEntryForm({
     <form
       onSubmit={handleSubmit}
       noValidate
-      className={isQuickAdd ? "space-y-4" : "space-y-4 border-b border-border pb-6"}
+      className={
+        isQuickAdd
+          ? "space-y-4"
+          : "reveal-discrete space-y-4 border-b border-border pb-6"
+      }
     >
       {isQuickAdd ? (
         <SegmentedControl
@@ -362,7 +415,7 @@ export function TransactionEntryForm({
           onChange={(nextMode) => {
             setMode(nextMode);
             setCategoryId("");
-            setError(null);
+            clearError();
           }}
         />
       ) : (
@@ -379,12 +432,12 @@ export function TransactionEntryForm({
               onClick={() => {
                 setMode(item.value);
                 setCategoryId("");
-                setError(null);
+                clearError();
               }}
               className={
                 mode === item.value
-                  ? "motion-crisp min-h-11 border-b-2 border-primary pb-2 text-sm font-medium text-foreground"
-                  : "motion-crisp min-h-11 border-b-2 border-transparent pb-2 text-sm font-medium text-muted-foreground hover:text-foreground"
+                  ? "motion-crisp min-h-11 border-b-2 border-primary pb-2 text-sm font-medium text-foreground motion-safe:active:scale-[0.98]"
+                  : "motion-crisp min-h-11 border-b-2 border-transparent pb-2 text-sm font-medium text-muted-foreground hover:text-foreground motion-safe:active:scale-[0.98]"
               }
             >
               {item.label}
@@ -395,6 +448,7 @@ export function TransactionEntryForm({
 
       {error && (
         <p
+          id={errorId}
           role="alert"
           className="border-l-2 border-destructive pl-3 text-sm text-destructive"
         >

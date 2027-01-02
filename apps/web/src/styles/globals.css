@@ -137,6 +137,9 @@
   --motion-duration: var(--motion-duration-state);
   --motion-ease: var(--motion-ease-in-out);
 
+  /* Layout offset for sticky sub-headers below the app bar (safe-area aware) */
+  --app-header-offset: calc(4rem + env(safe-area-inset-top, 0px));
+
   accent-color: var(--primary);
   scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
 }
@@ -178,6 +181,11 @@
 }
 
 @layer base {
+  html {
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+  }
+
   * {
     border-color: var(--border);
   }
@@ -216,8 +224,19 @@
 
   button,
   a,
-  summary {
+  summary,
+  [role="option"],
+  [role="combobox"] {
     -webkit-tap-highlight-color: transparent;
+    touch-action: manipulation;
+  }
+
+  button,
+  summary,
+  [role="option"],
+  .safe-bottom-bar {
+    -webkit-user-select: none;
+    user-select: none;
   }
 
   input:user-invalid {
@@ -423,6 +442,9 @@
 /* Same-document View Transition stage (isolate persistent shell chrome) */
 .app-header {
   view-transition-name: app-header;
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-left: env(safe-area-inset-left, 0px);
+  padding-right: env(safe-area-inset-right, 0px);
 }
 
 @media (max-width: 1023px) {
@@ -552,7 +574,7 @@
 
   .motion-sheet[data-state="open"] {
     opacity: 1;
-    transform: translate3d(0, 0, 0);
+    transform: none;
   }
 
   .motion-sheet[data-state="closed"] {
@@ -920,7 +942,7 @@
 
   .editorial-dialog[open] {
     opacity: 1;
-    translate: 0 0;
+    translate: none;
     transition-duration: var(--duration-sheet);
     transition-timing-function: var(--ease-out-calm);
   }
@@ -948,6 +970,7 @@
     }
 
     .editorial-dialog[open] {
+      translate: none;
       transition-duration: var(--duration-base);
     }
 
@@ -957,4 +980,112 @@
       }
     }
   }
+}
+
+/* Native <dialog> bottom sheet for Select on mobile (< 768px) */
+.select-sheet-dialog::backdrop {
+  background-color: rgba(14, 14, 16, 0.48);
+}
+
+.select-sheet-dialog:not([open]) {
+  display: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .select-sheet-dialog {
+    opacity: 0.96;
+    translate: 0 100%;
+    transition-property: opacity, translate, display, overlay;
+    transition-duration: var(--duration-exit);
+    transition-timing-function: var(--ease-out-calm);
+    transition-behavior: allow-discrete;
+  }
+
+  .select-sheet-dialog::backdrop {
+    opacity: 0;
+    transition-property: opacity, display, overlay;
+    transition-duration: var(--duration-exit);
+    transition-timing-function: var(--ease-out-calm);
+    transition-behavior: allow-discrete;
+  }
+
+  .select-sheet-dialog[open] {
+    opacity: 1;
+    translate: none;
+    transition-duration: var(--duration-sheet);
+    transition-timing-function: var(--ease-out-calm);
+  }
+
+  .select-sheet-dialog[open]::backdrop {
+    opacity: 1;
+    transition-duration: var(--duration-base);
+    transition-timing-function: var(--ease-out-calm);
+  }
+
+  @starting-style {
+    .select-sheet-dialog[open] {
+      opacity: 0.96;
+      translate: 0 100%;
+    }
+
+    .select-sheet-dialog[open]::backdrop {
+      opacity: 0;
+    }
+  }
+}
+
+/* Top-layer desktop Select popover (escapes overflow-y-auto dialogs/sheets) */
+.select-popover {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--border);
+  background-color: var(--surface);
+  color: var(--foreground);
+}
+
+.select-popover:not(:popover-open) {
+  display: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .select-popover {
+    opacity: 0;
+    transform: translate3d(0, -4px, 0) scale(0.98);
+    transition-property: opacity, transform, display, overlay;
+    transition-duration: var(--duration-exit);
+    transition-timing-function: var(--ease-out-calm);
+    transition-behavior: allow-discrete;
+  }
+
+  .select-popover[data-placement="top"] {
+    transform: translate3d(0, 4px, 0) scale(0.98);
+  }
+
+  .select-popover:popover-open,
+  .select-popover[data-fallback-open="true"] {
+    display: block;
+    opacity: 1;
+    transform: none;
+    transition-duration: var(--duration-base);
+    transition-timing-function: var(--ease-out-calm);
+  }
+
+  @starting-style {
+    .select-popover:popover-open,
+    .select-popover[data-fallback-open="true"] {
+      opacity: 0;
+      transform: translate3d(0, -4px, 0) scale(0.98);
+    }
+
+    .select-popover[data-placement="top"]:popover-open,
+    .select-popover[data-placement="top"][data-fallback-open="true"] {
+      transform: translate3d(0, 4px, 0) scale(0.98);
+    }
+  }
+}
+
+.select-popover[data-fallback-open="true"] {
+  display: block;
 }

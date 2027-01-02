@@ -157,14 +157,14 @@ export function AccountMenu({
           <div className="border-b border-border px-4 py-3">
             <p
               id={headingId}
-              className="text-[11px] font-medium tracking-wide text-muted-foreground uppercase"
+              className="text-xs font-medium text-muted-foreground"
             >
               Account
             </p>
             <p className="mt-0.5 truncate text-sm font-medium text-foreground">
               {email}
             </p>
-            <p className="tabular-mono mt-0.5 text-[11px] text-muted-foreground">
+            <p className="tabular-mono mt-0.5 text-xs text-muted-foreground">
               Base currency: {defaultCurrency}
             </p>
           </div>

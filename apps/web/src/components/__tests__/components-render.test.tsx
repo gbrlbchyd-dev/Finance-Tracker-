@@ -1,4 +1,4 @@
-import type { DashboardSummaryResponse } from "@finance-tracker/shared";
+import type { Account, DashboardSummaryResponse, Transaction } from "@finance-tracker/shared";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
@@ -6,9 +6,13 @@ import { AuthScreen } from "../auth/auth-screen";
 import { DashboardView } from "../dashboard/dashboard-view";
 import { LandingMobileBar, LandingPage } from "../landing/landing-page";
 import { LandingFooter } from "../layout/footers";
+import { QuickAddSheet } from "../ledger/quick-add-sheet";
+import { TransactionEntryForm } from "../ledger/transaction-entry-form";
+import { TransactionsView } from "../ledger/transactions-view";
 import { OnboardingFlow } from "../onboarding/onboarding-flow";
 import { DataExportPanel } from "../security/data-export-panel";
 import { TrustDialogs } from "../security/trust-dialogs";
+import { AccountMenu } from "../ui/account-menu";
 import {
   HatchedLimitBar,
   PaydayMarginGauge,
@@ -16,6 +20,7 @@ import {
 } from "../ui/data-viz";
 import { EditorialDialog } from "../ui/dialog";
 import { SegmentedControl } from "../ui/segmented-control";
+import { Select } from "../ui/select";
 import { DashboardSkeleton, TransactionsSkeleton } from "../ui/skeleton";
 import { ThemeToggleButton } from "../ui/theme-toggle";
 
@@ -325,5 +330,138 @@ describe("SSR component render smoke tests", () => {
     expect(authHtml).not.toContain("Format: you@example.com");
     expect(authHtml).not.toContain("Private sign-in");
     expect(authHtml).not.toContain('role="alert"');
+  });
+
+  it("renders PR 1 Select, QuickAddSheet, TransactionEntryForm, TransactionsView, and AccountMenu", () => {
+    const accounts: Account[] = [
+      {
+        id: "11111111-1111-4111-8111-111111111111",
+        name: "GCash",
+        type: "e_wallet",
+        currency: "PHP",
+        openingBalanceMinor: 100_000,
+        currentBalanceMinor: 85_000,
+        isLiquid: true,
+        createdAt: "2027-01-01T00:00:00.000Z",
+        updatedAt: "2027-01-01T00:00:00.000Z",
+      },
+      {
+        id: "22222222-2222-4222-8222-222222222222",
+        name: "Savings",
+        type: "savings",
+        currency: "PHP",
+        openingBalanceMinor: 500_000,
+        currentBalanceMinor: 500_000,
+        isLiquid: false,
+        createdAt: "2027-01-01T00:00:00.000Z",
+        updatedAt: "2027-01-01T00:00:00.000Z",
+      },
+    ];
+    const tx: Transaction = {
+      id: "33333333-3333-4333-8333-333333333333",
+      accountId: accounts[0]!.id,
+      accountName: "GCash",
+      accountCurrency: "PHP",
+      categoryId: null,
+      categoryName: null,
+      type: "expense",
+      amountMinor: 15_000,
+      occurredOn: "2027-01-10",
+      note: "Lunch",
+      transferPairId: null,
+      createdAt: "2027-01-10T04:00:00.000Z",
+      updatedAt: "2027-01-10T04:00:00.000Z",
+    };
+
+    const selectHtml = renderToStaticMarkup(
+      createElement(Select, {
+        id: "test-select",
+        sheetTitle: "Choose wallet",
+        value: accounts[0]!.id,
+        options: accounts.map((acc) => ({
+          value: acc.id,
+          label: acc.name,
+          meta: [acc.currency],
+        })),
+        onChange: () => undefined,
+      }),
+    );
+    expect(selectHtml).toContain('role="combobox"');
+    expect(selectHtml).toContain('aria-expanded="false"');
+    expect(selectHtml).not.toContain("aria-controls=");
+    expect(selectHtml).toContain("<dialog");
+    expect(selectHtml).toContain("select-sheet-dialog");
+
+    const sheetHtml = renderToStaticMarkup(
+      createElement(QuickAddSheet, {
+        open: true,
+        defaultCurrency: "PHP",
+        accounts,
+        categories: [],
+        onClose: () => undefined,
+        onSaved: () => undefined,
+        onGoToAccounts: () => undefined,
+      }),
+    );
+    expect(sheetHtml).toContain("<dialog");
+    expect(sheetHtml).toContain("editorial-dialog");
+    expect(sheetHtml).toContain("max-h-[85dvh]");
+    expect(sheetHtml).not.toContain("<select");
+
+    const formHtml = renderToStaticMarkup(
+      createElement(TransactionEntryForm, {
+        variant: "inline",
+        defaultCurrency: "PHP",
+        accounts,
+        categories: [],
+        onSaved: () => undefined,
+      }),
+    );
+    expect(formHtml).toContain('role="combobox"');
+    expect(formHtml).toContain("reveal-discrete");
+    expect(formHtml).not.toContain("<select");
+
+    const txViewHtml = renderToStaticMarkup(
+      createElement(TransactionsView, {
+        defaultCurrency: "PHP",
+        month: "2027-01",
+        filterAccountId: "",
+        accounts,
+        categories: [],
+        transactions: [tx],
+        summary: {
+          incomeMinor: 0,
+          expenseMinor: 15_000,
+          adjustmentMinor: 0,
+          netCashflowMinor: -15_000,
+        },
+        loading: false,
+        onMonthChange: () => undefined,
+        onFilterAccountChange: () => undefined,
+        onGoToAccounts: () => undefined,
+        onRefresh: async () => undefined,
+      }),
+    );
+    expect(txViewHtml).toContain("sticky top-[var(--app-header-offset)]");
+    expect(txViewHtml).toContain("min-h-11");
+    expect(txViewHtml).not.toContain("opacity-70");
+    expect(txViewHtml).not.toContain("text-[11px]");
+    expect(txViewHtml).not.toContain("<select");
+
+    const menuHtml = renderToStaticMarkup(
+      createElement(AccountMenu, {
+        email: "demo@example.com",
+        defaultCurrency: "PHP",
+        theme: "system",
+        routeKey: "overview",
+        isSecurityActive: false,
+        signingOut: false,
+        onThemeChange: () => undefined,
+        onOpenSecurity: () => undefined,
+        onSignOut: () => undefined,
+      }),
+    );
+    expect(menuHtml).toContain('aria-label="Account and settings menu"');
+    expect(menuHtml).not.toContain("text-[11px]");
   });
 });
